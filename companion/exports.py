@@ -177,7 +177,10 @@ def transcript_srt(segments: list[dict]) -> str:
     timed = [s for s in segments if s.get("start") is not None]
     blocks = []
     for n, seg in enumerate(timed):
-        end = timed[n + 1]["start"] if n + 1 < len(timed) else seg["start"] + max(2.0, len(seg["text"].split()) / 2.5)
+        nxt = timed[n + 1]["start"] if n + 1 < len(timed) else None
+        end = seg.get("end")   # kept by every timed source since Phase 4; older lessons fall back to an estimate
+        if end is None or end <= seg["start"] or (nxt is not None and end > nxt):
+            end = nxt if nxt is not None else seg["start"] + max(2.0, len(seg["text"].split()) / 2.5)
         blocks.append(f"{n + 1}\n{stamp(seg['start'])} --> {stamp(end)}\n{seg['text']}\n")
     return "\n".join(blocks)
 

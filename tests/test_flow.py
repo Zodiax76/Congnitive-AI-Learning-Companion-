@@ -156,7 +156,7 @@ def test_pdf_and_subtitle_uploads(new_user):
     vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nA stack is a last in first out structure.\n\n" \
           "00:01:05.500 --> 00:01:09.000\nA queue is a first in first out structure.\n"
     lesson = ready_lesson(client, client.post("/api/lessons/upload", files={"file": ("ds.vtt", vtt.encode(), "text/vtt")}))
-    assert [s["start"] for s in lesson["segments"]] == [1, 65]
+    assert [(s["start"], s["end"]) for s in lesson["segments"]] == [(1.0, 4.0), (65.5, 69.0)]
 
     assert client.post("/api/lessons/upload", files={"file": ("x.exe", b"MZ", "application/octet-stream")}).status_code == 400
     empty = client.post("/api/lessons/upload", files={"file": ("empty.txt", b"", "text/plain")})

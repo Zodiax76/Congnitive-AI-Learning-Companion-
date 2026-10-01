@@ -23,8 +23,8 @@ def test_youtube_id_rejects_other_urls():
 def test_srt_parsing():
     srt = "1\n00:00:02,000 --> 00:00:05,000\nHello <i>world</i>\n\n2\n01:02:03,500 --> 01:02:06,000\nSecond\nline\n"
     assert ingest.subtitle_segments(srt) == [
-        {"text": "Hello world", "start": 2, "page": None},
-        {"text": "Second line", "start": 3723, "page": None},
+        {"text": "Hello world", "start": 2.0, "end": 5.0, "page": None},
+        {"text": "Second line", "start": 3723.5, "end": 3726.0, "page": None},   # milliseconds kept (Phase 4)
     ]
 
 

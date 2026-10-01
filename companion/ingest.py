@@ -74,7 +74,7 @@ def validate_file(path: Path, filename: str) -> tuple[str, dict]:
         meta = {"kind": "subtitles" if ext in SUBTITLE_EXT else "text", "characters": len(text),
                 "words": len(text.split()), "segments": len(segments), "size_bytes": path.stat().st_size}
         if ext in SUBTITLE_EXT and segments:
-            meta["duration"] = segments[-1]["start"]
+            meta["duration"] = segments[-1].get("end") or segments[-1]["start"]
     return claimed, {**meta, "filename": filename, "extension": ext}
 
 
@@ -97,20 +97,27 @@ def extract_file(path: Path, source_type: str, progress=lambda message: None, me
     return segments, {}
 
 
-_CUE_TIME = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->")
+_STAMP = r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})"
+_CUE_TIME = re.compile(_STAMP + r"\s*-->\s*(?:" + _STAMP + r")?")
+
+
+def _seconds(h, m, s, ms) -> float:
+    return round(int(h or 0) * 3600 + int(m) * 60 + int(s) + int(ms.ljust(3, "0")) / 1000, 3)
 
 
 _VOICE = re.compile(r"<v(?:\.[^\s>]*)?\s+([^>]+)>")
 
 
 def subtitle_segments(text: str) -> list[dict]:
-    """Timed captions from an .srt or .vtt file. A WebVTT voice tag (<v Dr Rao>) names the speaker;
+    """Timed captions from an .srt or .vtt file, with each cue's start and end to the millisecond.
+    A WebVTT voice tag (<v Dr Rao>) names the speaker;
     a cue where the voice changes becomes one segment per voice, all at the cue's start."""
-    segments, start, buf, voice = [], None, [], None
+    segments, start, end, buf, voice = [], None, None, [], None
 
     def flush():
         if start is not None and buf:
             segments.append({"text": " ".join(buf), "start": start, "page": None,
+                             **({"end": end} if end is not None and end > start else {}),
                              **({"speaker": voice} if voice else {})})
 
     for line in text.splitlines():
@@ -118,8 +125,9 @@ def subtitle_segments(text: str) -> list[dict]:
         cue = _CUE_TIME.search(line)
         if cue:
             flush()
-            h, m, s, _ms = cue.groups()
-            start, buf, voice = int(h or 0) * 3600 + int(m) * 60 + int(s), [], None
+            groups = cue.groups()
+            start, buf, voice = _seconds(*groups[:4]), [], None
+            end = _seconds(*groups[4:]) if groups[5] is not None else None
         elif line and not line.isdigit() and line != "WEBVTT" and start is not None:
             tagged = _VOICE.search(line)
             if tagged:

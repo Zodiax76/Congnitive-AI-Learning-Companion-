@@ -119,6 +119,9 @@ audio.player { aspect-ratio: auto; background: transparent; }
 .transcript { max-height: 460px; overflow-y: auto; margin-top: 12px; font-size: .9rem; }
 .transcript .seg { display: flex; gap: 10px; padding: 4px 6px; border-radius: 6px; }
 .transcript .seg:hover { background: var(--surface-2); }
+.transcript .topic-head { font-weight: 700; margin: 12px 6px 2px; }
+.transcript .topic-head:first-child { margin-top: 0; }
+.transcript .speaker-head { color: var(--muted); font-size: .8rem; font-weight: 600; margin: 6px 6px 0; }
 .ts { color: var(--accent); font-variant-numeric: tabular-nums; cursor: pointer; font-weight: 600; white-space: nowrap; font-size: .85em; }
 .ts:hover { text-decoration: underline; }
 .concept { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }

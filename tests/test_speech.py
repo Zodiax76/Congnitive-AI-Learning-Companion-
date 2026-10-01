@@ -7,7 +7,7 @@ import html
 
 import pytest
 
-from companion import ingest, speech, youtube
+from companion import exports, ingest, speech, youtube
 from conftest import FakeTrack, ready_lesson
 from services.learning.pipeline import sample_segments
 from test_ingestion import fake_info, make_wav, upload, whisper  # noqa: F401  (whisper is a fixture)
@@ -358,3 +358,19 @@ def test_pdf_and_plain_text_are_not_touched(new_user):
     assert lesson["status"] == "ready", lesson["status_detail"]
     assert lesson["segments"][0]["text"] == "um the the notes about routing."
     assert "speech" not in lesson["source_meta"]
+
+
+def test_srt_export_keeps_the_pauses_between_captions():
+    out, _ = speech.normalize([{"text": "First.", "start": 1.0, "end": 2.5}, {"text": "After a pause.", "start": 10.0, "end": 12.0},
+                               {"text": "Last.", "start": 12.0}])
+    srt = exports.transcript_srt(out)
+    assert "00:00:01,000 --> 00:00:02,500\nFirst." in srt and "00:00:10,000 --> 00:00:12,000\nAfter a pause." in srt
+    assert "00:00:12,000 --> 00:00:13,000\nLast." in srt
+    legacy = exports.transcript_srt([{"text": "Old lesson.", "start": 0, "page": None}, {"text": "No ends.", "start": 4, "page": None}])
+    assert legacy.startswith("1\n00:00:00,000 --> 00:00:04,000\nOld lesson.")
+
+
+def test_subtitle_cues_keep_start_and_end_to_the_millisecond():
+    vtt = "WEBVTT\n\n00:05.5 --> 00:07.25 align:start\nShort stamps.\n\n00:00:09.000 --> 00:00:08.000\nBackwards.\n"
+    assert ingest.subtitle_segments(vtt) == [{"text": "Short stamps.", "start": 5.5, "end": 7.25, "page": None},
+                                             {"text": "Backwards.", "start": 9.0, "page": None}]   # a bad end isn't kept

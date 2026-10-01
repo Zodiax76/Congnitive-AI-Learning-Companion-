@@ -552,8 +552,30 @@ function sourceDetails(L, open = false) {
     add("File", m.filename && esc(m.filename));
     add("Words", m.words);
   }
+  speechRows(m, add);
   return rows.length ? `<details class="source-info"${open ? " open" : ""}><summary>Source details</summary><dl>${rows.join("")}</dl></details>` : "";
 }
+
+// Phase 4: the topic outline, speakers and transcript cleaning found for a timed transcript.
+function speechRows(m, add) {
+  const sp = m.speech;
+  if (!sp) return;
+  if (sp.outline_method === "lexical" && sp.outline?.length)
+    add("Outline", sp.outline.map((o) => `<span class="ts" data-t="${+o.start || 0}">${fmtTime(+o.start || 0)}</span>–${fmtTime(+o.end || 0)} ${esc(o.title)}`).join("<br>")
+      + `<div class="small muted">Found from where the vocabulary changes</div>`);
+  const who = sp.speakers;
+  if (who) add("Speakers", who.people?.length
+    ? who.people.map((p) => `${esc(p.name)} (${fmtTime(p.seconds)})`).join(", ") + (who.turns > 1 ? ` · ${who.turns} turns` : "")
+    : esc(who.note || ""));
+  const n = sp.normalization || {};
+  const fixes = [[n.fillers_removed, "hesitation", "hesitations"], [n.repeats_removed, "repeated word", "repeated words"],
+    [n.overlaps_removed, "caption echo", "caption echoes"], [n.duplicates_merged, "duplicate caption", "duplicate captions"],
+    [n.cues_removed, "sound cue", "sound cues"], [n.timestamps_repaired, "timestamp", "timestamps"]]
+    .filter(([v]) => v > 0).map(([v, one, many]) => `${v} ${v === 1 ? one : many}`);
+  if (fixes.length) add("Cleaned", `Removed or repaired: ${fixes.join(", ")}`);
+}
+
+const speakerName = (s) => s.speaker || "Another speaker";
 
 function transcriptHtml(L) {
   if (L.source_type === "pdf") {
@@ -568,9 +590,15 @@ function transcriptHtml(L) {
           ${segs.map((s) => `<p class="para">${esc(s.text)}</p>`).join("")}</div>`;
       }).join("");
   }
-  return L.segments.map((s) => s.start !== null && s.start !== undefined
-    ? `<div class="seg" data-t="${s.start}"><span class="ts" data-t="${s.start}">${fmtTime(s.start)}</span><span>${esc(s.text)}</span></div>`
-    : `<div class="seg"><span>${esc(s.text)}</span></div>`).join("");
+  const topics = (L.source_meta?.speech?.outline || []).slice();
+  let turn = null;
+  return L.segments.map((s) => {
+    if (s.start === null || s.start === undefined) return `<div class="seg"><span>${esc(s.text)}</span></div>`;
+    let head = "";
+    while (topics.length && +topics[0].start <= s.start + 0.001) head += `<div class="topic-head">${esc(topics.shift().title)}</div>`;
+    if (s.turn !== undefined && s.turn !== turn) { head += `<div class="speaker-head">${esc(speakerName(s))}</div>`; turn = s.turn; }
+    return `${head}<div class="seg" data-t="${s.start}"><span class="ts" data-t="${s.start}">${fmtTime(s.start)}</span><span>${esc(s.text)}</span></div>`;
+  }).join("");
 }
 
 function drawTab(tab) {
