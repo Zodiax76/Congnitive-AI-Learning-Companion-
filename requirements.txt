@@ -1,14 +1,33 @@
+# ---- web services
 fastapi==0.142.2
 uvicorn[standard]==0.54.0
 python-multipart==0.0.32
+httpx==0.28.1
+websockets==17.1
+
+# ---- security
+PyJWT[crypto]==2.15.1
+cryptography==50.0.2
+
+# ---- data: vector DB, object storage, metrics
+qdrant-client==1.19.1
+numpy==2.5.3
+boto3==1.43.106
+prometheus_client==0.26.0
+
+# ---- content ingestion
 pypdf==6.19.0
 youtube-transcript-api==1.2.4
 yt-dlp==2026.8.19
-# Local speech-to-text for audio/video and caption-less YouTube videos. Optional: remove if you only use PDFs/captions.
+# Local speech-to-text for audio/video and caption-less YouTube videos.
 faster-whisper==1.2.1
 # PyAV 19 removed an argument faster-whisper 1.2.1 still passes (metadata_errors); keep below 19.
 av==18.1.0
 
-# tests
+# ---- exports
+fpdf2==2.8.9
+genanki==0.13.1
+
+# ---- tests
 pytest==9.1.1
-httpx==0.28.1
+moto[s3]==5.2.3
