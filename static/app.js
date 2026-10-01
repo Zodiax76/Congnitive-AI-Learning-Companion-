@@ -6,6 +6,10 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const app = $("#app");
 
+// A single-page app never wants the browser's own form submission (it reloads the page and loses
+// what was typed). Each form handles submit itself; this only blocks the native fallback.
+document.addEventListener("submit", (e) => e.preventDefault(), true);
+
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 let refreshing = null;
@@ -639,15 +643,12 @@ async function tabChat(panel, L) {
       <form id="chat-form"><input name="m" placeholder="Ask about the lecture…" autocomplete="off" required><button class="primary">Send</button></form>
     </div>`;
   const log = $("#chat-log");
-  const add = (role, content) => {
+  const add = (role, content, into = log) => {
     const div = document.createElement("div");
     div.className = `msg ${role === "user" ? "user" : "ai"}`;
     div.innerHTML = role === "user" ? text(content) : `<div class="md">${md(content)}</div>`;
-    log.appendChild(div); log.scrollTop = log.scrollHeight; return div;
+    into.appendChild(div); log.scrollTop = log.scrollHeight; return div;
   };
-  const history = await api(`/api/lessons/${L.id}/chat`);
-  if (!history.length) add("assistant", `Hi! I've studied **${L.title}**. Ask me to explain a concept, quiz you, or clarify something from the lecture.`);
-  history.forEach((m) => add(m.role, m.content));
   const send = async (message) => {
     add("user", message);
     const pending = add("assistant", "…");
@@ -658,8 +659,14 @@ async function tabChat(panel, L) {
     } catch (err) { pending.innerHTML = `<span class="error">${esc(err.message)}</span>`; }
     log.scrollTop = log.scrollHeight;
   };
+  // Handlers go on before the history loads, so an early Enter is handled rather than lost.
   $("#chat-form").onsubmit = (e) => { e.preventDefault(); const m = e.target.m.value.trim(); if (m) { e.target.reset(); send(m); } };
   $$(".suggest button", panel).forEach((b) => b.onclick = () => send(b.textContent));
+  const earlier = document.createElement("div");   // history renders above anything sent meanwhile
+  log.appendChild(earlier);
+  const history = await api(`/api/lessons/${L.id}/chat`);
+  if (!history.length) add("assistant", `Hi! I've studied **${L.title}**. Ask me to explain a concept, quiz you, or clarify something from the lecture.`, earlier);
+  history.forEach((m) => add(m.role, m.content, earlier));
   $("#clear-chat").onclick = async () => { await api(`/api/lessons/${L.id}/chat`, { method: "DELETE" }); tabChat(panel, L); };
 }
 
@@ -961,10 +968,6 @@ async function renderGroup(id) {
     }
     if (msgs.length) log.scrollTop = log.scrollHeight;
   };
-  await load();
-  if (!last) log.innerHTML = `<div class="empty small">No messages yet. Say hello 👋</div>`;
-  onLive((e) => e.type === "group_message" && e.group_id === id && load());
-  every(30000, load);
   $("#group-form").onsubmit = async (e) => {
     e.preventDefault();
     const content = e.target.m.value.trim(); if (!content) return;
@@ -975,6 +978,10 @@ async function renderGroup(id) {
     catch (err) { toast(err.message); }
     btn.disabled = false;
   };
+  await load();
+  if (!last && !log.children.length) log.innerHTML = `<div class="empty small">No messages yet. Say hello 👋</div>`;
+  onLive((e) => e.type === "group_message" && e.group_id === id && load());
+  every(30000, load);
   $("#leave").onclick = async () => { await api(`/api/groups/${id}/leave`, { method: "POST" }); location.hash = "#/community"; };
 }
 

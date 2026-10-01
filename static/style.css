@@ -195,3 +195,8 @@ table.prov code { word-break: break-all; }
 .live-dot.on { background: var(--good); box-shadow: 0 0 0 3px var(--good-bg); }
 #admin-link { padding: 4px 10px; border-radius: 8px; color: var(--muted); font-weight: 500; }
 #admin-link.active, #admin-link:hover { background: var(--accent-2); color: var(--accent); text-decoration: none; }
+
+/* wide admin tables scroll inside their card instead of widening the page */
+#admin-panel .card { overflow-x: auto; }
+#admin-panel table.prov td code { white-space: pre-wrap; }
+@media (max-width: 720px) { #admin-panel table.prov td:first-child { width: auto; white-space: normal; } }
