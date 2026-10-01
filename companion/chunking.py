@@ -160,7 +160,7 @@ def _split(units: list[dict]) -> list[list[dict]]:
             if running > MAX_WORDS:
                 break
             rest = total - running
-            if running < MIN_WORDS or rest < MIN_WORDS or units[cut - 1]["kind"] == "heading":
+            if running < MIN_WORDS or rest < MIN_WORDS:   # (so a heading, which opens its run, is never cut off)
                 continue
             score = (_cohesion(_window(units, cut - 1, -1), _window(units, cut, 1))
                      + 0.25 * abs(running - TARGET_WORDS) / TARGET_WORDS)   # prefer cuts near the target size
@@ -257,7 +257,7 @@ def embedding_text(chunk: dict) -> str:
     ("It is measured in joules per kelvin") is still found by it. The stored text stays the source's."""
     path = [p for p in chunk.get("section_path") or [] if p]
     context = " › ".join(path)
-    if not context or chunk["text"].startswith(path[-1]):
+    if not context or path[-1] in chunk["text"].split("\n")[:len(path)]:   # it opens with its own heading
         return chunk["text"]
     return f"{context}\n{chunk['text']}"
 
