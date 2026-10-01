@@ -40,6 +40,7 @@ CELL_GAP_EM = 0.8                  # pieces of one line closer than this (in ems
 MIN_FIGURE_AREA = 0.01             # images smaller than 1% of the page are icons or bullets
 MAX_FIGURE_AREA = 0.6              # an image covering most of the page is its background, not a figure
 MAX_HEADING_WORDS = 20
+MAX_FURNITURE_WORDS = 12
 
 _BULLET = re.compile(r"^\s*([•●○◦▪▫■□‣⁃∙·➢➤►✓✔◆◇])\s*")
 _ENUM = re.compile(r"^\s*(\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]|[-–—*])\s+(?=\S)")
@@ -162,9 +163,14 @@ def _strip_furniture(pages: list[dict], bodies: dict) -> dict:
                     number = _page_number(c["text"])
                     repeated = len(pages) >= 2 and seen[(where, _furniture_key(c["text"]))] >= min_pages
                     heading_sized = body and c.get("size") and c["size"] >= body * HEADING_RATIO
+                    small = body and c.get("size") and c["size"] < body * 0.95
                     if number is not None:
                         kinds.append(("page_numbers", number))
-                    elif repeated and not heading_sized:  # the same chapter title atop two pages is not a header
+                    # A running header is a short line in small or body type; the same chapter title atop
+                    # two pages, or a templated sentence that opens every page, is content. (A footer in
+                    # small type may end in a full stop: "All rights reserved.")
+                    elif repeated and not heading_sized and _words(c["text"]) <= MAX_FURNITURE_WORDS \
+                            and (small or not c["text"].rstrip().endswith(".")):
                         found = _PAGE_IN_TEXT.search(c["text"])
                         kinds.append(("headers" if where == "top" else "footers", found.group(1) if found else None))
                     else:
