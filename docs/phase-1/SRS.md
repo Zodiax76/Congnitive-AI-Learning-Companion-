@@ -240,9 +240,9 @@ in `tests/`.
 
 | ID | Requirement | Priority | Acceptance criteria | Status |
 |---|---|---|---|---|
-| **FR-03** | The system shall create a lesson from a YouTube URL. | Must | Accepts watch, youtu.be, shorts, embed and live URLs, and bare 11-character IDs. Rejects other URLs with a message. Takes the title from oEmbed. Test: `test_youtube_id`, `test_youtube_uses_captions` | ✅ |
-| **FR-04** | The system shall accept local audio (mp3, wav, m4a, aac, ogg, flac, opus, wma) and video (mp4, mkv, webm, mov, avi, m4v) uploads up to 500 MB. | Must | Other types get 400. Oversized uploads get 413 and leave no file behind. The stored file is named by lesson ID, never by the client's filename. | ✅ |
-| **FR-05** | The system shall accept PDF uploads and extract text per page. | Must | Each passage carries its page number. PDFs without a text layer fail with a clear message. Test: `test_pdf_and_subtitle_uploads` | ✅ (OCR ⏳ Phase 4) |
+| **FR-03** | The system shall create a lesson from a YouTube URL. | Must | Accepts watch, youtu.be, shorts, embed and live URLs, and bare 11-character IDs. Rejects other URLs with a message. A preview shows the title, channel, length, chapters and caption availability before adding; removed, private and live videos are refused with the reason (Phase 3). Test: `test_youtube_id`, `test_youtube_uses_captions`, `test_youtube_preview_shows_metadata_and_captions`, `test_youtube_videos_that_cant_be_used_are_refused` | ✅ |
+| **FR-04** | The system shall accept local audio (mp3, wav, m4a, aac, ogg, flac, opus, wma) and video (mp4, mkv, webm, mov, avi, m4v) uploads up to 500 MB. | Must | Other types get 400. Oversized uploads get 413 and leave no file behind. The stored file is named by lesson ID, never by the client's filename. Files are checked by their contents: a file that doesn't decode, or has no audio track, gets 400 (Phase 3). Test: `test_bad_media_is_refused_at_upload`, `test_audio_file_formats_are_accepted` | ✅ |
+| **FR-05** | The system shall accept PDF uploads and extract text per page. | Must | Each passage carries its page number, its paragraph and that paragraph's position on the page. Pages without a text layer are read with OCR. Locked or invalid PDFs are refused at upload. Test: `test_pdf_and_subtitle_uploads`, `test_pdf_paragraphs_keep_page_and_position`, `test_scanned_pages_are_read_with_ocr` | ✅ (OCR added in Phase 3) |
 | **FR-06** | The system shall generate a transcript automatically. | Must | YouTube: captions (any language, translated to English when needed), otherwise audio + local Whisper. Uploads: local Whisper with voice-activity detection. Every segment has a start time. Subtitle files (.srt/.vtt) keep their cue times. Failures state the reason. Test: `test_youtube_without_captions_or_audio_fails_cleanly`, `test_srt_parsing` | ✅ |
 
 ### 4.3 AI study-kit generation
@@ -742,10 +742,10 @@ the machine use.
 |---|---|---|---|---|
 | FR-01 | UC-A1 | — | `main.register/login` | test_register_login_and_duplicate |
 | FR-02 | UC-S1 | US-17 | `main.search_users`, `user_by_username` | test_username_discovery |
-| FR-03 | UC-C1 | US-01 | `ingest.youtube_id/segments` | test_youtube_id, test_youtube_uses_captions |
-| FR-04 | UC-C2 | US-02 | `main.add_upload` | test_pdf_and_subtitle_uploads |
-| FR-05 | UC-C4 | US-03 | `ingest.pdf_segments` | test_pdf_and_subtitle_uploads |
-| FR-06 | UC-C1/C2/C5 | US-01/02 | `ingest.transcribe_media`, `subtitle_segments` | test_srt_parsing, test_youtube_without_captions_or_audio_fails_cleanly |
+| FR-03 | UC-C1 | US-01 | `youtube.video_id/preview/ingest` | test_youtube_id, test_youtube_uses_captions, test_youtube_preview_shows_metadata_and_captions |
+| FR-04 | UC-C2 | US-02 | `learning.add_upload`, `ingest.validate_file`, `media.probe` | test_pdf_and_subtitle_uploads, test_bad_media_is_refused_at_upload |
+| FR-05 | UC-C4 | US-03 | `pdfdoc.validate/extract` | test_pdf_and_subtitle_uploads, test_scanned_pages_are_read_with_ocr |
+| FR-06 | UC-C1/C2/C5 | US-01/02 | `media.transcribe`, `youtube.ingest`, `subtitle_segments` | test_srt_parsing, test_video_upload_keeps_metadata_and_timestamps, test_youtube_without_captions_is_transcribed_with_whisper |
 | FR-07–09 | UC-C3 | US-05 | `ai.study_pack` (outline) | test_sample_lesson_is_analysed_into_a_study_kit |
 | FR-10 | UC-C3 | US-06 | `ai._repair`, `offline.glossary_entries` | test_reports_and_exports |
 | FR-11 | UC-C3, UC-L3 | US-11 | `offline.make_flashcards` | test_practice_updates_mastery_and_progress |

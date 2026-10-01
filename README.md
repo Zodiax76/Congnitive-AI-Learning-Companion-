@@ -14,6 +14,7 @@ Paste YouTube URL → Extract/Transcribe → Analyze → Generate Reports & Note
 |---|---|
 | 1 — Requirements & design | [SRS](docs/phase-1/SRS.md) · [use-case diagrams](docs/phase-1/diagrams/) · [model benchmark](docs/phase-1/model-benchmark.md) |
 | 2 — Enterprise architecture | [Architecture](docs/phase-2/ARCHITECTURE.md) |
+| 3 — Multi-source ingestion | [Ingestion](docs/phase-3/INGESTION.md) |
 
 ## Run it
 
@@ -43,7 +44,7 @@ administrator** and sees the **Admin** console. Then click **Try a sample lectur
 Prometheus. See [ARCHITECTURE §7](docs/phase-2/ARCHITECTURE.md#7-deployment).
 
 **Tests:** `.venv\Scripts\python -m pip install -r requirements-dev.txt`, then
-`.venv\Scripts\python -m pytest`. That's 74 tests, with no network or models needed.
+`.venv\Scripts\python -m pytest`. That's 93 tests, with no network or language models needed.
 
 ## Architecture
 
@@ -75,6 +76,7 @@ each is met and tested: [ARCHITECTURE §4](docs/phase-2/ARCHITECTURE.md#4-the-el
 | Language model | `gemma3:4b` (`COMPANION_LLM`) | the project's own Ollama, port 11435, CPU |
 | Embeddings | `qwen3-embedding:0.6b` | same Ollama |
 | Speech-to-text | Whisper `base` (faster-whisper) | inside the pipeline worker |
+| OCR (scanned PDF pages) | RapidOCR, PP-OCR models bundled with it | inside the pipeline worker, CPU |
 
 There is no cloud AI code in the project. Output is grounded: JSON-schema-constrained decoding,
 locators checked against the transcript, quiz answers verified and shuffled. Each study kit records
@@ -85,7 +87,7 @@ its model, model version, settings and input hash. Details:
 
 | Area | What you get |
 |---|---|
-| **Ingest** | YouTube (captions, else audio + Whisper) · audio/video · PDF by page · .txt/.md/.srt/.vtt — originals encrypted at rest |
+| **Ingest** | YouTube with a preview (metadata, chapters, caption check; captions, else audio + Whisper) · audio/video checked by content, audio extracted for Whisper · PDF by page and paragraph, scanned pages by OCR · .txt/.md/.srt/.vtt. Every passage keeps its timestamp or page; originals encrypted at rest |
 | **Analyze** | Summary, topics, difficulty, study time · chapters · key points · glossary · knowledge graph |
 | **Chat with lecture** | RAG answers with clickable timestamps/pages |
 | **Practice** | Bloom's-taxonomy quiz · SM-2 flashcards · "explain it back" grading |
@@ -116,4 +118,5 @@ The main settings are below; all of them are listed in `.env.example`.
 - The container deployment is written and checked but hasn't been run (no Docker on the development
   PC).
 - Single-machine scale: SQLite per service and in-memory rate limits. See ARCHITECTURE §9.
-- Scanned PDFs need OCR (planned for Phase 4).
+- YouTube ingestion is tested with faked network calls only: YouTube is blocked on the development
+  network. See [INGESTION §8](docs/phase-3/INGESTION.md#8-limitations).
