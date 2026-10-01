@@ -84,7 +84,7 @@ class FasterWhisper(SpeechToText):
                     f"(Hugging Face: {str(hf_error)[:100]}; ModelScope: {str(ms_error)[:100]})") from ms_error
             return WhisperModel(str(folder), device="cpu", compute_type="int8")
 
-    def transcribe(self, path: Path) -> list[dict]:
+    def transcribe(self, path: Path, on_progress=None) -> tuple[list[dict], dict]:
         if not self.available():
             raise ModelError("Audio/video transcription needs faster-whisper: pip install faster-whisper")
         with self._lock:  # two jobs at once must not download/load the model twice
@@ -92,11 +92,16 @@ class FasterWhisper(SpeechToText):
                 self._model = self._load()
         try:
             with metrics.Timer(metrics.MODEL_SECONDS, kind="speech", model=self.name):
-                segments, _info = self._model.transcribe(str(path), vad_filter=True)
-                out = [{"text": s.text.strip(), "start": float(s.start), "page": None} for s in segments]
+                segments, info = self._model.transcribe(str(path), vad_filter=True)
+                out = []
+                for s in segments:  # a generator: transcription happens as we iterate
+                    out.append({"text": s.text.strip(), "start": float(s.start), "end": float(s.end), "page": None})
+                    if on_progress and info.duration:
+                        on_progress(min(1.0, s.end / info.duration))
         except Exception as exc:
             raise ModelError(f"transcription failed: {str(exc)[:200]}") from exc
         out = [s for s in out if s["text"]]
         if not out:
             raise ModelError("no speech was detected in the file")
-        return out
+        return out, {"language": info.language, "language_probability": round(float(info.language_probability), 3),
+                     "duration": round(float(info.duration), 2), "model": self.name}

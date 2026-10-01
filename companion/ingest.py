@@ -1,15 +1,17 @@
 """Turn a source (YouTube URL, audio/video file, PDF, text/subtitle file) into segments.
 
-A segment is {"text": str, "start": seconds | None, "page": int | None}. Every
-later stage cites segments by their locator, so a note or chat answer can
-point back to "[12:30]" in a video or "[p. 4]" in a PDF.
+A segment is {"text": str, "start": seconds | None, "page": int | None, ...}. Every later stage
+cites segments by their locator, so a note or chat answer can point back to "[12:30]" in a video
+or "[p. 4]" in a PDF. Media segments also carry "end"; PDF segments carry "block" (paragraph on
+the page), "bbox" (its position) and "method" ("text" or "ocr").
+
+    validate_file(path, filename) -> (source_type, metadata)   at upload, before anything is queued
+    extract_file(path, source_type, progress) -> (segments, details)   in the pipeline worker
+    youtube.preview(url) / youtube.ingest(video_id, progress)          the same two steps for YouTube
+
+The work is in youtube.py, media.py and pdfdoc.py.
 """
-import json
-import os
 import re
-import tempfile
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus", ".wma"}
@@ -19,14 +21,13 @@ SUBTITLE_EXT = {".srt", ".vtt"}
 PDF_EXT = {".pdf"}
 ALLOWED_EXT = AUDIO_EXT | VIDEO_EXT | TEXT_EXT | SUBTITLE_EXT | PDF_EXT
 
-YOUTUBE_ID = re.compile(r"(?:v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})")
-
 
 class IngestError(Exception):
     """A source could not be turned into text; the message is shown to the user."""
 
 
 def source_type_for(filename: str) -> str:
+    """The type a file claims by its extension; validate_file then checks its contents agree."""
     ext = Path(filename).suffix.lower()
     if ext in AUDIO_EXT:
         return "audio"
@@ -40,99 +41,60 @@ def source_type_for(filename: str) -> str:
 
 
 def youtube_id(url: str) -> str:
-    url = url.strip()
-    if re.fullmatch(r"[A-Za-z0-9_-]{11}", url):
-        return url
-    match = YOUTUBE_ID.search(url)
-    if not match:
-        raise IngestError("That doesn't look like a YouTube video URL.")
-    return match.group(1)
+    from . import youtube
+
+    return youtube.video_id(url)
 
 
-def youtube_title(video_id: str) -> str:
-    query = urllib.parse.urlencode({"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"})
-    try:
-        with urllib.request.urlopen(f"https://www.youtube.com/oembed?{query}", timeout=10) as resp:
-            return json.load(resp).get("title") or f"YouTube video {video_id}"
-    except Exception:
-        return f"YouTube video {video_id}"
+def _read_text(path: Path) -> str:
+    raw = path.read_bytes()
+    if b"\x00" in raw[:4096]:
+        raise IngestError("this file isn't plain text (it contains binary data)")
+    return raw.decode("utf-8", errors="replace")
 
 
-def youtube_segments(video_id: str) -> list[dict]:
-    """Captions first (fast, free); fall back to downloading audio and running Whisper."""
-    try:
-        return _youtube_captions(video_id)
-    except Exception as caption_error:
-        try:
-            return _youtube_audio_transcribe(video_id)
-        except IngestError as audio_error:
-            raise IngestError(
-                f"No captions available ({type(caption_error).__name__}: {str(caption_error)[:160]}) "
-                f"and audio transcription failed ({audio_error})."
-            ) from audio_error
+def validate_file(path: Path, filename: str) -> tuple[str, dict]:
+    """Check an upload by its contents. Returns (source_type, metadata) or raises IngestError."""
+    claimed = source_type_for(filename)
+    ext = Path(filename).suffix.lower()
+    if claimed == "pdf":
+        from . import pdfdoc
+
+        meta = pdfdoc.validate(path)
+    elif claimed in ("audio", "video"):
+        from . import media
+
+        meta = media.probe(path)
+        claimed = meta["kind"]   # an .mp4 holding only sound is audio; cover art isn't video
+    else:
+        text = _read_text(path)
+        segments = subtitle_segments(text) if ext in SUBTITLE_EXT else text_segments(text)
+        if not segments:
+            raise IngestError("the file is empty" if not text.strip() else "the subtitle file has no timed captions")
+        meta = {"kind": "subtitles" if ext in SUBTITLE_EXT else "text", "characters": len(text),
+                "words": len(text.split()), "segments": len(segments), "size_bytes": path.stat().st_size}
+        if ext in SUBTITLE_EXT and segments:
+            meta["duration"] = segments[-1]["start"]
+    return claimed, {**meta, "filename": filename, "extension": ext}
 
 
-def _youtube_captions(video_id: str) -> list[dict]:
-    from youtube_transcript_api import NoTranscriptFound, YouTubeTranscriptApi
+def extract_file(path: Path, source_type: str, progress=lambda message: None, meta: dict | None = None) -> tuple[list[dict], dict]:
+    """(segments, details) for an uploaded file that validate_file accepted."""
+    if source_type == "pdf":
+        from . import pdfdoc
 
-    api = YouTubeTranscriptApi()
-    try:
-        fetched = api.fetch(video_id, languages=["en", "en-US", "en-GB", "en-IN"])
-    except NoTranscriptFound:
-        # Take whatever language exists and ask YouTube to translate it to English.
-        transcript = next(iter(api.list(video_id)))
-        fetched = transcript.translate("en").fetch() if transcript.is_translatable else transcript.fetch()
-    segments = [{"text": s.text.replace("\n", " ").strip(), "start": float(s.start), "page": None}
-                for s in fetched.snippets]
-    return [s for s in segments if s["text"]]
+        return pdfdoc.extract(path, progress)
+    if source_type in ("audio", "video"):
+        from . import media
 
-
-def _youtube_audio_transcribe(video_id: str) -> list[dict]:
-    try:
-        import yt_dlp
-    except ImportError as exc:
-        raise IngestError("yt-dlp is not installed") from exc
-    with tempfile.TemporaryDirectory() as tmp:
-        opts = {"format": "bestaudio/best", "outtmpl": os.path.join(tmp, "audio.%(ext)s"),
-                "quiet": True, "noprogress": True}
-        try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
-        except Exception as exc:
-            raise IngestError(f"could not download audio: {str(exc)[:160]}") from exc
-        files = list(Path(tmp).glob("audio.*"))
-        if not files:
-            raise IngestError("audio download produced no file")
-        return transcribe_media(files[0])
-
-
-def transcribe_media(path: Path) -> list[dict]:
-    """Local speech-to-text through the model abstraction layer (faster-whisper by default)."""
-    from platform_core import models
-
-    try:
-        return models.transcriber().transcribe(path)
-    except models.ModelError as exc:
-        raise IngestError(str(exc)) from exc
-
-
-def pdf_segments(path: Path) -> list[dict]:
-    from pypdf import PdfReader
-
-    try:
-        reader = PdfReader(str(path))
-    except Exception as exc:
-        raise IngestError(f"could not open PDF: {str(exc)[:160]}") from exc
-    segments = []
-    for number, page in enumerate(reader.pages, start=1):
-        text = re.sub(r"[ \t]+", " ", page.extract_text() or "")
-        for para in re.split(r"\n\s*\n", text):
-            para = " ".join(para.split())
-            if para:
-                segments.append({"text": para, "start": None, "page": number})
+        segments, info = media.transcribe(path, progress, meta if meta and meta.get("audio") else None)
+        return segments, {"transcript_source": "whisper", "transcription": info}
+    progress("Reading the text")
+    text = _read_text(path)
+    segments = subtitle_segments(text) if path.suffix.lower() in SUBTITLE_EXT else text_segments(text)
     if not segments:
-        raise IngestError("the PDF has no extractable text (it may be a scanned image)")
-    return segments
+        raise IngestError("the file is empty")
+    return segments, {}
 
 
 _CUE_TIME = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->")
@@ -161,19 +123,6 @@ def subtitle_segments(text: str) -> list[dict]:
 def text_segments(text: str) -> list[dict]:
     paras = [" ".join(p.split()) for p in re.split(r"\n\s*\n", text)]
     return [{"text": p, "start": None, "page": None} for p in paras if p]
-
-
-def file_segments(path: Path) -> list[dict]:
-    ext = path.suffix.lower()
-    if ext in PDF_EXT:
-        return pdf_segments(path)
-    if ext in AUDIO_EXT | VIDEO_EXT:
-        return transcribe_media(path)
-    raw = path.read_text(encoding="utf-8", errors="replace")
-    segments = subtitle_segments(raw) if ext in SUBTITLE_EXT else text_segments(raw)
-    if not segments:
-        raise IngestError("the file is empty")
-    return segments
 
 
 def fmt_time(seconds: float) -> str:

@@ -4,11 +4,12 @@ The rest of the code asks for capabilities, not products:
     llm()          -> LanguageModel   (chat with optional JSON-schema output)
     embedder()     -> Embedder        (texts -> normalised vectors)
     transcriber()  -> SpeechToText    (audio/video file -> timestamped segments)
+    ocr()          -> TextReader      (page image -> text lines with positions)
 Providers are chosen by configuration (COMPANION_LLM_PROVIDER=ollama, COMPANION_LLM=gemma3:4b, ...),
 so swapping a model or a runtime is a settings change. Tests install fakes with use().
 """
-from .base import Embedder, LanguageModel, ModelError, SpeechToText
-from . import ollama, whisper
+from .base import Embedder, LanguageModel, ModelError, SpeechToText, TextReader
+from . import ocr as _ocr, ollama, whisper
 
 _active: dict[str, object] = {}
 
@@ -31,6 +32,12 @@ def transcriber() -> SpeechToText:
     return _active["transcriber"]
 
 
+def ocr() -> TextReader:
+    if "ocr" not in _active:
+        _active["ocr"] = _ocr.RapidOCREngine.from_config()
+    return _active["ocr"]
+
+
 def use(kind: str, provider) -> None:
     """Install a provider explicitly (tests, or a deployment wiring its own)."""
     _active[kind] = provider
@@ -40,4 +47,5 @@ def reset() -> None:
     _active.clear()
 
 
-__all__ = ["llm", "embedder", "transcriber", "use", "reset", "LanguageModel", "Embedder", "SpeechToText", "ModelError"]
+__all__ = ["llm", "embedder", "transcriber", "ocr", "use", "reset", "LanguageModel", "Embedder", "SpeechToText",
+           "TextReader", "ModelError"]

@@ -1,8 +1,8 @@
 """End-to-end: every stage of the learning flow, through the gateway, across all services."""
 from fastapi.testclient import TestClient
 
-from companion import ingest
-from conftest import connect, gateway_app, minimal_pdf, ready_lesson, ready_sample
+from companion import ingest, youtube
+from conftest import FakeTrack, connect, gateway_app, minimal_pdf, ready_lesson, ready_sample
 
 
 def test_requires_login():
@@ -159,36 +159,32 @@ def test_pdf_and_subtitle_uploads(new_user):
     assert [s["start"] for s in lesson["segments"]] == [1, 65]
 
     assert client.post("/api/lessons/upload", files={"file": ("x.exe", b"MZ", "application/octet-stream")}).status_code == 400
-    empty = ready_lesson(client, client.post("/api/lessons/upload", files={"file": ("empty.txt", b"", "text/plain")}))
-    assert empty["status"] == "failed" and "empty" in empty["status_detail"]
+    empty = client.post("/api/lessons/upload", files={"file": ("empty.txt", b"", "text/plain")})
+    assert empty.status_code == 400 and "empty" in empty.json()["detail"]     # refused at upload, nothing queued
 
 
 def test_youtube_uses_captions(new_user, monkeypatch):
     client = new_user()
-    monkeypatch.setattr(ingest, "youtube_title", lambda vid: "Binary Search Explained")
-    monkeypatch.setattr(ingest, "_youtube_captions", lambda vid: [
-        {"text": "Binary search is an algorithm that finds an item in a sorted list by halving the search space.", "start": 0.0, "page": None},
-        {"text": "Each comparison discards half of the remaining elements, so it runs in logarithmic time.", "start": 12.5, "page": None},
-        {"text": "A sorted list is required because binary search relies on ordering.", "start": 30.0, "page": None},
-    ])
+    monkeypatch.setattr(youtube, "_oembed", lambda vid: {"title": "Binary Search Explained", "author_name": "CS Lectures"})
+    monkeypatch.setattr(youtube, "_caption_tracks", lambda vid: [FakeTrack([
+        ("Binary search is an algorithm that finds an item in a sorted list by halving the search space.", 0.0, 6.0),
+        ("Each comparison discards half of the remaining elements, so it runs in logarithmic time.", 12.5, 5.0),
+        ("A sorted list is required because binary search relies on ordering.", 30.0, 4.0)])])
     assert client.post("/api/lessons/youtube", json={"url": "not a url"}).status_code == 400
     lesson = ready_lesson(client, client.post("/api/lessons/youtube", json={"url": "https://youtu.be/dQw4w9WgXcQ?t=3"}))
     assert lesson["status"] == "ready" and lesson["source_ref"] == "dQw4w9WgXcQ"
     assert lesson["title"] == "Binary Search Explained"
     assert any(c["term"] == "binary search" for c in lesson["analysis"]["concepts"])
+    meta = lesson["source_meta"]
+    assert meta["transcript_source"] == "captions" and meta["channel"] == "CS Lectures"
+    assert lesson["segments"][1] == {"text": "Each comparison discards half of the remaining elements, so it runs in logarithmic time.",
+                                     "start": 12.5, "end": 17.5, "page": None}
 
 
 def test_youtube_without_captions_or_audio_fails_cleanly(new_user, monkeypatch):
     client = new_user()
-    monkeypatch.setattr(ingest, "youtube_title", lambda vid: "No captions")
-
-    def no_captions(vid):
-        raise RuntimeError("TranscriptsDisabled")
-
-    def no_audio(vid):
-        raise ingest.IngestError("could not download audio")
-
-    monkeypatch.setattr(ingest, "_youtube_captions", no_captions)
-    monkeypatch.setattr(ingest, "_youtube_audio_transcribe", no_audio)
+    monkeypatch.setattr(youtube, "_oembed", lambda vid: {"title": "No captions"})
+    monkeypatch.setattr(youtube, "_caption_tracks", lambda vid: [])      # the video has no caption tracks
     lesson = ready_lesson(client, client.post("/api/lessons/youtube", json={"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}))
-    assert lesson["status"] == "failed" and "could not download audio" in lesson["status_detail"]
+    assert lesson["status"] == "failed"
+    assert "has no captions" in lesson["status_detail"] and "could not download the audio" in lesson["status_detail"]

@@ -46,6 +46,20 @@ class SpeechToText:
     def available(self) -> bool:
         raise NotImplementedError
 
-    def transcribe(self, path: Path) -> list[dict]:
-        """[{"text": str, "start": seconds, "page": None}]"""
+    def transcribe(self, path: Path, on_progress=None) -> tuple[list[dict], dict]:
+        """(segments, info). segments: [{"text", "start": seconds, "end": seconds, "page": None}];
+        info: {"language", "language_probability", "duration"}. on_progress(fraction 0-1) is called
+        as transcription advances."""
+        raise NotImplementedError
+
+
+class TextReader:
+    """OCR: an image -> text lines with pixel boxes."""
+    name = "unknown"
+
+    def available(self) -> bool:
+        raise NotImplementedError
+
+    def read(self, image) -> list[dict]:
+        """[{"text", "score": 0-1, "box": [x0, y0, x1, y1] in pixels}]"""
         raise NotImplementedError

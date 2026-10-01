@@ -17,6 +17,11 @@ prometheus_client==0.26.0
 
 # ---- content ingestion
 pypdf==6.19.0
+# PDF text with positions (paragraph boxes) and page rendering for OCR.
+pypdfium2==5.13.0
+# OCR for scanned PDF pages: PP-OCR models (bundled in the wheel, ~32 MB) on ONNX Runtime, CPU.
+rapidocr==3.9.2
+onnxruntime==1.30.0
 youtube-transcript-api==1.2.4
 yt-dlp==2026.8.19
 # Local speech-to-text for audio/video and caption-less YouTube videos.

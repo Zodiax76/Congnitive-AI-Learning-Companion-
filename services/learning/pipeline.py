@@ -10,9 +10,10 @@ twice leaves the same result, which the queue's at-least-once delivery requires.
 """
 import json
 import logging
+import time
 from pathlib import Path
 
-from companion import ai, ingest
+from companion import ai, ingest, youtube
 from platform_core import db, http, queue, storage
 
 from . import store
@@ -45,24 +46,55 @@ def _lesson(lesson_id: int) -> dict:
     return lesson
 
 
+class Reporter:
+    """Shows what a stage is doing on the lesson ("Transcribing speech locally (40%)"), at most every
+    few seconds so a long transcription doesn't flood the database and the owner's browser."""
+
+    def __init__(self, lesson_id: int, status: str, heartbeat, every: float = 2.5):
+        self.lesson_id, self.status, self.heartbeat, self.every = lesson_id, status, heartbeat, every
+        self.last, self.shown = 0.0, None
+
+    def __call__(self, detail: str) -> None:
+        now = time.monotonic()
+        stage = detail.split(" (")[0]   # a new stage shows at once; a new percentage waits its turn
+        if stage != (self.shown or "").split(" (")[0] or now - self.last >= self.every:
+            store.set_status(self.lesson_id, self.status, detail)
+            self.heartbeat(detail)
+            self.last, self.shown = now, detail
+
+
+def _summary(kind: str, segments: list[dict], details: dict) -> str:
+    if kind == "pdf":
+        ocr = details.get("ocr_pages") or []
+        return f"{len(segments)} paragraphs from {details.get('text_pages', 0) + len(ocr)} pages" + (f", {len(ocr)} by OCR" if ocr else "")
+    source = details.get("transcript_source")
+    return f"{len(segments)} segments" + (f" from {source}" if source else "")
+
+
 def ingest_lesson(payload: dict, progress) -> None:
     lesson = _lesson(payload["lesson_id"])
     kind = lesson["source_type"]
-    store.set_status(lesson["id"], "extracting", "Transcribing speech locally — this can take a few minutes"
-                     if kind in ("audio", "video") else "Extracting text")
+    report = Reporter(lesson["id"], "extracting", progress)
+    report("Reading the PDF" if kind == "pdf" else "Preparing the recording" if kind in ("audio", "video")
+           else "Reading the source")
+    known = db.loads(lesson["source_meta"], {})
     try:
         if kind == "sample":
             _title, segments = sample_segments(lesson["source_ref"])
+            details = {"kind": "sample", "transcript_source": "bundled sample"}
         elif kind == "youtube":
-            segments = ingest.youtube_segments(lesson["source_ref"])
+            segments, details = youtube.ingest(lesson["source_ref"], report, known)
         else:
             with storage.store().decrypted_copy(lesson["source_ref"], suffix=Path(lesson["source_ref"]).suffix) as path:
-                segments = ingest.file_segments(path)
+                segments, details = ingest.extract_file(path, kind, report, known)
     except ingest.IngestError as exc:
         raise Permanent(str(exc)) from exc
     with db.connect(store.DB) as conn:
         conn.execute("UPDATE lessons SET segments=? WHERE id=?", (json.dumps(segments), lesson["id"]))
-    progress(f"{len(segments)} segments extracted")
+        if kind == "youtube" and details.get("title") and lesson["title"].startswith("YouTube video "):
+            conn.execute("UPDATE lessons SET title=? WHERE id=?", (details["title"][:200], lesson["id"]))
+    store.merge_meta(lesson["id"], {**details, "extracted_at": db.now(), "segment_count": len(segments)})
+    progress(_summary(kind, segments, details))
     queue.enqueue("lesson.index", {"lesson_id": lesson["id"]}, dedupe_key=f"index:{lesson['id']}")
 
 

@@ -1,6 +1,7 @@
 """RAG engine: the only owner of the vector database.
 
-index   chunk a lecture (~120-word passages that keep their timestamp/page), embed each with the
+index   chunk a lecture (~120-word passages that keep their timestamps or page; a passage never
+        spans two pages), embed each with the
         local embedding model, store them in the vector DB.
 search  rank passages for a question by a blend of meaning (cosine similarity of embeddings) and
         wording (BM25), so both paraphrases and exact terms are found. Lessons without stored
@@ -36,8 +37,13 @@ internal = [Depends(auth.require_service)]
 
 
 def chunks_for(segments: list[dict]) -> list[dict]:
-    return [{"idx": i, "loc": c["loc"], "text": c["text"]}
+    return [{"idx": i, "loc": c["loc"], "end_loc": c["end_loc"], "page": c["page"], "text": c["text"]}
             for i, c in enumerate(offline.build_chunks(offline.build_units(segments)))]
+
+
+def _hit(src, passage: dict) -> dict:
+    return {"title": src.title, "lesson_id": src.lesson_id, "loc": passage["loc"],
+            "end_loc": passage.get("end_loc") or passage["loc"], "page": passage.get("page"), "text": passage["text"]}
 
 
 class IndexIn(BaseModel):
@@ -88,11 +94,11 @@ def search(body: SearchIn):
         stored = store.passages(src.lesson_id) if src.lesson_id is not None else []
         if stored:
             for p in stored:
-                candidates.append({"title": src.title, "lesson_id": src.lesson_id, "loc": p["loc"], "text": p["text"]})
+                candidates.append(_hit(src, p))
                 vecs.append(p["vector"])
         else:
             for c in chunks_for(src.segments):
-                candidates.append({"title": src.title, "lesson_id": src.lesson_id, "loc": c["loc"], "text": c["text"]})
+                candidates.append(_hit(src, c))
                 vecs.append(None)
     if not candidates:
         return {"hits": [], "mode": "none"}

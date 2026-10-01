@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS lessons (
     provenance TEXT NOT NULL DEFAULT '{}',
     source_sha256 TEXT NOT NULL DEFAULT '',
     indexed_chunks INTEGER NOT NULL DEFAULT 0,
+    source_meta TEXT NOT NULL DEFAULT '{}',  -- what the source is: duration, codecs, pages, channel, captions...
     created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS quiz_questions (
@@ -87,8 +88,19 @@ CREATE INDEX IF NOT EXISTS idx_shares_group ON shares(group_id);
 """
 
 
+MIGRATIONS = [("lessons", "source_meta", "TEXT NOT NULL DEFAULT '{}'")]   # added in Phase 3
+
+
 def init():
-    db.init(DB, SCHEMA)
+    db.init(DB, SCHEMA, MIGRATIONS)
+
+
+def merge_meta(lesson_id: int, details: dict) -> None:
+    with db.connect(DB, immediate=True) as conn:
+        row = db.one(conn, "SELECT source_meta FROM lessons WHERE id=?", lesson_id)
+        if row:
+            meta = {**db.loads(row["source_meta"], {}), **details}
+            conn.execute("UPDATE lessons SET source_meta=? WHERE id=?", (json.dumps(meta), lesson_id))
 
 
 def set_status(lesson_id: int, status: str, detail: str = "") -> None:

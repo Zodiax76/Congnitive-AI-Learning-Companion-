@@ -49,7 +49,8 @@ class QdrantStore:
         with self.lock:
             name = self._collection(len(items[0]["vector"]), create=True)
             points = [models.PointStruct(id=lesson_id * 100_000 + it["idx"], vector=[float(x) for x in it["vector"]],
-                                         payload={"lesson_id": lesson_id, "idx": it["idx"], "loc": it["loc"], "text": it["text"]})
+                                         payload={"lesson_id": lesson_id, "idx": it["idx"], "loc": it["loc"], "text": it["text"],
+                                                  "end_loc": it.get("end_loc"), "page": it.get("page")})
                       for it in items]
             self.client.upsert(name, points=points)
 
@@ -100,15 +101,18 @@ class SqliteStore:
         lesson_id INTEGER NOT NULL, idx INTEGER NOT NULL, loc TEXT NOT NULL, text TEXT NOT NULL,
         vector BLOB NOT NULL, PRIMARY KEY (lesson_id, idx))"""
 
+    MIGRATIONS = [("passages", "end_loc", "TEXT"), ("passages", "page", "INTEGER")]
+
     def __init__(self):
         self.path = config.db_path("vectors")
-        db.init(self.path, self.SCHEMA)
+        db.init(self.path, self.SCHEMA, self.MIGRATIONS)
 
     def upsert(self, lesson_id: int, items: list[dict]) -> None:
         with db.connect(self.path) as conn:
-            conn.executemany("INSERT OR REPLACE INTO passages VALUES (?,?,?,?,?)",
-                             [(lesson_id, it["idx"], it["loc"], it["text"], np.asarray(it["vector"], dtype=np.float32).tobytes())
-                              for it in items])
+            conn.executemany("INSERT OR REPLACE INTO passages (lesson_id, idx, loc, text, vector, end_loc, page) "
+                             "VALUES (?,?,?,?,?,?,?)",
+                             [(lesson_id, it["idx"], it["loc"], it["text"], np.asarray(it["vector"], dtype=np.float32).tobytes(),
+                               it.get("end_loc"), it.get("page")) for it in items])
 
     def delete(self, lesson_id: int) -> None:
         with db.connect(self.path) as conn:
@@ -125,7 +129,8 @@ class SqliteStore:
         for lid in lesson_ids:
             for p in self.passages(lid):
                 if len(p["vector"]) == len(q):
-                    hits.append({k2: p[k2] for k2 in ("lesson_id", "idx", "loc", "text")} | {"score": float(p["vector"] @ q)})
+                    hits.append({k2: p[k2] for k2 in ("lesson_id", "idx", "loc", "end_loc", "page", "text")}
+                                | {"score": float(p["vector"] @ q)})
         return sorted(hits, key=lambda h: -h["score"])[:k]
 
     def count(self) -> int:

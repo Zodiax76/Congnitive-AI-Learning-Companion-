@@ -12,10 +12,11 @@ import time
 from pathlib import Path
 
 from fastapi import Depends, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from companion import ai, exports, ingest, learning, offline
+from companion import ai, exports, ingest, learning, offline, youtube
 from platform_core import audit, auth, crypto, db, http, queue, storage
 from platform_core.service import client_ip, create_app
 
@@ -73,11 +74,12 @@ def engine(user: auth.User = Depends(auth.current_user)):
 
 # ================================================================ lessons
 
-def _new_lesson(owner: auth.User, title: str, source_type: str, source_ref: str, sha: str = "") -> int:
+def _new_lesson(owner: auth.User, title: str, source_type: str, source_ref: str, sha: str = "", meta: dict | None = None) -> int:
     with db.connect(DB) as conn:
-        lesson_id = db.insert(conn, """INSERT INTO lessons (owner_id, title, source_type, source_ref, status, source_sha256, created_at)
-                                       VALUES (?,?,?,?, 'queued', ?, ?)""",
-                              owner.id, title[:200], source_type, source_ref, sha, db.now())
+        lesson_id = db.insert(conn, """INSERT INTO lessons (owner_id, title, source_type, source_ref, status, source_sha256,
+                                                          source_meta, created_at)
+                                       VALUES (?,?,?,?, 'queued', ?, ?, ?)""",
+                              owner.id, title[:200], source_type, source_ref, sha, json.dumps(meta or {}), db.now())
     queue.enqueue("lesson.ingest", {"lesson_id": lesson_id}, dedupe_key=f"ingest:{lesson_id}")
     return lesson_id
 
@@ -86,13 +88,23 @@ class YouTubeIn(BaseModel):
     url: str = Field(min_length=5, max_length=500)
 
 
+@app.post("/api/lessons/youtube/preview")
+def preview_youtube(body: YouTubeIn, user: auth.User = Depends(auth.require("lesson:create"))):
+    """Validate a video and show its details and caption availability before it is added."""
+    try:
+        return youtube.preview(body.url)
+    except ingest.IngestError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @app.post("/api/lessons/youtube")
 def add_youtube(body: YouTubeIn, request: Request, user: auth.User = Depends(auth.require("lesson:create"))):
     try:
-        video_id = ingest.youtube_id(body.url)
+        video_id = youtube.video_id(body.url)
+        meta = youtube.quick_check(video_id)   # rejects a video that doesn't exist; the worker gets the rest
     except ingest.IngestError as exc:
         raise HTTPException(400, str(exc))
-    lesson_id = _new_lesson(user, ingest.youtube_title(video_id), "youtube", video_id)
+    lesson_id = _new_lesson(user, meta["title"], "youtube", video_id, meta=meta)
     record(request, "lesson.create", user, target_type="lesson", target_id=lesson_id, details={"source": "youtube"})
     return {"id": lesson_id}
 
@@ -118,10 +130,18 @@ async def add_upload(request: Request, file: UploadFile = File(...), title: str 
             tmp.close()
             Path(tmp.name).unlink(missing_ok=True)
             raise
+    try:
+        # Check the contents, not just the name: a renamed file, a locked PDF or a silent video stops here.
+        source_type, meta = await run_in_threadpool(ingest.validate_file, Path(tmp.name), name)
+    except ingest.IngestError as exc:
+        Path(tmp.name).unlink(missing_ok=True)
+        raise HTTPException(400, f"{name}: {exc}")
     key = f"lessons/{digest.hexdigest()[:16]}-{int(time.time() * 1000)}{Path(name).suffix.lower()}"
     storage.store().save(key, Path(tmp.name))   # encrypted at rest
     Path(tmp.name).unlink(missing_ok=True)
-    lesson_id = _new_lesson(user, title.strip() or Path(name).stem.replace("_", " "), source_type, key, digest.hexdigest())
+    default_title = (meta.get("title") if source_type == "pdf" else (meta.get("tags") or {}).get("title")) or ""
+    lesson_id = _new_lesson(user, title.strip() or default_title.strip() or Path(name).stem.replace("_", " "),
+                            source_type, key, digest.hexdigest(), meta={**meta, "sha256": digest.hexdigest()})
     record(request, "lesson.create", user, target_type="lesson", target_id=lesson_id,
            details={"source": source_type, "bytes": size, "sha256": digest.hexdigest()})
     return {"id": lesson_id}
@@ -145,7 +165,13 @@ def _summary_row(conn, acc: Access, lesson: dict, user_id: int, names: dict) -> 
         "mine": lesson["owner_id"] == user_id, "topics": analysis.get("topics", [])[:4],
         "difficulty": analysis.get("difficulty"), "study_minutes": analysis.get("study_minutes"),
         "mastery": mastery, "access": lesson.get("access") or acc.level(lesson, user_id),
+        "source": _source_card(db.loads(lesson.get("source_meta"), {})),
     }
+
+
+def _source_card(meta: dict) -> dict:
+    """The few source facts a library card shows."""
+    return {k: meta[k] for k in ("thumbnail", "duration", "pages", "channel", "kind", "transcript_source") if meta.get(k)}
 
 
 @app.get("/api/lessons")
@@ -175,7 +201,7 @@ def get_lesson(lesson_id: int, user: auth.User = Depends(auth.current_user)):
             "segments": db.loads(lesson["segments"], []), "analysis": db.loads(lesson["analysis"], {}),
             "notes_md": lesson["notes_md"], "quiz": questions, "flashcard_count": cards,
             "concept_mastery": list(mastery.values()), "provenance": db.loads(lesson["provenance"], {}),
-            "source_sha256": lesson["source_sha256"]}
+            "source_sha256": lesson["source_sha256"], "source_meta": db.loads(lesson["source_meta"], {})}
 
 
 @app.delete("/api/lessons/{lesson_id}")

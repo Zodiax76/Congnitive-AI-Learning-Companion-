@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 _TMP = Path(tempfile.mkdtemp(prefix="companion-test-"))
@@ -112,6 +113,38 @@ def minimal_pdf(pages: list[str]) -> bytes:
     out += "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
     out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     return out
+
+
+class FakeTrack:
+    """A YouTube caption track as youtube-transcript-api returns it."""
+
+    def __init__(self, lines, code="en", language="English", generated=False, translatable=True, translated=None):
+        self.language, self.language_code, self.is_generated, self.is_translatable = language, code, generated, translatable
+        self.lines, self.translated, self.fetches = lines, translated, []
+
+    def fetch(self):
+        self.fetches.append(self.language_code)
+        snippets = [SimpleNamespace(text=t, start=s, duration=d) for t, s, d in self.lines]
+        return SimpleNamespace(snippets=snippets)
+
+    def translate(self, code):
+        assert self.is_translatable and self.translated is not None
+        return FakeTrack(self.translated, code=code, language="English (translated)")
+
+
+@pytest.fixture(autouse=True)
+def youtube_offline(monkeypatch):
+    """No test reaches YouTube: by default it is unreachable, and a test that needs it fakes the
+    boundary it cares about (companion.youtube._oembed, _ytdlp_info, _caption_tracks, _download_audio)."""
+    from companion import ingest, youtube
+
+    def no_download(vid, folder):
+        raise ingest.IngestError("could not download the audio: network unreachable (test)")
+
+    monkeypatch.setattr(youtube, "_oembed", lambda vid: None)
+    monkeypatch.setattr(youtube, "_ytdlp_info", lambda vid: None)
+    monkeypatch.setattr(youtube, "_caption_tracks", lambda vid: None)
+    monkeypatch.setattr(youtube, "_download_audio", no_download)
 
 
 class FakeLLM:

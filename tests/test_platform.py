@@ -218,18 +218,18 @@ def test_queue_dedupes_pending_work():
 
 
 def test_admin_can_retry_a_dead_pipeline_job(admin, new_user, monkeypatch):
-    from companion import ingest
+    from companion import ingest, youtube
     client = new_user("deadjob")
 
-    def broken(vid):
+    def broken(vid, progress, known=None):
         raise ingest.IngestError("captions service exploded")
-    monkeypatch.setattr(ingest, "youtube_title", lambda vid: "Broken")
-    monkeypatch.setattr(ingest, "youtube_segments", broken)
+    monkeypatch.setattr(youtube, "ingest", broken)
     lesson = ready_lesson(client, client.post("/api/lessons/youtube", json={"url": "dQw4w9WgXcQ"}))
     assert lesson["status"] == "failed" and "exploded" in lesson["status_detail"]
     dead = [j for j in admin.get("/api/admin/queue?status=dead").json()["jobs"] if j["payload"].get("lesson_id") == lesson["id"]]
     assert dead and "exploded" in dead[0]["last_error"]
-    monkeypatch.setattr(ingest, "youtube_segments", lambda vid: [{"text": "Recursion is a function calling itself.", "start": 0.0, "page": None}] * 3)
+    monkeypatch.setattr(youtube, "ingest", lambda vid, progress, known=None: (
+        [{"text": "Recursion is a function calling itself.", "start": 0.0, "page": None}] * 3, {"transcript_source": "captions"}))
     assert admin.post(f"/api/admin/queue/{dead[0]['id']}/retry").status_code == 200
     drain()
     assert client.get(f"/api/lessons/{lesson['id']}").json()["status"] == "ready"

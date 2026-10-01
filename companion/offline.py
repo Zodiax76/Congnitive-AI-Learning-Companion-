@@ -51,42 +51,56 @@ def stems(text: str) -> set[str]:
 # ---------------------------------------------------------------- units & chunks
 
 def build_units(segments: list[dict], max_words: int = 35) -> list[dict]:
-    """Sentence-like units, each carrying the locator of the segment it starts in.
+    """Sentence-like units, each carrying the locator (and page) of the segment it starts in.
 
     Auto-generated captions often have no punctuation, so a unit also ends
-    once it reaches max_words.
+    once it reaches max_words. A unit never runs across a page break or out of a
+    PDF paragraph, so its locator is exact.
     """
-    units, text, loc = [], [], ""
+    units, text, loc, page = [], [], "", None
+
+    def flush():
+        if text:
+            units.append({"text": " ".join(text), "loc": loc, "page": page})
+            text.clear()
+
     for seg in segments:
+        if text and seg.get("page") != page:
+            flush()
         pieces = []
         for sentence in re.split(r"(?<=[.!?])\s+", seg["text"]):
             toks = sentence.split()
             pieces += [" ".join(toks[i:i + max_words]) for i in range(0, len(toks), max_words)]
         for piece in pieces:
             if not text:
-                loc = locator(seg)
+                loc, page = locator(seg), seg.get("page")
             text.append(piece.strip())
-            joined = " ".join(text)
-            if piece.rstrip().endswith((".", "!", "?")) or len(joined.split()) >= max_words:
-                units.append({"text": joined, "loc": loc})
-                text = []
-    if text:
-        units.append({"text": " ".join(text), "loc": loc})
+            if piece.rstrip().endswith((".", "!", "?")) or len(" ".join(text).split()) >= max_words:
+                flush()
+        if seg.get("block") is not None:  # a PDF paragraph ends here even without a full stop
+            flush()
+    flush()
     for i, unit in enumerate(units):
         unit["i"] = i
     return units
 
 
 def build_chunks(units: list[dict], target_words: int = 120) -> list[dict]:
+    """~target_words passages for search. A passage never spans two pages, so a PDF citation names
+    one page; loc/end_loc give where it starts and ends (timestamps for media)."""
     chunks, current = [], []
     for unit in units:
+        if current and unit.get("page") != current[-1].get("page"):
+            chunks.append(current)
+            current = []
         current.append(unit)
         if sum(len(u["text"].split()) for u in current) >= target_words:
             chunks.append(current)
             current = []
     if current:
         chunks.append(current)
-    return [{"text": " ".join(u["text"] for u in c), "loc": c[0]["loc"], "units": c} for c in chunks]
+    return [{"text": " ".join(u["text"] for u in c), "loc": c[0]["loc"], "end_loc": c[-1]["loc"],
+             "page": c[0].get("page"), "units": c} for c in chunks]
 
 
 class BM25:

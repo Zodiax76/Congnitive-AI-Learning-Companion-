@@ -4,9 +4,10 @@ FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
     COMPANION_DATA_DIR=/data COMPANION_LOG_DIR=/logs
 
-# DejaVu gives the PDF report a Unicode font (non-English lecture text prints correctly).
+# DejaVu gives the PDF report a Unicode font (non-English lecture text prints correctly);
+# libgl1 and libglib2.0-0 are what OpenCV (used by the OCR engine) needs on a slim image.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends fonts-dejavu-core \
+ && apt-get install -y --no-install-recommends fonts-dejavu-core libgl1 libglib2.0-0 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 companion \
  && mkdir -p /data /logs /app/models && chown companion /data /logs /app/models
