@@ -224,3 +224,35 @@ def test_phase4_database_gets_practice_columns(tmp_path):
         q = db.one(conn, "SELECT qtype, difficulty, answer_text, accept FROM quiz_questions WHERE id=1")
         assert (q["qtype"], q["difficulty"], q["answer_text"], json.loads(q["accept"])) == ("mcq", "medium", "", [])
         assert db.one(conn, "SELECT bloom FROM flashcards WHERE id=1")["bloom"] == "remember"
+
+
+def test_fixes_from_the_real_model_run(monkeypatch):
+    """gemma3:4b put card locators before the final full stop ("… [1:08]. [1:13]" after repair), and wrote a
+    blank whose answer doubled a word when filled in ("a penalty for model model complexity")."""
+    from companion import ai
+    from test_units import FAKE, SEGS, fake_ollama, schema_name
+    cards = {"cards": [{"concept": "base case", "bloom": "understand", "front": "Why is a base case needed?",
+                        "back": "It stops the calls [0:06]."}] + FAKE["cards"]["cards"]}
+    quiz = {"quiz": FAKE["quiz"]["quiz"] + [{"concept": "call stack", "qtype": "fill_blank", "bloom": "remember",
+            "difficulty": "easy", "question": "Without a base case the _____ stack overflows.", "options": [],
+            "answer": "call stack", "explanation": "[0:11]"}]}
+
+    def fake(messages, *, schema=None, max_tokens=4096):
+        name = schema_name(schema)
+        if name in ("cards", "quiz"):
+            import json as _json
+            return _json.dumps(cards if name == "cards" else quiz)
+        return fake_ollama([])(messages, schema=schema, max_tokens=max_tokens)
+
+    monkeypatch.setenv("COMPANION_ENGINE", "ollama")
+    monkeypatch.setattr(ai, "_generate", fake)
+    pack, _ = ai.study_pack("Recursion 101", SEGS)
+    card = next(c for c in pack["flashcards"] if c["front"] == "Why is a base case needed?")
+    assert card["back"] == "It stops the calls [0:06]"                         # one locator, not two
+    assert all("_____ stack overflows" not in q["question"] for q in pack["quiz"])   # "call stack stack" dropped
+
+
+def test_conceptual_options_mask_the_term_mid_sentence():
+    assert offline._describe("The value we want to predict is called the label or the target.", "label") == \
+        "The value we want to predict is called the ____ or the target."
+    assert offline._describe("A model is a function with parameters.", "model") == "It is a function with parameters."

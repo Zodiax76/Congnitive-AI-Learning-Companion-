@@ -529,9 +529,10 @@ def _mask(text: str, term: str, replacement: str = "_____") -> str:
 
 
 def _describe(definition: str, term: str) -> str:
-    """Turn "A model is a function ..." into "It is a function ..." so the option doesn't name its term."""
+    """Turn "A model is a function ..." into "It is a function ..." so the option doesn't name its term.
+    Elsewhere in the sentence the term becomes a blank ("is called the ____ or the target")."""
     text = re.sub(r"^(?:an?\s+|the\s+)?" + _term_pattern(term).pattern, "It", definition, flags=re.I)
-    return _mask(text, term, "it")
+    return _mask(text, term, "____")
 
 
 

@@ -241,6 +241,10 @@ def repair_questions(raw: list[dict], material: str, fix_point, repairs: dict) -
                     continue
                 question = pattern.sub(BLANK, question)
                 repairs["blanks_added"] = repairs.get("blanks_added", 0) + 1
+            filled = re.sub(r"_{3,}", answer, question, count=1)
+            if re.search(r"\b(\w+)\s+\1\b", filled, re.I) and not re.search(r"\b(\w+)\s+\1\b", question, re.I):
+                repairs["questions_dropped"] += 1          # "a penalty for model model complexity": the blank is misplaced
+                continue
             out.append({**base, "question": question, "options": [], "answer_index": -1, "answer_text": answer,
                         "accept": _variants(answer)})
         else:  # short_answer

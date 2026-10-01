@@ -304,6 +304,8 @@ def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, qui
     def fix_point(text: str) -> str:
         """Points end with a locator; replace an invented one with the passage it came from. A locator the
         model put at the start ("[2:15] Loss functions…") moves to the end."""
+        # "… true labels [2:20]." and "… labels [2:20]. ”": the locator already ends the point.
+        text = re.sub(r"(\[[^\]]+\])\s*[.。”\"'’\s\ufffd]+$", r"\1", text.strip())
         text = _LOC_LIST.sub("", text)
         lead = re.match(r"^\s*(\[[^\]]+\])\s*", text)
         if lead and not re.search(r"\[[^\]]+\]\s*$", text):
