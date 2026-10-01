@@ -2,14 +2,7 @@
 import io
 import zipfile
 
-from conftest import connect, minimal_pdf
-
-
-def ready_sample(client) -> dict:
-    lesson_id = client.post("/api/lessons/sample").json()["id"]
-    lesson = client.get(f"/api/lessons/{lesson_id}").json()
-    assert lesson["status"] == "ready", lesson["status_detail"]
-    return lesson
+from conftest import connect, minimal_pdf, ready_lesson, ready_sample
 
 
 def test_username_discovery(new_user):
@@ -30,7 +23,7 @@ def test_connection_requests(new_user):
     a_id, b_id, c_id = (c.get("/api/me").json()["id"] for c in (alice, bob, carol))
 
     assert alice.post(f"/api/people/{b_id}/connect").json()["status"] == "outgoing"
-    assert bob.get("/api/messages/unread").json()["requests"] == 1
+    assert bob.get("/api/requests/count").json()["requests"] == 1
     incoming = bob.get("/api/connections").json()["incoming"]
     assert [r["id"] for r in incoming] == [a_id]
     assert alice.post(f"/api/connections/{incoming[0]['request_id']}/accept").status_code == 404  # only bob may answer
@@ -142,8 +135,8 @@ def test_upload_is_fingerprinted_and_pdf_has_no_srt(new_user):
     import hashlib
     client = new_user()
     pdf = minimal_pdf(["Entropy is a measure of disorder in a system."])
-    lid = client.post("/api/lessons/upload", files={"file": ("thermo.pdf", pdf, "application/pdf")}).json()["id"]
-    lesson = client.get(f"/api/lessons/{lid}").json()
+    lesson = ready_lesson(client, client.post("/api/lessons/upload", files={"file": ("thermo.pdf", pdf, "application/pdf")}))
+    lid = lesson["id"]
     assert lesson["source_sha256"] == hashlib.sha256(pdf).hexdigest()
     assert client.get(f"/api/lessons/{lid}/transcript.srt").status_code == 400
 

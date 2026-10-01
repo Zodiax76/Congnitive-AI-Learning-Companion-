@@ -4,12 +4,10 @@ A segment is {"text": str, "start": seconds | None, "page": int | None}. Every
 later stage cites segments by their locator, so a note or chat answer can
 point back to "[12:30]" in a video or "[p. 4]" in a PDF.
 """
-import hashlib
 import json
 import os
 import re
 import tempfile
-import threading
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -108,85 +106,14 @@ def _youtube_audio_transcribe(video_id: str) -> list[dict]:
         return transcribe_media(files[0])
 
 
-_whisper_model = None
-
-
-_whisper_lock = threading.Lock()
-MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
-MODEL_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
-# ModelScope mirrors Systran's faster-whisper repos; used when huggingface.co is unreachable.
-MODELSCOPE_FILES = "https://www.modelscope.cn/api/v1/models/Systran/faster-whisper-{size}/repo/files?Revision=master"
-MODELSCOPE_FILE = "https://www.modelscope.cn/models/Systran/faster-whisper-{size}/resolve/master/{name}"
-
-
-def _local_model(size: str) -> Path | None:
-    folder = Path(size) if Path(size).is_dir() else MODELS_DIR / f"faster-whisper-{size}"
-    return folder if all((folder / name).exists() for name in MODEL_FILES) else None
-
-
-def download_model_from_modelscope(size: str) -> Path:
-    """Fetch a faster-whisper model into models/, verifying each file's published SHA-256."""
-    with urllib.request.urlopen(MODELSCOPE_FILES.format(size=size), timeout=30) as resp:
-        listing = {f["Path"]: f.get("Sha256") for f in json.load(resp)["Data"]["Files"]}
-    folder = MODELS_DIR / f"faster-whisper-{size}"
-    folder.mkdir(parents=True, exist_ok=True)
-    for name in MODEL_FILES:
-        target = folder / name
-        if target.exists():
-            continue
-        partial = folder / (name + ".part")
-        digest = hashlib.sha256()
-        with urllib.request.urlopen(MODELSCOPE_FILE.format(size=size, name=name), timeout=60) as resp, \
-                open(partial, "wb") as out:
-            while block := resp.read(1 << 20):
-                digest.update(block)
-                out.write(block)
-        if listing.get(name) and digest.hexdigest() != listing[name]:
-            partial.unlink(missing_ok=True)
-            raise IngestError(f"downloaded {name} is corrupt (checksum mismatch); please try again")
-        partial.replace(target)
-    return folder
-
-
-def _load_whisper():
-    from faster_whisper import WhisperModel
-
-    size = os.environ.get("COMPANION_WHISPER_MODEL", "base")
-    local = _local_model(size)
-    if local:
-        return WhisperModel(str(local), device="cpu", compute_type="int8")
-    try:
-        return WhisperModel(size, device="cpu", compute_type="int8")  # downloads from Hugging Face
-    except Exception as hf_error:
-        try:
-            folder = download_model_from_modelscope(size)
-        except Exception as ms_error:
-            raise IngestError(
-                f"could not download the Whisper '{size}' model (~150 MB) from Hugging Face or ModelScope. "
-                f"Download it on another network into {MODELS_DIR / ('faster-whisper-' + size)} "
-                f"(Hugging Face: {str(hf_error)[:100]}; ModelScope: {str(ms_error)[:100]})") from ms_error
-        return WhisperModel(str(folder), device="cpu", compute_type="int8")
-
-
 def transcribe_media(path: Path) -> list[dict]:
-    """Local speech-to-text with faster-whisper (decodes audio and video via PyAV)."""
-    global _whisper_model
+    """Local speech-to-text through the model abstraction layer (faster-whisper by default)."""
+    from platform_core import models
+
     try:
-        import faster_whisper  # noqa: F401
-    except ImportError as exc:
-        raise IngestError("Audio/video transcription needs faster-whisper: pip install faster-whisper") from exc
-    with _whisper_lock:  # two uploads at once must not download/load the model twice
-        if _whisper_model is None:
-            _whisper_model = _load_whisper()
-    try:
-        segments, _info = _whisper_model.transcribe(str(path), vad_filter=True)
-        out = [{"text": s.text.strip(), "start": float(s.start), "page": None} for s in segments]
-    except Exception as exc:
-        raise IngestError(f"transcription failed: {str(exc)[:200]}") from exc
-    out = [s for s in out if s["text"]]
-    if not out:
-        raise IngestError("no speech was detected in the file")
-    return out
+        return models.transcriber().transcribe(path)
+    except models.ModelError as exc:
+        raise IngestError(str(exc)) from exc
 
 
 def pdf_segments(path: Path) -> list[dict]:

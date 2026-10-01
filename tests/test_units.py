@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from app import ai, ingest, learning, offline
+from companion import ai, ingest, learning, offline
 
 
 @pytest.mark.parametrize("url", [
@@ -128,11 +128,9 @@ def fake_ollama(calls):
     return _fake
 
 
-def test_ollama_study_pack_is_used_and_repaired(monkeypatch):
+def test_ollama_study_pack_is_used_and_repaired(fake_llm):
     calls = []
-    monkeypatch.setenv("COMPANION_ENGINE", "ollama")
-    monkeypatch.setattr(ai, "_ollama", fake_ollama(calls))
-    monkeypatch.setattr(ai, "_ollama_models", lambda: {ai.LLM_MODEL: "sha256:abc"})
+    llm = fake_llm(fake_ollama(calls), name="gemma3:4b", version="sha256:abc")
     pack, engine = ai.study_pack("Recursion 101", SEGS)
     a = pack["analysis"]
     assert engine == "ollama" and calls == ["outline", "concepts", "quiz"]
@@ -150,14 +148,14 @@ def test_ollama_study_pack_is_used_and_repaired(monkeypatch):
     repairs = pack["provenance"]["repairs"]
     assert repairs["answers_corrected"] == 1 and repairs["questions_dropped"] == 1 and repairs["locators_replaced"] >= 2
     prov = pack["provenance"]
-    assert prov["model"] == ai.LLM_MODEL and prov["model_digest"] == "sha256:abc" and prov["options"]["seed"] == ai.SEED
+    assert prov["model"] == llm.name and prov["model_digest"] == "sha256:abc" and prov["options"]["seed"] == 42
     assert len(prov["input_sha256"]) == 64
 
 
 def test_long_material_is_condensed_part_by_part(monkeypatch):
     calls = []
     monkeypatch.setenv("COMPANION_ENGINE", "ollama")
-    monkeypatch.setattr(ai, "_ollama", fake_ollama(calls))
+    monkeypatch.setattr(ai, "_generate", fake_ollama(calls))
     long = [{"text": "Recursion is when a function calls itself. " * 40, "start": float(i * 60), "page": None} for i in range(12)]
     ai.study_pack("Long lecture", long)
     assert calls.count("part") >= 2 and calls[-3:] == ["outline", "concepts", "quiz"]
@@ -168,7 +166,7 @@ def test_model_failure_falls_back_to_offline(monkeypatch):
         raise ai.AIError("Ollama request failed")
 
     monkeypatch.setenv("COMPANION_ENGINE", "ollama")
-    monkeypatch.setattr(ai, "_ollama", boom)
+    monkeypatch.setattr(ai, "_generate", boom)
     pack, engine = ai.study_pack("Recursion 101", SEGS)
     assert engine == "offline" and pack["analysis"]["concepts"] and pack["provenance"]["engine"] == "offline"
     reply, engine = ai.chat("what is a base case?", [{"title": "R", "segments": SEGS}], [])
@@ -176,24 +174,33 @@ def test_model_failure_falls_back_to_offline(monkeypatch):
 
 
 def test_engine_selection_is_always_local(monkeypatch):
+    from platform_core import models
+    from platform_core.models import ollama
     monkeypatch.setenv("COMPANION_ENGINE", "auto")
-    monkeypatch.setattr(ai, "_ollama_models", lambda: {})
+    monkeypatch.setattr(ai, "_llm_available", lambda: False)
     assert ai.engine_name() == "offline"
-    monkeypatch.setattr(ai, "_ollama_models", lambda: {ai.LLM_MODEL: "d"})
+    monkeypatch.setattr(ai, "_llm_available", lambda: True)
     assert ai.engine_name() == "ollama"
-    monkeypatch.setattr(ai, "_ollama_models", lambda: {"llama3.2:3b": "d"})  # other projects' models don't count
-    assert ai.engine_name() == "offline"
     monkeypatch.setenv("COMPANION_ENGINE", "claude")                      # no cloud engine exists any more
+    monkeypatch.setattr(ai, "_llm_available", lambda: False)
     assert ai.engine_name() == "offline" and ai.status()["local_only"] is True
+    # The project's model must be installed on the project's Ollama; other projects' models don't count.
+    monkeypatch.setattr(ollama, "installed", lambda host: {"llama3.2:3b": "d"})
+    assert not ollama.OllamaLLM("http://x", "gemma3:4b").available()
+    monkeypatch.setattr(ollama, "installed", lambda host: {"gemma3:4b": "sha256:1"})
+    llm = ollama.OllamaLLM("http://x", "gemma3:4b")
+    assert llm.available() and llm.version() == "sha256:1"
+    assert isinstance(models.llm(), models.LanguageModel)
 
 
 def test_no_cloud_ai_code_remains():
     """Privacy by construction: no module imports or names a cloud AI SDK."""
     import pathlib
-    app_dir = pathlib.Path(ai.__file__).parent
-    for source in app_dir.glob("*.py"):
-        text = source.read_text(encoding="utf-8").lower()
-        assert "anthropic" not in text and "openai" not in text, source.name
+    root = pathlib.Path(ai.__file__).resolve().parents[1]
+    for package in ("companion", "platform_core", "services"):
+        for source in (root / package).rglob("*.py"):
+            text = source.read_text(encoding="utf-8").lower()
+            assert "anthropic" not in text and "openai" not in text, source
 
 
 def test_chat_sends_whole_small_material_to_the_model(monkeypatch):
@@ -204,35 +211,56 @@ def test_chat_sends_whole_small_material_to_the_model(monkeypatch):
         return "Recursion is a function calling itself [0:00]."
 
     monkeypatch.setenv("COMPANION_ENGINE", "ollama")
-    monkeypatch.setattr(ai, "_ollama", capture)
+    monkeypatch.setattr(ai, "_generate", capture)
     reply, engine = ai.chat("what is recursion?", [{"title": "R", "segments": SEGS}], [])
     assert engine == "ollama" and "[0:00] Recursion is when" in seen["system"] and "base case" in seen["system"]
 
 
-def test_hybrid_search_finds_paraphrases(monkeypatch):
-    from app import rag
+def test_hybrid_search_finds_paraphrases():
+    """Through the RAG service: indexing stores vectors; a paraphrase with no shared keyword is found by meaning."""
+    from fastapi.testclient import TestClient
+    from platform_core import models, security
+    from services.rag.app import app as rag_app
     vocab = ["function", "itself", "stops", "condition", "overflow", "stack"]
 
-    def fake_embed(texts):
-        # A toy semantic space where "halt" and "stops" mean the same thing.
-        rows = [[t.lower().replace("halt", "stops").count(w) for w in vocab] for t in texts]
-        m = np.asarray(rows, dtype=np.float32) + 1e-3
-        return m / np.linalg.norm(m, axis=1, keepdims=True)
+    class ToyEmbedder(models.Embedder):
+        name = "toy"
 
-    monkeypatch.setattr(rag, "embed", fake_embed)
-    src = {"title": "R", "segments": SEGS}
-    assert rag.search("what makes it halt?", [src], k=1) == []    # keywords alone: "halt" never appears
-    monkeypatch.setattr(rag, "_stored", lambda lesson_id: [
-        {"idx": i, "loc": c["loc"], "text": c["text"], "vector": fake_embed([c["text"]])[0].tobytes()}
-        for i, c in enumerate(rag.chunks_for(SEGS[1:2]) + rag.chunks_for(SEGS[2:3]))])
-    hits = rag.search("what makes it halt?", [{**src, "lesson_id": 1}], k=1)
-    assert "stops" in hits[0]["text"]                              # found by meaning, no shared keyword
+        def available(self):
+            return True
+
+        def embed(self, texts):
+            # A toy semantic space where "halt" and "stops" mean the same thing.
+            rows = [[t.lower().replace("halt", "stops").count(w) for w in vocab] for t in texts]
+            m = np.asarray(rows, dtype=np.float32) + 1e-3
+            return m / np.linalg.norm(m, axis=1, keepdims=True)
+
+    rag = TestClient(rag_app)
+    headers = {"X-Service-Token": security.issue_service_token("test")}
+    assert rag.post("/internal/search", json={"question": "x", "sources": []}).status_code == 403   # services only
+    keyword_only = rag.post("/internal/search", headers=headers, json={
+        "question": "what makes it halt?", "sources": [{"title": "R", "segments": SEGS}], "k": 1}).json()
+    assert keyword_only == {"hits": [], "mode": "keywords"}      # "halt" never appears: wording alone finds nothing
+    models.use("embedder", ToyEmbedder())
+    try:
+        for lesson_id, segs in ((90001, SEGS[1:2]), (90002, SEGS[2:3])):
+            assert rag.post("/internal/index", headers=headers, json={"lesson_id": lesson_id, "segments": segs}).json()["indexed"] == 1
+        found = rag.post("/internal/search", headers=headers, json={
+            "question": "what makes it halt?", "k": 1,
+            "sources": [{"lesson_id": 90001, "title": "A"}, {"lesson_id": 90002, "title": "B"}]}).json()
+        assert found["mode"] == "hybrid" and "stops" in found["hits"][0]["text"]   # by meaning: no shared keyword
+        rag.post("/internal/index/90001/delete", headers=headers)
+        after = rag.post("/internal/search", headers=headers, json={
+            "question": "what makes it halt?", "k": 5, "sources": [{"lesson_id": 90001, "title": "A"}]}).json()
+        assert after["hits"] == []
+    finally:
+        models.reset()
 
 
 def test_exports():
     import io
     import zipfile
-    from app import exports
+    from companion import exports
     srt = exports.transcript_srt(SEGS)
     assert srt.startswith("1\n00:00:00,000 --> 00:00:06,000\nRecursion")
     assert exports.transcript_txt(SEGS).splitlines()[1] == "[0:06] A base case is the condition that stops the recursion."
@@ -259,7 +287,7 @@ def test_prompt_echoes_are_replaced(monkeypatch):
         return fake_ollama([])(messages, schema=schema, max_tokens=max_tokens)
 
     monkeypatch.setenv("COMPANION_ENGINE", "ollama")
-    monkeypatch.setattr(ai, "_ollama", fake)
+    monkeypatch.setattr(ai, "_generate", fake)
     pack, engine = ai.study_pack("Recursion 101", SEGS)
     a = pack["analysis"]
     assert engine == "ollama"
@@ -282,7 +310,7 @@ def test_answer_positions_are_shuffled_reproducibly(monkeypatch):
         return fake_ollama([])(messages, schema=schema, max_tokens=max_tokens)
 
     monkeypatch.setenv("COMPANION_ENGINE", "ollama")
-    monkeypatch.setattr(ai, "_ollama", fake)
+    monkeypatch.setattr(ai, "_generate", fake)
     first, _ = ai.study_pack("Recursion 101", SEGS)
     model_qs = [q for q in first["quiz"] if q["question"].startswith("Question number")]
     assert all(q["options"][q["answer_index"]].startswith("right answer") for q in model_qs)

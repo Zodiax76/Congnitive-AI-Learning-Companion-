@@ -1,0 +1,125 @@
+"""RAG engine: the only owner of the vector database.
+
+index   chunk a lecture (~120-word passages that keep their timestamp/page), embed each with the
+        local embedding model, store them in the vector DB.
+search  rank passages for a question by a blend of meaning (cosine similarity of embeddings) and
+        wording (BM25), so both paraphrases and exact terms are found. Lessons without stored
+        vectors (or with the embedding model down) are searched by wording alone.
+"""
+import logging
+
+import numpy as np
+from fastapi import Depends
+from pydantic import BaseModel, Field
+
+from companion import offline
+from platform_core import auth, models, vectors
+from platform_core.service import create_app
+
+log = logging.getLogger("companion.rag")
+SEMANTIC_WEIGHT = 0.6  # share of the score from meaning; the rest from wording
+
+
+def _check_store():
+    return True, f"{vectors.store().describe()}: {vectors.store().count()} passages"
+
+
+def _check_embedder():
+    e = models.embedder()
+    return e.available(), e.name if e.available() else f"{e.name or 'no embedding model'} unavailable: keyword search only"
+
+
+app = create_app("rag", "Cognitive Companion — RAG engine",
+                 {"vector_store": (_check_store, True), "embedding_model": (_check_embedder, False)},
+                 on_shutdown=vectors.reset)   # embedded Qdrant must be closed explicitly
+internal = [Depends(auth.require_service)]
+
+
+def chunks_for(segments: list[dict]) -> list[dict]:
+    return [{"idx": i, "loc": c["loc"], "text": c["text"]}
+            for i, c in enumerate(offline.build_chunks(offline.build_units(segments)))]
+
+
+class IndexIn(BaseModel):
+    lesson_id: int
+    segments: list[dict]
+
+
+@app.post("/internal/index", dependencies=internal)
+def index(body: IndexIn):
+    chunks = chunks_for(body.segments)
+    store = vectors.store()
+    store.delete(body.lesson_id)
+    embedder = models.embedder()
+    if not chunks or not embedder.available():
+        return {"indexed": 0, "reason": "no text" if not chunks else "embedding model unavailable"}
+    try:
+        matrix = embedder.embed([c["text"] for c in chunks])
+    except models.ModelError as exc:
+        log.warning("lesson %s: embedding failed: %s", body.lesson_id, exc)
+        return {"indexed": 0, "reason": str(exc)}
+    store.upsert(body.lesson_id, [{**c, "vector": v} for c, v in zip(chunks, matrix)])
+    return {"indexed": len(chunks), "model": embedder.name, "dimensions": int(matrix.shape[1])}
+
+
+@app.post("/internal/index/{lesson_id}/delete", dependencies=internal)
+def delete(lesson_id: int):
+    vectors.store().delete(lesson_id)
+    return {"ok": True}
+
+
+class Source(BaseModel):
+    lesson_id: int | None = None
+    title: str
+    segments: list[dict] = Field(default_factory=list)
+
+
+class SearchIn(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    sources: list[Source]
+    k: int = Field(default=6, ge=1, le=50)
+
+
+@app.post("/internal/search", dependencies=internal)
+def search(body: SearchIn):
+    store = vectors.store()
+    candidates, vecs = [], []
+    for src in body.sources:
+        stored = store.passages(src.lesson_id) if src.lesson_id is not None else []
+        if stored:
+            for p in stored:
+                candidates.append({"title": src.title, "lesson_id": src.lesson_id, "loc": p["loc"], "text": p["text"]})
+                vecs.append(p["vector"])
+        else:
+            for c in chunks_for(src.segments):
+                candidates.append({"title": src.title, "lesson_id": src.lesson_id, "loc": c["loc"], "text": c["text"]})
+                vecs.append(None)
+    if not candidates:
+        return {"hits": [], "mode": "none"}
+
+    lexical = np.asarray(offline.BM25([c["text"] for c in candidates]).scores(body.question), dtype=np.float32)
+    if lexical.max() > 0:
+        lexical /= lexical.max()
+    semantic = np.zeros(len(candidates), dtype=np.float32)
+    mode = "keywords"
+    if any(v is not None for v in vecs) and models.embedder().available():
+        try:
+            q = models.embedder().embed([body.question])[0]
+            semantic = np.asarray([float(np.dot(v, q)) if v is not None and len(v) == len(q) else 0.0 for v in vecs],
+                                  dtype=np.float32).clip(0, None)
+            if semantic.max() > 0:
+                semantic /= semantic.max()
+                mode = "hybrid"
+        except models.ModelError as exc:
+            log.warning("query embedding failed, keyword search only: %s", exc)
+    weight = SEMANTIC_WEIGHT if mode == "hybrid" else 0.0
+    scores = weight * semantic + (1 - weight) * lexical
+    ranked = np.argsort(-scores)[: body.k]
+    return {"hits": [{**candidates[i], "score": round(float(scores[i]), 4)} for i in ranked if scores[i] > 0], "mode": mode}
+
+
+@app.get("/internal/stats", dependencies=internal)
+def stats():
+    e = models.embedder()
+    return {"vector_store": vectors.store().describe(), "passages": vectors.store().count(),
+            "embedding_model": e.name, "embedding_available": e.available()}

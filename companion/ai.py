@@ -1,33 +1,31 @@
-"""AI layer: one interface, two local engines. Nothing ever leaves the machine.
+"""AI features (study kit, chat, grading, coaching) on top of the model abstraction layer.
 
-- ollama  (default) the project's own Ollama instance running a local LLM.
-- offline heuristic engine in offline.py; used when the local model is unreachable.
+Two engines, both local. Nothing ever leaves the machine.
+- ollama  (default) the configured local language model (platform_core.models.llm()).
+- offline heuristic engine in offline.py; used when the local model is unavailable.
 
-Public functions return (result, engine). A failing model call degrades to the offline
-engine rather than failing the request; the reason is logged and recorded in provenance.
+Public functions return (result, engine). A failing model call degrades to the offline engine
+rather than failing the request; the reason is logged and recorded in provenance.
 """
 import hashlib
 import json
 import logging
-import os
 import random
 import re
 import time
+from typing import Callable
 
-import httpx
+from platform_core import config, models
 
-from . import offline, rag
+from . import offline
 from .ingest import locator
 
 log = logging.getLogger("companion.ai")
 
-OLLAMA_HOST = os.environ.get("COMPANION_OLLAMA_HOST", "http://127.0.0.1:11435")
-LLM_MODEL = os.environ.get("COMPANION_LLM", "gemma3:4b")  # chosen by benchmark: docs/phase-1/model-benchmark.md
-SEED = 42              # fixed seed + low temperature: the same input gives the same output
-TEMPERATURE = 0.2
-PROMPT_VERSION = "2026-09-30.1"
+PROMPT_VERSION = "2026-10-01.1"
 FULL_CONTEXT_CHARS = 24_000   # beyond this, chat sends retrieved passages instead of everything
 LONG_MATERIAL_WORDS = 3_000   # beyond this, the study pack summarises part by part first
+
 
 class AIError(Exception):
     pass
@@ -35,42 +33,28 @@ class AIError(Exception):
 
 # ---------------------------------------------------------------- engine selection
 
-_models_cache: tuple[float, dict] = (0.0, {})
-
-
-def _ollama_models() -> dict[str, str]:
-    """{model name: digest} available on the project's Ollama, or {} if it isn't running (cached 10 s)."""
-    global _models_cache
-    if time.time() - _models_cache[0] < 10:
-        return _models_cache[1]
-    try:
-        r = httpx.get(f"{OLLAMA_HOST}/api/tags", timeout=2)
-        r.raise_for_status()
-        models = {m["name"]: m.get("digest", "") for m in r.json().get("models", [])}
-    except Exception:
-        models = {}
-    _models_cache = (time.time(), models)
-    return models
+def _llm_available() -> bool:
+    return models.llm().available()
 
 
 def engine_name() -> str:
-    choice = os.environ.get("COMPANION_ENGINE", "auto").lower()
+    choice = (config.env("COMPANION_ENGINE", "auto") or "auto").lower()
     if choice in ("offline", "ollama"):
         return choice
-    return "ollama" if LLM_MODEL in _ollama_models() else "offline"
+    return "ollama" if _llm_available() else "offline"
 
 
 def status() -> dict:
-    models = _ollama_models()
+    llm, embedder = models.llm(), models.embedder()
     engine = engine_name()
     return {
         "engine": engine,
-        "model": LLM_MODEL if engine == "ollama" else "heuristic",
-        "ollama_host": OLLAMA_HOST,
-        "ollama_running": bool(models),
-        "llm_available": LLM_MODEL in models,
-        "embedding_model": rag.EMBED_MODEL,
-        "embedding_available": rag.EMBED_MODEL in models,
+        "model": llm.name if engine == "ollama" else "heuristic",
+        "provider": llm.provider,
+        "ollama_host": config.ollama_host(),
+        "llm_available": _llm_available(),
+        "embedding_model": embedder.name,
+        "embedding_available": embedder.available(),
         "local_only": True,
     }
 
@@ -79,8 +63,8 @@ def provenance(engine: str, **extra) -> dict:
     """What produced a result, so it can be explained and reproduced."""
     info = {"engine": engine, "prompt_version": PROMPT_VERSION, "generated_at": time.time()}
     if engine == "ollama":
-        info.update(model=LLM_MODEL, model_digest=_ollama_models().get(LLM_MODEL, ""),
-                    options={"temperature": TEMPERATURE, "seed": SEED})
+        llm = models.llm()
+        info.update(model=llm.name, model_digest=llm.version(), options=llm.settings())
     else:
         info.update(model="offline heuristics", options={})
     info.update(extra)
@@ -99,29 +83,11 @@ def _with_fallback(label, model_fn, offline_fn):
 
 # ---------------------------------------------------------------- model calls
 
-def _ollama(messages, *, schema=None, max_tokens=4096) -> str:
-    prompt_chars = sum(len(m["content"]) for m in messages)
-    num_ctx = 8192
-    while num_ctx < prompt_chars / 3 + max_tokens and num_ctx < 32768:
-        num_ctx *= 2
-    body = {
-        "model": LLM_MODEL, "messages": messages, "stream": False, "think": False, "keep_alive": "30m",
-        "options": {"temperature": TEMPERATURE, "seed": SEED, "num_ctx": num_ctx, "num_predict": max_tokens},
-    }
-    if schema:
-        body["format"] = schema  # Ollama constrains decoding to this JSON schema
+def _generate(messages, *, schema=None, max_tokens=4096) -> str:
     try:
-        r = httpx.post(f"{OLLAMA_HOST}/api/chat", json=body, timeout=httpx.Timeout(1800, connect=5))
-        r.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise AIError(f"Ollama request failed: {exc}") from exc
-    data = r.json()
-    if data.get("done_reason") == "length":
-        raise AIError("the local model's answer was cut off (num_predict)")
-    text = data.get("message", {}).get("content", "").strip()
-    if not text:
-        raise AIError("the local model returned no text")
-    return text
+        return models.llm().chat(messages, schema=schema, max_tokens=max_tokens)
+    except models.ModelError as exc:
+        raise AIError(str(exc)) from exc
 
 
 def _complete(engine: str, system: str, user: str, *, schema=None, max_tokens=4096, history=None):
@@ -130,7 +96,7 @@ def _complete(engine: str, system: str, user: str, *, schema=None, max_tokens=40
     if engine != "ollama":
         raise AIError(f"engine {engine} cannot generate text")
     msgs = [{"role": "system", "content": system}, *history, {"role": "user", "content": user}]
-    text = _ollama(msgs, schema=schema, max_tokens=max_tokens)
+    text = _generate(msgs, schema=schema, max_tokens=max_tokens)
     if schema is None:
         return text
     try:
@@ -406,7 +372,7 @@ def study_pack(title: str, segments: list[dict]):
         quiz = _complete(engine, QUIZ_PROMPT, f"Concepts to test: {terms}\n\n{user}", schema=QUIZ_SCHEMA,
                          max_tokens=4096)["quiz"]
         analysis, quiz, repairs = _repair(title, segments, outline, concepts, quiz)
-        label = f"local AI ({LLM_MODEL})"
+        label = f"local AI ({models.llm().name})"
         pack = offline.finish_pack(title, analysis, quiz, label)
         pack["repairs"] = repairs
         return pack
@@ -428,19 +394,32 @@ labelled as going beyond the material. Keep answers short, use an example when i
 follow-up question to check understanding when useful."""
 
 
-def _chat_material(question: str, sources: list[dict]) -> str:
+Retriever = Callable[[str, int], list[dict]]  # (question, k) -> [{"title", "loc", "text"}]
+
+
+def _keyword_retrieve(question: str, sources: list[dict], k: int) -> list[dict]:
+    """BM25 over the sources' chunks: the fallback when no semantic retriever is available."""
+    chunks = [{"title": s["title"], **c} for s in sources for c in offline.build_chunks(offline.build_units(s["segments"]))]
+    if not chunks:
+        return []
+    top = offline.BM25([c["text"] for c in chunks]).top(question, k)
+    return [{"title": chunks[i]["title"], "loc": chunks[i]["loc"], "text": chunks[i]["text"]} for i in top]
+
+
+def _chat_material(question: str, sources: list[dict], retrieve: Retriever | None) -> str:
     """Whole material when it is small; otherwise the passages retrieval finds most relevant."""
     full = "\n\n".join(f'<material title="{s["title"]}">\n{render_material(s["segments"])}\n</material>' for s in sources)
     if len(full) <= FULL_CONTEXT_CHARS:
         return full
-    hits = rag.search(question, sources, k=8)
+    hits = retrieve(question, 8) if retrieve else _keyword_retrieve(question, sources, 8)
     return "\n\n".join(f'<passage title="{h["title"]}">\n{h["loc"]} {h["text"]}\n</passage>' for h in hits)
 
 
-def chat(question: str, sources: list[dict], history: list[dict]):
-    """sources: [{"title", "segments", "lesson_id"?}]; history: prior [{"role", "content"}] turns, oldest first."""
+def chat(question: str, sources: list[dict], history: list[dict], retrieve: Retriever | None = None):
+    """sources: [{"title", "segments"}]; history: prior [{"role", "content"}] turns, oldest first;
+    retrieve: semantic search over the sources, used when they are too large to send whole."""
     def model(engine):
-        system = f"{CHAT_PROMPT}\n\n{_chat_material(question, sources)}"
+        system = f"{CHAT_PROMPT}\n\n{_chat_material(question, sources, retrieve)}"
         prior = [{"role": m["role"], "content": m["content"]} for m in history[-10:]]
         return _complete(engine, system, question, history=prior, max_tokens=1500)
 

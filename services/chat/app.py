@@ -1,0 +1,417 @@
+"""Chat service: conversations with lectures, group chat, private messages, and live events.
+
+Message bodies and lecture-chat history are encrypted at rest. A WebSocket hub pushes events
+(new messages, lesson processing status, connection requests) to the user's open browser tabs;
+other services publish through POST /internal/events.
+"""
+import asyncio
+import logging
+import re
+
+import jwt
+from fastapi import Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
+
+from companion import ai
+from companion.ingest import locator
+from platform_core import audit, auth, config, crypto, db, http, metrics, security
+from platform_core.service import client_ip, create_app
+
+log = logging.getLogger("companion.chat")
+DB = config.db_path("chat")
+
+SCHEMA = audit.SCHEMA + """
+CREATE TABLE IF NOT EXISTS lesson_chat (
+    id INTEGER PRIMARY KEY,
+    lesson_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    role TEXT NOT NULL,                 -- user | assistant
+    content TEXT NOT NULL,              -- encrypted
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lesson_chat ON lesson_chat(lesson_id, user_id, id);
+CREATE TABLE IF NOT EXISTS group_messages (
+    id INTEGER PRIMARY KEY,
+    group_id INTEGER NOT NULL,
+    user_id INTEGER,                    -- NULL means the AI companion
+    author TEXT NOT NULL,
+    content TEXT NOT NULL,              -- encrypted
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_group_messages ON group_messages(group_id, id);
+CREATE TABLE IF NOT EXISTS conversations (
+    id INTEGER PRIMARY KEY,
+    user_low INTEGER NOT NULL,
+    user_high INTEGER NOT NULL,
+    created_at REAL NOT NULL,
+    UNIQUE (user_low, user_high)
+);
+CREATE TABLE IF NOT EXISTS direct_messages (
+    id INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id),
+    sender_id INTEGER NOT NULL,
+    body TEXT NOT NULL,                 -- encrypted
+    created_at REAL NOT NULL,
+    read_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_dm ON direct_messages(conversation_id, id);
+"""
+
+
+def _check_db():
+    with db.connect(DB) as conn:
+        return True, f"{db.one(conn, 'SELECT COUNT(*) AS n FROM direct_messages')['n']} private messages"
+
+
+db.init(DB, SCHEMA)
+app = create_app("chat", "Cognitive Companion — chat service", {"database": (_check_db, True)})
+
+
+# ================================================================ live events (WebSocket hub)
+
+class Hub:
+    """Open WebSockets per user. Safe to publish from worker threads (sync endpoints)."""
+
+    def __init__(self):
+        self.sockets: dict[int, set[WebSocket]] = {}
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    async def add(self, user_id: int, ws: WebSocket):
+        self.loop = asyncio.get_running_loop()
+        self.sockets.setdefault(user_id, set()).add(ws)
+        metrics.WS_CONNECTIONS.inc()
+
+    def remove(self, user_id: int, ws: WebSocket):
+        self.sockets.get(user_id, set()).discard(ws)
+        metrics.WS_CONNECTIONS.dec()
+
+    async def send(self, user_ids: list[int], event: dict):
+        for uid in set(user_ids):
+            for ws in list(self.sockets.get(uid, ())):
+                try:
+                    await ws.send_json(event)
+                except Exception:
+                    self.sockets[uid].discard(ws)
+
+    def publish(self, user_ids: list[int], event: dict):
+        """Fire-and-forget from any thread."""
+        if self.loop and self.loop.is_running() and any(self.sockets.get(u) for u in user_ids):
+            asyncio.run_coroutine_threadsafe(self.send(user_ids, event), self.loop)
+
+
+hub = Hub()
+
+
+@app.websocket("/ws")
+async def websocket(ws: WebSocket):
+    token = ws.cookies.get("cc_access") or (ws.headers.get("authorization", "")[7:] or None)
+    try:
+        claims = security.verify_access_token(token or "")
+    except jwt.InvalidTokenError:
+        await ws.close(code=4401)
+        return
+    user_id = int(claims["sub"])
+    await ws.accept()
+    await hub.add(user_id, ws)
+    await ws.send_json({"type": "hello", "user_id": user_id})
+    try:
+        while True:
+            message = await ws.receive_text()   # clients only send keep-alive pings
+            if message == "ping":
+                await ws.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        hub.remove(user_id, ws)
+
+
+class EventIn(BaseModel):
+    user_ids: list[int]
+    event: dict
+
+
+@app.post("/internal/events", dependencies=[Depends(auth.require_service)])
+async def publish_event(body: EventIn):
+    await hub.send(body.user_ids, body.event)
+    return {"ok": True}
+
+
+# ================================================================ chat with a lecture
+
+LOCATOR = re.compile(r"\[(?:\d{1,2}:\d{2}(?::\d{2})?|p\. ?\d+)\]")
+
+
+def ground_citations(reply: str, segments: list[dict]) -> tuple[str, int]:
+    """Remove locators the source doesn't contain, so a click never leads nowhere. Returns (text, removed)."""
+    allowed = {locator(s) for s in segments} | {locator(s).replace("p. ", "p.") for s in segments}
+    removed = 0
+
+    def check(match):
+        nonlocal removed
+        if match.group(0) in allowed:
+            return match.group(0)
+        removed += 1
+        return ""
+
+    return LOCATOR.sub(check, reply), removed
+
+
+def _retriever(sources: list[dict]):
+    def retrieve(question: str, k: int) -> list[dict]:
+        try:
+            return http.post_json("rag", "/internal/search", {"question": question, "k": k, "sources": sources})["hits"]
+        except Exception as exc:
+            log.warning("retrieval failed, falling back to keyword search: %s", exc)
+            return ai._keyword_retrieve(question, sources, k)
+    return retrieve
+
+
+class ChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+
+
+def _material(lesson_id: int, user: auth.User) -> dict:
+    response = http.call("learning", "GET", f"/internal/lessons/{lesson_id}/material", params={"user_id": user.id}, check=False)
+    if response.status_code in (403, 404):
+        raise HTTPException(response.status_code, response.json().get("detail", "Lesson not found"))
+    response.raise_for_status()
+    return response.json()
+
+
+@app.get("/api/lessons/{lesson_id}/chat")
+def get_chat(lesson_id: int, user: auth.User = Depends(auth.current_user)):
+    _material(lesson_id, user)
+    with db.connect(DB) as conn:
+        rows = db.all_(conn, "SELECT role, content, created_at FROM lesson_chat WHERE lesson_id=? AND user_id=? ORDER BY id",
+                       lesson_id, user.id)
+    return [{**r, "content": crypto.decrypt_text(r["content"])} for r in rows]
+
+
+@app.post("/api/lessons/{lesson_id}/chat")
+def post_chat(lesson_id: int, body: ChatIn, user: auth.User = Depends(auth.require("chat:use"))):
+    lesson = _material(lesson_id, user)
+    with db.connect(DB) as conn:
+        history = [{"role": r["role"], "content": crypto.decrypt_text(r["content"])} for r in db.all_(
+            conn, "SELECT role, content FROM lesson_chat WHERE lesson_id=? AND user_id=? ORDER BY id DESC LIMIT 10",
+            lesson_id, user.id)][::-1]
+    sources = [{"lesson_id": lesson_id, "title": lesson["title"], "segments": lesson["segments"]}]
+    reply, engine = ai.chat(body.message, sources, history, retrieve=_retriever(sources))
+    reply, removed = ground_citations(reply, lesson["segments"])
+    if removed:
+        log.info("removed %s citation(s) not found in lesson %s", removed, lesson_id)
+    with db.connect(DB) as conn:
+        for role, content in (("user", body.message), ("assistant", reply)):
+            db.insert(conn, "INSERT INTO lesson_chat (lesson_id, user_id, role, content, created_at) VALUES (?,?,?,?,?)",
+                      lesson_id, user.id, role, crypto.encrypt_text(content), db.now())
+    return {"reply": reply, "engine": engine, "citations_removed": removed}
+
+
+@app.delete("/api/lessons/{lesson_id}/chat")
+def clear_chat(lesson_id: int, user: auth.User = Depends(auth.current_user)):
+    _material(lesson_id, user)
+    with db.connect(DB) as conn:
+        conn.execute("DELETE FROM lesson_chat WHERE lesson_id=? AND user_id=?", (lesson_id, user.id))
+    return {"ok": True}
+
+
+# ================================================================ group chat
+
+class MessageIn(BaseModel):
+    content: str = Field(min_length=1, max_length=4000)
+
+
+def _members(group_id: int) -> list[dict]:
+    response = http.call("users", "GET", f"/internal/groups/{group_id}/members", check=False)
+    if response.status_code == 404:
+        raise HTTPException(404, "Group not found")
+    response.raise_for_status()
+    return response.json()
+
+
+def _require_member(group_id: int, user_id: int) -> list[dict]:
+    members = _members(group_id)
+    if user_id not in {m["id"] for m in members}:
+        raise HTTPException(403, "Join the group first")
+    return members
+
+
+def _post_group(group_id: int, user_id: int | None, author: str, content: str, members: list[dict]) -> int:
+    with db.connect(DB) as conn:
+        mid = db.insert(conn, "INSERT INTO group_messages (group_id, user_id, author, content, created_at) VALUES (?,?,?,?,?)",
+                        group_id, user_id, author, crypto.encrypt_text(content), db.now())
+    hub.publish([m["id"] for m in members], {"type": "group_message", "group_id": group_id})
+    return mid
+
+
+@app.get("/api/groups/{group_id}/messages")
+def group_messages(group_id: int, after: int = 0, user: auth.User = Depends(auth.current_user)):
+    _require_member(group_id, user.id)
+    with db.connect(DB) as conn:
+        rows = db.all_(conn, "SELECT id, content, created_at, user_id, author FROM group_messages WHERE group_id=? AND id>? "
+                             "ORDER BY id LIMIT 200", group_id, after)
+    return [{**r, "content": crypto.decrypt_text(r["content"])} for r in rows]
+
+
+@app.post("/api/groups/{group_id}/messages")
+def post_group_message(group_id: int, body: MessageIn, user: auth.User = Depends(auth.require("message:send"))):
+    """Messages starting with /ask are answered by the AI from the group's shared material."""
+    members = _require_member(group_id, user.id)
+    _post_group(group_id, user.id, user.name, body.content, members)
+    question = body.content.strip()
+    if question.lower().startswith("/ask"):
+        question = question[4:].strip()
+        sources = http.get_json("learning", f"/internal/groups/{group_id}/material")
+        if not question:
+            reply = "Ask me something after /ask, e.g. `/ask what is overfitting?`"
+        elif not sources:
+            reply = "Nobody has shared any material in this group yet — share a lesson and ask again."
+        else:
+            reply, _engine = ai.chat(question, sources, [], retrieve=_retriever(sources))
+            reply, _ = ground_citations(reply, [s for src in sources for s in src["segments"]])
+        _post_group(group_id, None, "AI Companion", reply, members)
+    return {"ok": True}
+
+
+class GroupPostIn(BaseModel):
+    group_id: int
+    user_id: int
+    content: str
+
+
+@app.post("/internal/group-messages", dependencies=[Depends(auth.require_service)])
+def internal_group_message(body: GroupPostIn):
+    members = _members(body.group_id)
+    author = next((m["display_name"] for m in members if m["id"] == body.user_id), "someone")
+    _post_group(body.group_id, body.user_id, author, body.content, members)
+    return {"ok": True}
+
+
+# ================================================================ private messages
+
+def _connected(a: int, b: int) -> bool:
+    return http.get_json("users", "/internal/connected", params={"a": a, "b": b})["connected"]
+
+
+def _conversation(conn, a: int, b: int, create: bool = False) -> int | None:
+    low, high = sorted((a, b))
+    row = db.one(conn, "SELECT id FROM conversations WHERE user_low=? AND user_high=?", low, high)
+    if row:
+        return row["id"]
+    if create:
+        return db.insert(conn, "INSERT INTO conversations (user_low, user_high, created_at) VALUES (?,?,?)", low, high, db.now())
+    return None
+
+
+def send_direct(sender: int, recipient: int, body: str) -> int:
+    with db.connect(DB) as conn:
+        conv = _conversation(conn, sender, recipient, create=True)
+        mid = db.insert(conn, "INSERT INTO direct_messages (conversation_id, sender_id, body, created_at) VALUES (?,?,?,?)",
+                        conv, sender, crypto.encrypt_text(body), db.now())
+    hub.publish([recipient], {"type": "dm", "from": sender})
+    return mid
+
+
+def _users(ids: set[int]) -> dict[int, dict]:
+    if not ids:
+        return {}
+    return {u["id"]: u for u in http.get_json("users", "/internal/users", params={"ids": ",".join(map(str, ids))})}
+
+
+@app.get("/api/messages")
+def conversations(user: auth.User = Depends(auth.current_user)):
+    """Private conversations, most recent first, with unread counts."""
+    with db.connect(DB) as conn:
+        rows = db.all_(conn, """
+            SELECT c.id, CASE WHEN c.user_low = ? THEN c.user_high ELSE c.user_low END AS peer_id,
+                   (SELECT body FROM direct_messages WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1) AS last_body,
+                   (SELECT MAX(created_at) FROM direct_messages WHERE conversation_id = c.id) AS last_at,
+                   (SELECT COUNT(*) FROM direct_messages WHERE conversation_id = c.id AND sender_id != ? AND read_at IS NULL) AS unread
+            FROM conversations c WHERE c.user_low = ? OR c.user_high = ? ORDER BY last_at DESC""",
+                       user.id, user.id, user.id, user.id)
+    people = _users({r["peer_id"] for r in rows})
+    return [{"peer_id": r["peer_id"], "username": people.get(r["peer_id"], {}).get("username", "?"),
+             "display_name": people.get(r["peer_id"], {}).get("display_name", "Unknown"),
+             "last_body": crypto.decrypt_text(r["last_body"]), "last_at": r["last_at"], "unread": r["unread"]} for r in rows]
+
+
+@app.get("/api/messages/unread")
+def unread_count(user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        n = db.one(conn, """SELECT COUNT(*) AS n FROM direct_messages m JOIN conversations c ON c.id = m.conversation_id
+                            WHERE (c.user_low = ? OR c.user_high = ?) AND m.sender_id != ? AND m.read_at IS NULL""",
+                   user.id, user.id, user.id)["n"]
+    return {"messages": n}
+
+
+@app.get("/api/messages/{peer_id}")
+def direct_thread(peer_id: int, after: int = 0, user: auth.User = Depends(auth.current_user)):
+    peer = _users({peer_id}).get(peer_id)
+    if not peer:
+        raise HTTPException(404, "User not found")
+    with db.connect(DB) as conn:
+        conv = _conversation(conn, user.id, peer_id)
+        rows = db.all_(conn, "SELECT id, sender_id, body, created_at, read_at FROM direct_messages WHERE conversation_id=? AND id>? "
+                             "ORDER BY id LIMIT 500", conv, after) if conv else []
+        if conv:
+            conn.execute("UPDATE direct_messages SET read_at=? WHERE conversation_id=? AND sender_id=? AND read_at IS NULL",
+                         (db.now(), conv, peer_id))
+    return {"peer": {k: peer[k] for k in ("id", "username", "display_name")}, "can_send": _connected(user.id, peer_id),
+            "messages": [{**r, "body": crypto.decrypt_text(r["body"])} for r in rows]}
+
+
+@app.post("/api/messages/{peer_id}")
+def send_message(peer_id: int, body: MessageIn, request: Request, user: auth.User = Depends(auth.require("message:send"))):
+    if not _connected(user.id, peer_id):
+        raise HTTPException(403, "You can only message people you're connected with")
+    mid = send_direct(user.id, peer_id, body.content)
+    audit.record(DB, "message.direct", actor_id=user.id, actor=user.username, target_type="user", target_id=peer_id,
+                 ip=client_ip(request), details={"message_id": mid})  # metadata only, never the content
+    return {"id": mid}
+
+
+class DirectIn(BaseModel):
+    sender_id: int
+    recipient_id: int
+    body: str
+
+
+@app.post("/internal/direct-messages", dependencies=[Depends(auth.require_service)])
+def internal_direct(body: DirectIn):
+    return {"id": send_direct(body.sender_id, body.recipient_id, body.body)}
+
+
+# ================================================================ internal
+
+internal = [Depends(auth.require_service)]
+
+
+@app.post("/internal/lessons/{lesson_id}/delete", dependencies=internal)
+def internal_delete_lesson(lesson_id: int):
+    with db.connect(DB) as conn:
+        conn.execute("DELETE FROM lesson_chat WHERE lesson_id=?", (lesson_id,))
+    return {"ok": True}
+
+
+@app.get("/internal/activity", dependencies=internal)
+def internal_activity(user_id: int, since: float):
+    with db.connect(DB) as conn:
+        rows = db.all_(conn, "SELECT created_at FROM lesson_chat WHERE user_id=? AND role='user' AND created_at>=?", user_id, since)
+    return [r["created_at"] for r in rows]
+
+
+@app.get("/internal/audit", dependencies=internal)
+def internal_audit(limit: int = 100, action: str | None = None):
+    return audit.entries(DB, limit=min(limit, 1000), action=action)
+
+
+@app.get("/internal/audit/verify", dependencies=internal)
+def internal_audit_verify():
+    return audit.verify(DB)
+
+
+@app.get("/internal/stats", dependencies=internal)
+def internal_stats():
+    with db.connect(DB) as conn:
+        return {"direct_messages": db.one(conn, "SELECT COUNT(*) AS n FROM direct_messages")["n"],
+                "group_messages": db.one(conn, "SELECT COUNT(*) AS n FROM group_messages")["n"],
+                "websocket_users": sum(1 for s in hub.sockets.values() if s)}

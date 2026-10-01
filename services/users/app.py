@@ -1,0 +1,553 @@
+"""User service: identity and the social graph.
+
+Owns accounts, sessions, roles, connection requests and study groups. Issues the RS256 access
+tokens every other service verifies, and rotates refresh tokens with reuse detection.
+"""
+import json
+import logging
+import secrets
+
+from fastapi import Cookie, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+
+from platform_core import audit, auth, config, db, http, security
+from platform_core.service import client_ip, create_app
+
+log = logging.getLogger("companion.users")
+DB = config.db_path("users")
+REFRESH_TTL = 30 * 86400
+
+SCHEMA = audit.SCHEMA + """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    username TEXT UNIQUE NOT NULL COLLATE NOCASE,
+    display_name TEXT NOT NULL,
+    bio TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    roles TEXT NOT NULL DEFAULT '["learner"]',
+    disabled INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL,
+    last_login_at REAL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    refresh_hash TEXT UNIQUE NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    revoked_at REAL,
+    ip TEXT,
+    user_agent TEXT
+);
+CREATE TABLE IF NOT EXISTS retired_refresh (
+    refresh_hash TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    retired_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS connection_requests (
+    id INTEGER PRIMARY KEY,
+    requester_id INTEGER NOT NULL REFERENCES users(id),
+    addressee_id INTEGER NOT NULL REFERENCES users(id),
+    status TEXT NOT NULL,               -- pending | accepted | declined
+    created_at REAL NOT NULL,
+    responded_at REAL,
+    UNIQUE (requester_id, addressee_id)
+);
+CREATE TABLE IF NOT EXISTS study_groups (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS group_members (
+    group_id INTEGER NOT NULL REFERENCES study_groups(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    joined_at REAL NOT NULL,
+    PRIMARY KEY (group_id, user_id)
+);
+"""
+
+
+def _check_db():
+    with db.connect(DB) as conn:
+        n = db.one(conn, "SELECT COUNT(*) AS n FROM users")["n"]
+    return True, f"{n} users"
+
+
+db.init(DB, SCHEMA)
+security.private_key()  # create the token keys before anyone needs them
+app = create_app("users", "Cognitive Companion — user service", {"database": (_check_db, True)})
+
+
+def record(request: Request | None, action: str, who=None, **kwargs):
+    """Audit an action. `who` is the signed-in auth.User or a users row (dict)."""
+    if isinstance(who, dict):
+        actor_id, actor = who.get("id"), who.get("username")
+    else:
+        actor_id, actor = getattr(who, "id", None), getattr(who, "username", None)
+    audit.record(DB, action, actor_id=actor_id, actor=actor, ip=client_ip(request) if request else None, **kwargs)
+
+
+def roles_of(row: dict) -> list[str]:
+    return db.loads(row["roles"], ["learner"])
+
+
+def public(row: dict) -> dict:
+    return {"id": row["id"], "username": row["username"], "display_name": row["display_name"], "bio": row["bio"]}
+
+
+# ================================================================ auth
+
+class Credentials(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str = Field(default="", max_length=60)
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=32)
+    password: str = Field(min_length=1, max_length=128)
+
+
+def _set_cookies(response: Response, access: str, refresh: str):
+    secure = config.tls_enabled()
+    response.set_cookie("cc_access", access, httponly=True, samesite="lax", secure=secure, max_age=security.ACCESS_TTL, path="/")
+    response.set_cookie("cc_refresh", refresh, httponly=True, samesite="strict", secure=secure, max_age=REFRESH_TTL,
+                        path="/api/auth")
+
+
+def _start_session(conn, user: dict, request: Request, response: Response) -> dict:
+    sid = secrets.token_hex(16)
+    refresh, refresh_hash = security.new_refresh_token()
+    db.insert(conn, """INSERT INTO sessions (id, user_id, refresh_hash, created_at, expires_at, ip, user_agent)
+                       VALUES (?,?,?,?,?,?,?)""", sid, user["id"], refresh_hash, db.now(), db.now() + REFRESH_TTL,
+              client_ip(request), request.headers.get("user-agent", "")[:200])
+    conn.execute("UPDATE users SET last_login_at=? WHERE id=?", (db.now(), user["id"]))
+    access = security.issue_access_token(user, roles_of(user), sid)
+    _set_cookies(response, access, refresh)
+    return {"ok": True, "roles": roles_of(user)}
+
+
+@app.post("/api/auth/register")
+def register(body: Credentials, request: Request, response: Response):
+    with db.connect(DB, immediate=True) as conn:
+        if db.one(conn, "SELECT id FROM users WHERE username = ?", body.username):
+            raise HTTPException(409, "That username is taken")
+        first = db.one(conn, "SELECT COUNT(*) AS n FROM users")["n"] == 0
+        # The first account on a new installation administers it.
+        roles = ["admin"] if first else ["learner"]
+        uid = db.insert(conn, """INSERT INTO users (username, display_name, password_hash, roles, created_at)
+                                 VALUES (?,?,?,?,?)""", body.username, body.display_name.strip() or body.username,
+                        security.hash_password(body.password), json.dumps(roles), db.now())
+        user = db.one(conn, "SELECT * FROM users WHERE id=?", uid)
+        result = _start_session(conn, user, request, response)
+    record(request, "user.register", user, target_type="user", target_id=uid, details={"roles": roles})
+    return result
+
+
+@app.post("/api/auth/login")
+def login(body: LoginIn, request: Request, response: Response):
+    with db.connect(DB) as conn:
+        user = db.one(conn, "SELECT * FROM users WHERE username = ?", body.username)
+        if not user or not security.verify_password(body.password, user["password_hash"]):
+            record(request, "auth.login_failed", details={"username": body.username[:32]})
+            raise HTTPException(401, "Wrong username or password")
+        if user["disabled"]:
+            record(request, "auth.login_refused_disabled", user)
+            raise HTTPException(403, "This account has been disabled")
+        if security.needs_rehash(user["password_hash"]):
+            conn.execute("UPDATE users SET password_hash=? WHERE id=?", (security.hash_password(body.password), user["id"]))
+        result = _start_session(conn, user, request, response)
+    record(request, "auth.login", user)
+    return result
+
+
+@app.post("/api/auth/refresh")
+def refresh(request: Request, response: Response, cc_refresh: str | None = Cookie(default=None)):
+    """Swap a refresh token for a new access token and a new refresh token (rotation).
+    Presenting a refresh token that was already rotated means it leaked: its session is revoked."""
+    if not cc_refresh:
+        raise HTTPException(401, "Please sign in")
+    presented = security.hash_refresh_token(cc_refresh)
+    reused_by = None
+    with db.connect(DB, immediate=True) as conn:
+        session = db.one(conn, "SELECT * FROM sessions WHERE refresh_hash=?", presented)
+        if session is None:
+            retired = db.one(conn, "SELECT session_id FROM retired_refresh WHERE refresh_hash=?", presented)
+            if retired:
+                conn.execute("UPDATE sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (db.now(), retired["session_id"]))
+                reused_by = db.one(conn, "SELECT user_id FROM sessions WHERE id=?", retired["session_id"])
+        user = db.one(conn, "SELECT * FROM users WHERE id=?", session["user_id"]) if session else None
+        valid = bool(session and user and not user["disabled"] and not session["revoked_at"]
+                     and session["expires_at"] > db.now())
+        if valid:
+            new_refresh, new_hash = security.new_refresh_token()
+            conn.execute("INSERT INTO retired_refresh (refresh_hash, session_id, retired_at) VALUES (?,?,?)",
+                         (presented, session["id"], db.now()))
+            conn.execute("UPDATE sessions SET refresh_hash=? WHERE id=?", (new_hash, session["id"]))
+            _set_cookies(response, security.issue_access_token(user, roles_of(user), session["id"]), new_refresh)
+            return {"ok": True}
+    if reused_by:
+        record(request, "auth.refresh_reuse_detected", {"id": reused_by["user_id"], "username": None},
+               details={"action": "session revoked"})
+    response.delete_cookie("cc_access", path="/")
+    response.delete_cookie("cc_refresh", path="/api/auth")
+    raise HTTPException(401, "Please sign in again")
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response, cc_refresh: str | None = Cookie(default=None),
+           user: auth.User | None = Depends(auth.optional_user)):
+    with db.connect(DB) as conn:
+        if user:
+            conn.execute("UPDATE sessions SET revoked_at=? WHERE id=?", (db.now(), user.session_id))
+        if cc_refresh:
+            conn.execute("UPDATE sessions SET revoked_at=? WHERE refresh_hash=?", (db.now(), security.hash_refresh_token(cc_refresh)))
+    if user:
+        record(request, "auth.logout", user)
+    response.delete_cookie("cc_access", path="/")
+    response.delete_cookie("cc_refresh", path="/api/auth")
+    return {"ok": True}
+
+
+# ================================================================ profile & discovery
+
+@app.get("/api/me")
+def me(user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        row = db.one(conn, "SELECT * FROM users WHERE id=?", user.id)
+    if not row or row["disabled"]:
+        raise HTTPException(401, "Please sign in")
+    return {**public(row), "roles": roles_of(row), "permissions": sorted(auth.permissions_for(roles_of(row)))}
+
+
+class Profile(BaseModel):
+    display_name: str = Field(min_length=1, max_length=60)
+    bio: str = Field(default="", max_length=300)
+
+
+@app.put("/api/me")
+def update_me(body: Profile, user: auth.User = Depends(auth.require("profile:edit"))):
+    with db.connect(DB) as conn:
+        conn.execute("UPDATE users SET display_name=?, bio=? WHERE id=?", (body.display_name, body.bio, user.id))
+    return {"ok": True}
+
+
+def connection_status(conn, me: int, other: int) -> str:
+    """none | outgoing | incoming | connected"""
+    row = db.one(conn, """SELECT requester_id, status FROM connection_requests
+                          WHERE (requester_id=? AND addressee_id=?) OR (requester_id=? AND addressee_id=?)
+                          ORDER BY status = 'accepted' DESC LIMIT 1""", me, other, other, me)
+    if not row or row["status"] == "declined":
+        return "none"
+    if row["status"] == "accepted":
+        return "connected"
+    return "outgoing" if row["requester_id"] == me else "incoming"
+
+
+def _topics(user_ids: list[int]) -> dict[int, dict]:
+    """Study topics and lesson counts per user, from the learning service (empty if it's down)."""
+    if not user_ids:
+        return {}
+    try:
+        data = http.get_json("learning", "/internal/topics", params={"user_ids": ",".join(map(str, user_ids))})
+    except Exception:
+        return {}
+    return {int(k): v for k, v in data.items()}
+
+
+def _people(conn, me: int, rows: list[dict]) -> list[dict]:
+    topics = _topics([me] + [r["id"] for r in rows])
+    mine = set(topics.get(me, {}).get("terms", []))
+    out = []
+    for r in rows:
+        theirs = set(topics.get(r["id"], {}).get("terms", []))
+        shared, union = sorted(mine & theirs), mine | theirs
+        status = connection_status(conn, me, r["id"])
+        out.append({**public(r), "shared_topics": shared[:8], "match": round(100 * len(shared) / len(union)) if union else 0,
+                    "status": status, "connected": status == "connected",
+                    "lessons": topics.get(r["id"], {}).get("lessons", 0)})
+    return out
+
+
+@app.get("/api/people")
+def people(user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        rows = db.all_(conn, "SELECT * FROM users WHERE id != ? AND disabled = 0", user.id)
+        out = _people(conn, user.id, rows)
+    return sorted(out, key=lambda p: (-p["match"], p["display_name"].lower()))
+
+
+@app.get("/api/users/search")
+def search_users(q: str, user: auth.User = Depends(auth.current_user)):
+    term = q.strip().lstrip("@")
+    if len(term) < 2:
+        raise HTTPException(400, "Type at least 2 characters")
+    like = "%" + term.replace("%", r"\%").replace("_", r"\_") + "%"
+    with db.connect(DB) as conn:
+        rows = db.all_(conn, r"""SELECT * FROM users WHERE id != ? AND disabled = 0 AND
+                                (username LIKE ? ESCAPE '\' OR display_name LIKE ? ESCAPE '\')
+                                ORDER BY username = ? COLLATE NOCASE DESC, username LIMIT 20""",
+                       user.id, like, like, term)
+        return _people(conn, user.id, rows)
+
+
+@app.get("/api/users/by-username/{username}")
+def user_by_username(username: str, user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        row = db.one(conn, "SELECT * FROM users WHERE username = ? AND disabled = 0", username.lstrip("@"))
+        if not row:
+            raise HTTPException(404, f"No user called @{username.lstrip('@')}")
+        return _people(conn, user.id, [row])[0]
+
+
+# ================================================================ connections
+
+@app.post("/api/people/{peer_id}/connect")
+def request_connection(peer_id: int, request: Request, user: auth.User = Depends(auth.current_user)):
+    if peer_id == user.id:
+        raise HTTPException(400, "You can't connect with yourself")
+    with db.connect(DB) as conn:
+        if not db.one(conn, "SELECT id FROM users WHERE id=? AND disabled=0", peer_id):
+            raise HTTPException(404, "User not found")
+        status = connection_status(conn, user.id, peer_id)
+        if status == "incoming":
+            conn.execute("UPDATE connection_requests SET status='accepted', responded_at=? WHERE requester_id=? AND addressee_id=?",
+                         (db.now(), peer_id, user.id))
+            result = "connected"
+        elif status == "none":
+            conn.execute("DELETE FROM connection_requests WHERE requester_id=? AND addressee_id=?", (user.id, peer_id))
+            db.insert(conn, "INSERT INTO connection_requests (requester_id, addressee_id, status, created_at) VALUES (?,?, 'pending', ?)",
+                      user.id, peer_id, db.now())
+            result = "outgoing"
+        else:
+            return {"status": status}
+    record(request, f"connection.{'accepted' if result == 'connected' else 'requested'}", user, target_type="user", target_id=peer_id)
+    http.notify("chat", "/internal/events", {"user_ids": [peer_id], "event": {"type": "connection", "status": result}})
+    return {"status": result}
+
+
+@app.delete("/api/people/{peer_id}/connect")
+def remove_connection(peer_id: int, request: Request, user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        conn.execute("""DELETE FROM connection_requests WHERE (requester_id=? AND addressee_id=?)
+                        OR (requester_id=? AND addressee_id=?)""", (user.id, peer_id, peer_id, user.id))
+    record(request, "connection.removed", user, target_type="user", target_id=peer_id)
+    return {"ok": True}
+
+
+@app.get("/api/connections")
+def my_connections(user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        rows = db.all_(conn, """
+            SELECT r.id, r.status, r.requester_id, r.created_at, u.id AS peer_id, u.username, u.display_name
+            FROM connection_requests r JOIN users u
+              ON u.id = CASE WHEN r.requester_id = ? THEN r.addressee_id ELSE r.requester_id END
+            WHERE (r.requester_id = ? OR r.addressee_id = ?) AND r.status != 'declined'
+            ORDER BY r.created_at DESC""", user.id, user.id, user.id)
+    out = {"connected": [], "incoming": [], "outgoing": []}
+    for r in rows:
+        kind = "connected" if r["status"] == "accepted" else "outgoing" if r["requester_id"] == user.id else "incoming"
+        out[kind].append({"request_id": r["id"], "id": r["peer_id"], "username": r["username"],
+                          "display_name": r["display_name"], "since": r["created_at"]})
+    return out
+
+
+@app.post("/api/connections/{request_id}/{decision}")
+def answer_request(request_id: int, decision: str, request: Request, user: auth.User = Depends(auth.current_user)):
+    if decision not in ("accept", "decline"):
+        raise HTTPException(404, "Use accept or decline")
+    with db.connect(DB) as conn:
+        req = db.one(conn, "SELECT * FROM connection_requests WHERE id=?", request_id)
+        if not req or req["addressee_id"] != user.id or req["status"] != "pending":
+            raise HTTPException(404, "No pending request")
+        conn.execute("UPDATE connection_requests SET status=?, responded_at=? WHERE id=?",
+                     ("accepted" if decision == "accept" else "declined", db.now(), request_id))
+    record(request, f"connection.{decision}ed", user, target_type="user", target_id=req["requester_id"])
+    http.notify("chat", "/internal/events", {"user_ids": [req["requester_id"]], "event": {"type": "connection", "status": decision}})
+    return {"ok": True}
+
+
+@app.get("/api/requests/count")
+def pending_requests(user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        n = db.one(conn, "SELECT COUNT(*) AS n FROM connection_requests WHERE addressee_id=? AND status='pending'", user.id)["n"]
+    return {"requests": n}
+
+
+# ================================================================ study groups
+
+class GroupIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=300)
+
+
+def _require_group(conn, group_id: int) -> dict:
+    group = db.one(conn, "SELECT * FROM study_groups WHERE id=?", group_id)
+    if not group:
+        raise HTTPException(404, "Group not found")
+    return group
+
+
+@app.get("/api/groups")
+def list_groups(user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        groups = db.all_(conn, """
+            SELECT g.id, g.name, g.description, g.created_at, g.owner_id,
+                   (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS members,
+                   EXISTS(SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = ?) AS joined
+            FROM study_groups g ORDER BY joined DESC, g.created_at DESC""", user.id)
+    try:
+        shared = http.get_json("learning", "/internal/groups/share-counts",
+                               params={"ids": ",".join(str(g["id"]) for g in groups)}) if groups else {}
+    except Exception:
+        shared = {}
+    for g in groups:
+        g["shared"] = shared.get(str(g["id"]), 0)
+    return groups
+
+
+@app.post("/api/groups")
+def create_group(body: GroupIn, request: Request, user: auth.User = Depends(auth.require("group:create"))):
+    with db.connect(DB) as conn:
+        gid = db.insert(conn, "INSERT INTO study_groups (name, description, owner_id, created_at) VALUES (?,?,?,?)",
+                        body.name.strip(), body.description.strip(), user.id, db.now())
+        db.insert(conn, "INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?,?,?)", gid, user.id, db.now())
+    record(request, "group.create", user, target_type="group", target_id=gid)
+    return {"id": gid}
+
+
+@app.post("/api/groups/{group_id}/join")
+def join_group(group_id: int, request: Request, user: auth.User = Depends(auth.require("group:join"))):
+    with db.connect(DB) as conn:
+        _require_group(conn, group_id)
+        conn.execute("INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?,?,?)",
+                     (group_id, user.id, db.now()))
+    record(request, "group.join", user, target_type="group", target_id=group_id)
+    return {"ok": True}
+
+
+@app.post("/api/groups/{group_id}/leave")
+def leave_group(group_id: int, request: Request, user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        conn.execute("DELETE FROM group_members WHERE group_id=? AND user_id=?", (group_id, user.id))
+    record(request, "group.leave", user, target_type="group", target_id=group_id)
+    return {"ok": True}
+
+
+@app.get("/api/groups/{group_id}")
+def get_group(group_id: int, user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        group = _require_group(conn, group_id)
+        if not db.one(conn, "SELECT 1 AS x FROM group_members WHERE group_id=? AND user_id=?", group_id, user.id):
+            raise HTTPException(403, "Join the group first")
+        members = db.all_(conn, """SELECT u.id, u.display_name, u.username FROM group_members m
+                                   JOIN users u ON u.id = m.user_id WHERE m.group_id=? ORDER BY m.joined_at""", group_id)
+    return {"id": group["id"], "name": group["name"], "description": group["description"], "owner_id": group["owner_id"],
+            "members": members}
+
+
+# ================================================================ administration (RBAC: admin)
+
+@app.get("/api/admin/users")
+def admin_users(user: auth.User = Depends(auth.require("admin:users"))):
+    with db.connect(DB) as conn:
+        rows = db.all_(conn, "SELECT id, username, display_name, roles, disabled, created_at, last_login_at FROM users ORDER BY id")
+    for r in rows:
+        r["roles"] = db.loads(r["roles"], ["learner"])
+    return rows
+
+
+class RolesIn(BaseModel):
+    roles: list[str] = Field(min_length=1, max_length=3)
+
+
+@app.put("/api/admin/users/{user_id}/roles")
+def set_roles(user_id: int, body: RolesIn, request: Request, admin: auth.User = Depends(auth.require("admin:users"))):
+    roles = [r for r in body.roles if r in auth.ROLES]
+    if not roles:
+        raise HTTPException(400, f"Roles must be some of {', '.join(auth.ROLES)}")
+    with db.connect(DB, immediate=True) as conn:
+        target = db.one(conn, "SELECT * FROM users WHERE id=?", user_id)
+        if not target:
+            raise HTTPException(404, "User not found")
+        if "admin" in roles_of(target) and "admin" not in roles:
+            admins = [r for r in db.all_(conn, "SELECT roles FROM users WHERE disabled=0") if "admin" in roles_of(r)]
+            if len(admins) <= 1:
+                raise HTTPException(400, "Keep at least one administrator")
+        conn.execute("UPDATE users SET roles=? WHERE id=?", (json.dumps(roles), user_id))
+    record(request, "admin.roles_changed", admin, target_type="user", target_id=user_id,
+           details={"from": roles_of(target), "to": roles})
+    return {"ok": True, "roles": roles}
+
+
+class DisabledIn(BaseModel):
+    disabled: bool
+
+
+@app.put("/api/admin/users/{user_id}/disabled")
+def set_disabled(user_id: int, body: DisabledIn, request: Request, admin: auth.User = Depends(auth.require("admin:users"))):
+    if user_id == admin.id:
+        raise HTTPException(400, "You can't disable your own account")
+    with db.connect(DB) as conn:
+        if not db.one(conn, "SELECT id FROM users WHERE id=?", user_id):
+            raise HTTPException(404, "User not found")
+        conn.execute("UPDATE users SET disabled=? WHERE id=?", (int(body.disabled), user_id))
+        if body.disabled:  # sign them out everywhere; their access token lapses within 15 minutes
+            conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (db.now(), user_id))
+    record(request, "admin.user_disabled" if body.disabled else "admin.user_enabled", admin, target_type="user", target_id=user_id)
+    return {"ok": True}
+
+
+# ================================================================ internal (other services only)
+
+internal = Depends(auth.require_service)
+
+
+@app.get("/internal/users", dependencies=[internal])
+def internal_users(ids: str):
+    wanted = [int(i) for i in ids.split(",") if i.strip().isdigit()]
+    if not wanted:
+        return []
+    with db.connect(DB) as conn:
+        rows = db.all_(conn, f"SELECT * FROM users WHERE id IN ({db.placeholders(wanted)})", *wanted)
+    return [public(r) for r in rows]
+
+
+@app.get("/internal/connected", dependencies=[internal])
+def internal_connected(a: int, b: int):
+    with db.connect(DB) as conn:
+        return {"connected": connection_status(conn, a, b) == "connected"}
+
+
+@app.get("/internal/users/{user_id}/groups", dependencies=[internal])
+def internal_user_groups(user_id: int):
+    with db.connect(DB) as conn:
+        return [r["group_id"] for r in db.all_(conn, "SELECT group_id FROM group_members WHERE user_id=?", user_id)]
+
+
+@app.get("/internal/groups/{group_id}/members", dependencies=[internal])
+def internal_group_members(group_id: int):
+    with db.connect(DB) as conn:
+        _require_group(conn, group_id)
+        return db.all_(conn, """SELECT u.id, u.display_name, u.username FROM group_members m
+                                JOIN users u ON u.id = m.user_id WHERE m.group_id=? ORDER BY m.joined_at""", group_id)
+
+
+@app.get("/internal/audit", dependencies=[internal])
+def internal_audit(limit: int = 100, action: str | None = None):
+    return audit.entries(DB, limit=min(limit, 1000), action=action)
+
+
+@app.get("/internal/audit/verify", dependencies=[internal])
+def internal_audit_verify():
+    return audit.verify(DB)
+
+
+@app.get("/internal/stats", dependencies=[internal])
+def internal_stats():
+    with db.connect(DB) as conn:
+        return {"users": db.one(conn, "SELECT COUNT(*) AS n FROM users")["n"],
+                "active_sessions": db.one(conn, "SELECT COUNT(*) AS n FROM sessions WHERE revoked_at IS NULL AND expires_at > ?", db.now())["n"],
+                "groups": db.one(conn, "SELECT COUNT(*) AS n FROM study_groups")["n"]}

@@ -1,5 +1,5 @@
 """Learning science: SM-2 spaced repetition and per-concept mastery."""
-from . import db
+from platform_core import db
 
 DAY = 86400.0
 GRADES = {"again": 0, "hard": 3, "good": 4, "easy": 5}

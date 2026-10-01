@@ -22,10 +22,11 @@ def run_one(model: str) -> dict:
     os.environ.update(COMPANION_LLM=model, COMPANION_ENGINE="ollama", COMPANION_EMBED_MODEL="",
                       COMPANION_DATA_DIR=tempfile.mkdtemp(prefix="companion-bench-"))
     sys.path.insert(0, str(ROOT))
-    from app import ai, main
+    from companion import ai
+    from services.learning.pipeline import sample_segments
 
     calls, raw = [], []
-    real = ai._ollama
+    real = ai._generate
     names = {id(v): k for k, v in vars(ai).items() if k.endswith("_SCHEMA")}
 
     def timed(messages, *, schema=None, max_tokens=4096):
@@ -35,8 +36,8 @@ def run_one(model: str) -> dict:
         raw.append(out)
         return out
 
-    ai._ollama = timed
-    title, segments = main.sample_segments()
+    ai._generate = timed
+    title, segments = sample_segments()
     allowed = {ai.locator(s) for s in segments}
     started = time.time()
     pack, engine = ai.study_pack(title, segments)
