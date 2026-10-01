@@ -256,3 +256,22 @@ def test_conceptual_options_mask_the_term_mid_sentence():
     assert offline._describe("The value we want to predict is called the label or the target.", "label") == \
         "The value we want to predict is called the ____ or the target."
     assert offline._describe("A model is a function with parameters.", "model") == "It is a function with parameters."
+
+
+def test_options_packed_into_one_string_are_unpacked():
+    """Real gemma3:4b output: four options inside one JSON string, separated by typographic quotes. Unpacked,
+    the question is sound; when the next key has leaked in, the output was cut off and the question goes."""
+    packed = {"concept": "model", "qtype": "mcq", "bloom": "remember", "difficulty": "easy",
+              "question": "In machine learning, what is a model?", "answer": "B", "explanation": "x [0:34]",
+              "options": ["A) A set of rules written by a developer”, “B) A mathematical function with adjustable "
+                          "parameters”, “C) A database of training data”, “D) A user interface"]}
+    leaked = {**packed, "question": "Which statement best describes overfitting?",
+              "options": ["A) Too simple”, “B) Memorises the training data”, “C) Equal scores”, "
+                          "“D) The model is trained on ", "explanation”: "]}
+    repairs = {"questions_dropped": 0, "answers_corrected": 0}
+    fixed = practice.repair_questions([packed, leaked], "a mathematical function", lambda t: t, repairs)
+    assert len(fixed) == 1 and sorted(fixed[0]["options"]) == sorted(
+        ["A set of rules written by a developer", "A mathematical function with adjustable parameters",
+         "A database of training data", "A user interface"])
+    assert fixed[0]["options"][fixed[0]["answer_index"]] == "A mathematical function with adjustable parameters"
+    assert repairs["questions_dropped"] == 1

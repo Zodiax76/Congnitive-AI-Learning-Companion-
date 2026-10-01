@@ -220,8 +220,8 @@ model answer of 1-3 sentences.
 - 2 scenario: describe a short realistic situation and ask which concept applies or what happens; 4 options.
 - 1 conceptual: which statement best describes a concept, or why something is true; 4 options.
 - 1 application: ask how to use a concept to solve a small problem; 4 options.
-For questions with 4 options: plain text options without "A)" labels, wrong options plausible, answer is the \
-letter of the correct option (the first option is A).
+For questions with 4 options: each option is its own string in the options list, plain text without "A)" \
+labels; wrong options are plausible; answer is the letter of the correct option (the first option is A).
 bloom is the cognitive level tested (remember, understand, apply, analyze, evaluate or create). difficulty \
 is easy, medium, hard or expert; include some of each. concept is the concept tested. explanation says why the \
 answer is right and ends with a locator."""

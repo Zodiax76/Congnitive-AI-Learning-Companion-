@@ -190,6 +190,23 @@ def _check_answer(options: list[str], explanation: str, chosen: int) -> int:
     return chosen
 
 
+_PACKED = re.compile(r'\s*[\u201d"]\s*,\s*[\u201c"]\s*')               # '”, “' between options in one string
+_LEAKED_KEY = re.compile(r'(?:^|\s)(?:explanation|answer|concept|bloom|qtype|difficulty)\s*[\u201d"]\s*:', re.I)
+
+
+def unpack_options(options: list[str]) -> list[str]:
+    """gemma3 sometimes writes all four options into one string, separated by typographic quotes
+    ("A) …”, “B) …”, “C) …"), which JSON doesn't treat as delimiters; occasionally the next key leaks in
+    too. Split such a list back into its options."""
+    if len(options) >= 4:
+        return options
+    parts = [x.strip(' "\u201c\u201d') for x in _PACKED.split(" ".join(options))]
+    if any(_LEAKED_KEY.search(x) for x in parts):
+        return []           # the next key leaked into an option: that output is cut off, so the question can't be trusted
+    parts = [x for x in parts if x]
+    return parts if len(parts) >= len(options) else options
+
+
 def repair_questions(raw: list[dict], material: str, fix_point, repairs: dict) -> list[dict]:
     """Validate model-written questions type by type; drop what can't be made sound."""
     text = material.lower()
@@ -206,7 +223,10 @@ def repair_questions(raw: list[dict], material: str, fix_point, repairs: dict) -
         base = {"concept": q.get("concept", "").strip(), "qtype": qtype, "bloom": bloom, "difficulty": difficulty,
                 "question": question, "explanation": explanation, "accept": []}
         if qtype in CHOICE:
-            options = [_OPTION_LABEL.sub("", o).strip() for o in q.get("options", []) if o.strip()]
+            raw_options = q.get("options", [])
+            unpacked = unpack_options(raw_options)
+            repairs["options_unpacked"] = repairs.get("options_unpacked", 0) + (unpacked is not raw_options)
+            options = [_OPTION_LABEL.sub("", o).strip() for o in unpacked if o.strip()]
             if len(options) != 4 or len({o.lower() for o in options}) != 4:
                 repairs["questions_dropped"] += 1
                 continue
