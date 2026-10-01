@@ -13,7 +13,7 @@ import logging
 import time
 from pathlib import Path
 
-from companion import ai, ingest, youtube
+from companion import ai, ingest, speech, youtube
 from platform_core import db, http, queue, storage
 
 from . import store
@@ -71,6 +71,18 @@ def _summary(kind: str, segments: list[dict], details: dict) -> str:
     return f"{len(segments)} segments" + (f" from {source}" if source else "")
 
 
+def _speech(kind: str, segments: list[dict], meta: dict, details: dict, report) -> tuple[list[dict], dict]:
+    """Phase 4 for a timed transcript: clean it and find its speakers and topic sections."""
+    if kind == "pdf" or not segments or any(s.get("start") is None for s in segments):
+        return segments, details
+    report("Cleaning the transcript and finding its topics")
+    cleaned, found = speech.process(segments, chapters=meta.get("chapters"), duration=meta.get("duration"),
+                                    transcript_source=meta.get("transcript_source"))
+    if not cleaned:
+        raise Permanent("the transcript has no spoken words once caption cues such as [Music] are removed")
+    return cleaned, {**details, "speech": found}
+
+
 def ingest_lesson(payload: dict, progress) -> None:
     lesson = _lesson(payload["lesson_id"])
     kind = lesson["source_type"]
@@ -89,6 +101,7 @@ def ingest_lesson(payload: dict, progress) -> None:
                 segments, details = ingest.extract_file(path, kind, report, known)
     except ingest.IngestError as exc:
         raise Permanent(str(exc)) from exc
+    segments, details = _speech(kind, segments, {**known, **details}, details, report)
     with db.connect(store.DB) as conn:
         conn.execute("UPDATE lessons SET segments=? WHERE id=?", (json.dumps(segments), lesson["id"]))
         if kind == "youtube" and details.get("title") and lesson["title"].startswith("YouTube video "):

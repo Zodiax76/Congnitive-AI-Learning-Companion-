@@ -100,12 +100,18 @@ def extract_file(path: Path, source_type: str, progress=lambda message: None, me
 _CUE_TIME = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->")
 
 
+_VOICE = re.compile(r"<v(?:\.[^\s>]*)?\s+([^>]+)>")
+
+
 def subtitle_segments(text: str) -> list[dict]:
-    segments, start, buf = [], None, []
+    """Timed captions from an .srt or .vtt file. A WebVTT voice tag (<v Dr Rao>) names the speaker;
+    a cue where the voice changes becomes one segment per voice, all at the cue's start."""
+    segments, start, buf, voice = [], None, [], None
 
     def flush():
         if start is not None and buf:
-            segments.append({"text": " ".join(buf), "start": start, "page": None})
+            segments.append({"text": " ".join(buf), "start": start, "page": None,
+                             **({"speaker": voice} if voice else {})})
 
     for line in text.splitlines():
         line = line.strip()
@@ -113,8 +119,15 @@ def subtitle_segments(text: str) -> list[dict]:
         if cue:
             flush()
             h, m, s, _ms = cue.groups()
-            start, buf = int(h or 0) * 3600 + int(m) * 60 + int(s), []
+            start, buf, voice = int(h or 0) * 3600 + int(m) * 60 + int(s), [], None
         elif line and not line.isdigit() and line != "WEBVTT" and start is not None:
+            tagged = _VOICE.search(line)
+            if tagged:
+                name = " ".join(tagged.group(1).split())
+                if buf and name != voice:
+                    flush()
+                    buf = []
+                voice = name
             buf.append(re.sub(r"<[^>]+>", "", line))
     flush()
     return segments
