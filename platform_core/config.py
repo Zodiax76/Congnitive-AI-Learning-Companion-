@@ -43,8 +43,14 @@ def db_path(service: str) -> Path:
     return data_dir() / f"{service}.db"
 
 
+def port(name: str) -> int:
+    """COMPANION_PORT moves the gateway (the browser port); COMPANION_<SERVICE>_PORT moves the others."""
+    override = env("COMPANION_PORT") if name == "gateway" else env(f"COMPANION_{name.upper()}_PORT")
+    return int(override) if override else PORTS[name]
+
+
 def service_url(name: str) -> str:
-    return env(f"COMPANION_{name.upper()}_URL", f"http://127.0.0.1:{PORTS[name]}")
+    return env(f"COMPANION_{name.upper()}_URL", f"http://127.0.0.1:{port(name)}")
 
 
 def ollama_host() -> str:

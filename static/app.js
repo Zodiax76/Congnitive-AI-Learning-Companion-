@@ -1,14 +1,25 @@
 "use strict";
 /* Cognitive Companion front end: a small hash-routed single page app, no build step. */
 
-const state = { me: null, lesson: null, player: null, timers: [] };
+const state = { me: null, lesson: null, player: null, timers: [], listeners: [] };
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const app = $("#app");
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-async function api(path, opts = {}) {
+let refreshing = null;
+
+/** Exchange the refresh cookie for a new 15-minute access token. Concurrent callers share one request. */
+function refreshSession() {
+  if (!refreshing) {
+    refreshing = fetch("/api/auth/refresh", { method: "POST", credentials: "same-origin" })
+      .then((r) => r.ok).catch(() => false).finally(() => setTimeout(() => { refreshing = null; }, 0));
+  }
+  return refreshing;
+}
+
+async function api(path, opts = {}, retried = false) {
   const init = { credentials: "same-origin", ...opts };
   if (opts.json !== undefined) {
     init.method = init.method || "POST";
@@ -16,9 +27,9 @@ async function api(path, opts = {}) {
     init.body = JSON.stringify(opts.json);
   }
   const res = await fetch(path, init);
-  if (res.status === 401 && !path.startsWith("/api/login") && !path.startsWith("/api/register")) {
-    state.me = null;
-    renderAuth();
+  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    if (!retried && await refreshSession()) return api(path, opts, true);   // access token expired: renew and retry once
+    signedOut();
     throw new Error("Please sign in");
   }
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
@@ -27,6 +38,12 @@ async function api(path, opts = {}) {
     throw new Error(Array.isArray(d) ? d.map((e) => `${e.loc?.slice(-1)[0]}: ${e.msg}`).join("; ") : d || `Request failed (${res.status})`);
   }
   return data;
+}
+
+function signedOut() {
+  state.me = null;
+  disconnectLive();
+  renderAuth();
 }
 
 function toast(msg) {
@@ -38,7 +55,45 @@ function toast(msg) {
 }
 
 function every(ms, fn) { state.timers.push(setInterval(fn, ms)); }
-function clearTimers() { state.timers.forEach(clearInterval); state.timers = []; }
+function clearTimers() { state.timers.forEach(clearInterval); state.timers = []; state.listeners = []; }
+/** Run fn for live events while the current view is open (cleared on navigation). */
+function onLive(fn) { state.listeners.push(fn); }
+
+// ------------------------------------------------------------------ live updates (WebSocket)
+
+const live = { ws: null, retry: 1000, ping: null };
+
+function connectLive() {
+  if (live.ws || !state.me) return;
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  live.ws = ws;
+  ws.onopen = () => {
+    live.retry = 1000;
+    $("#live-dot").classList.add("on"); $("#live-dot").title = "Live updates connected";
+    live.ping = setInterval(() => ws.readyState === 1 && ws.send("ping"), 25000);
+  };
+  ws.onmessage = (e) => {
+    let event;
+    try { event = JSON.parse(e.data); } catch { return; }
+    if (["dm", "connection"].includes(event.type)) pollBadges();
+    state.listeners.forEach((fn) => { try { fn(event); } catch (err) { console.warn(err); } });
+  };
+  ws.onclose = async (e) => {
+    clearInterval(live.ping);
+    live.ws = null;
+    $("#live-dot")?.classList.remove("on");
+    if (!state.me) return;
+    if (e.code === 4401) await refreshSession();   // token expired while connected
+    setTimeout(connectLive, live.retry);
+    live.retry = Math.min(live.retry * 2, 30000);
+  };
+}
+
+function disconnectLive() {
+  const ws = live.ws;
+  live.ws = null;
+  if (ws) ws.close();
+}
 
 // ------------------------------------------------------------------ text helpers
 
@@ -155,7 +210,8 @@ function renderAuth(mode = "login") {
         <form id="auth-form" class="stack">
           <div><label for="u">Username</label><input id="u" name="username" autocomplete="username" required minlength="3"></div>
           ${mode === "register" ? `<div><label for="d">Display name</label><input id="d" name="display_name" placeholder="e.g. Priya Sharma"></div>` : ""}
-          <div><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="${mode === "login" ? "current" : "new"}-password" required minlength="6"></div>
+          <div><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="${mode === "login" ? "current" : "new"}-password" required minlength="${mode === "login" ? 1 : 8}"
+            ${mode === "register" ? 'placeholder="At least 8 characters"' : ""}></div>
           <div id="auth-error" class="error hidden"></div>
           <button class="primary" style="width:100%">${mode === "login" ? "Sign in" : "Create account"}</button>
         </form>
@@ -166,7 +222,7 @@ function renderAuth(mode = "login") {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
     try {
-      await api(mode === "login" ? "/api/login" : "/api/register", { json: body });
+      await api(mode === "login" ? "/api/auth/login" : "/api/auth/register", { json: body });
       await boot();
     } catch (err) {
       const box = $("#auth-error"); box.textContent = err.message; box.classList.remove("hidden");
@@ -178,27 +234,37 @@ async function boot() {
   try { state.me = await api("/api/me"); } catch { return; }
   $("#topbar").classList.remove("hidden");
   $("#me-name").textContent = state.me.display_name;
-  const badge = $("#engine-badge"), m = state.me;
-  badge.className = `badge ${m.engine}`;
-  badge.textContent = m.engine === "ollama" ? `Local AI · ${m.model}` : "Offline engine";
-  badge.title = m.engine === "ollama" ? `Runs on this computer via Ollama (${m.ollama_host}). Search: ${m.embedding_available ? m.embedding_model : "keywords only"}. Nothing leaves your machine.`
-    : `The local model isn't available (${m.ollama_running ? `${m.model} not installed` : "Ollama not running"}); using the built-in offline engine`;
+  $("#admin-link").classList.toggle("hidden", !state.me.permissions.includes("admin:system"));
+  connectLive();
+  showEngine();
   pollBadges();
-  if (!state.badgeTimer) state.badgeTimer = setInterval(pollBadges, 15000);
+  if (!state.badgeTimer) state.badgeTimer = setInterval(pollBadges, 60000);       // live events do the fast path
+  if (!state.refreshTimer) state.refreshTimer = setInterval(refreshSession, 12 * 60 * 1000);  // keep the session warm
   if (!location.hash || location.hash === "#/") location.hash = "#/library";
   else route();
+}
+
+async function showEngine() {
+  const badge = $("#engine-badge");
+  try {
+    const m = await api("/api/system/engine");
+    badge.className = `badge ${m.engine}`;
+    badge.textContent = m.engine === "ollama" ? `Local AI · ${m.model}` : "Offline engine";
+    badge.title = m.engine === "ollama" ? `Runs on this computer via Ollama (${m.ollama_host}). Search: ${m.embedding_available ? m.embedding_model : "keywords only"}. Nothing leaves your machine.`
+      : "The local model isn't available, so the built-in offline engine is in use. Nothing leaves your machine.";
+  } catch { badge.textContent = ""; }
 }
 
 async function pollBadges() {
   if (!state.me) return;
   try {
-    const n = await api("/api/messages/unread");
+    const [m, r] = await Promise.all([api("/api/messages/unread"), api("/api/requests/count")]);
     const set = (id, v) => { const el = $(id); el.textContent = v; el.classList.toggle("hidden", !v); };
-    set("#dm-badge", n.messages); set("#req-badge", n.requests);
-  } catch { /* signed out */ }
+    set("#dm-badge", m.messages); set("#req-badge", r.requests);
+  } catch { /* signed out or a service restarting */ }
 }
 
-$("#logout").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); state.me = null; location.hash = ""; renderAuth(); };
+$("#logout").onclick = async () => { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); location.hash = ""; signedOut(); };
 
 // ------------------------------------------------------------------ router
 
@@ -208,10 +274,10 @@ function route() {
   clearTimers();
   pollBadges();
   const [view, id, tab] = location.hash.replace(/^#\/?/, "").split("/");
-  $$("nav.main a").forEach((a) => a.classList.toggle("active", a.dataset.nav === ({ group: "community", person: "community" }[view] || view || "library")));
+  $$("nav.main a, .me a[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === ({ group: "community", person: "community" }[view] || view || "library")));
   if (view !== "lesson") { state.lesson = null; state.player = null; }
   const views = { lesson: () => renderLesson(+id, tab || "overview"), community: renderCommunity, group: () => renderGroup(+id),
-    messages: () => renderMessages(id ? +id : null), progress: renderProgress, profile: renderProfile };
+    messages: () => renderMessages(id ? +id : null), progress: renderProgress, profile: renderProfile, admin: renderAdmin };
   (views[view] || renderLibrary)().catch((err) => { app.innerHTML = `<div class="error">${esc(err.message)}</div>`; });
 }
 
@@ -280,7 +346,8 @@ async function drawLessons() {
     : `<div class="empty card" style="grid-column:1/-1">No lessons yet. Add a YouTube link, a file, or the sample lecture above.</div>`;
   $$(".lesson-card", box).forEach((c) => c.onclick = () => location.hash = `#/lesson/${c.dataset.id}`);
   clearTimers();
-  if (lessons.some((l) => !["ready", "failed"].includes(l.status))) every(2500, drawLessons);
+  onLive((e) => e.type === "lesson" && drawLessons());
+  if (lessons.some((l) => !["ready", "failed"].includes(l.status))) every(15000, drawLessons);   // fallback if live updates drop
 }
 
 function statusBadge(l) {
@@ -318,10 +385,14 @@ async function renderLesson(id, tab) {
   }
   const L = state.lesson;
   if (L.status !== "ready") {
-    if (L.status !== "failed") every(2500, async () => {
-      const next = await api(`/api/lessons/${id}`);
-      if (next.status !== L.status || next.status_detail !== L.status_detail) { state.lesson = next; drawLessonShell(); if (next.status === "ready") drawTab(tab); }
-    });
+    if (L.status !== "failed") {
+      const check = async () => {
+        const next = await api(`/api/lessons/${id}`);
+        if (next.status !== L.status || next.status_detail !== L.status_detail) { state.lesson = next; drawLessonShell(); if (next.status === "ready") drawTab(tab); }
+      };
+      onLive((e) => e.type === "lesson" && e.lesson_id === id && check());
+      every(15000, check);
+    }
     return;
   }
   drawTab(tab);
@@ -753,6 +824,7 @@ function wirePeople(root, refresh) {
 
 async function renderCommunity() {
   const [people, groups, conns] = await Promise.all([api("/api/people"), api("/api/groups"), api("/api/connections")]);
+  onLive((e) => e.type === "connection" && location.hash.startsWith("#/community") && renderCommunity());
   app.innerHTML = `${flow("Connect", "Share", "Collaborate")}
     <div class="card" style="margin-bottom:16px">
       <form id="find-form" class="row"><input name="q" placeholder="Find people by @username or name" minlength="2" required style="flex:1;min-width:220px">
@@ -837,7 +909,9 @@ async function renderMessages(peerId) {
   if (!last) log.innerHTML = `<div class="empty small">No messages yet. Say hello 👋</div>`;
   $("a.convo.active .count")?.remove();
   pollBadges();
-  every(3000, async () => { const r = await api(`/api/messages/${peerId}?after=${last}`); if (r.messages.length && !last) log.innerHTML = ""; add(r.messages); });
+  const fetchNew = async () => { const r = await api(`/api/messages/${peerId}?after=${last}`); if (r.messages.length && !last) log.innerHTML = ""; add(r.messages); };
+  onLive((e) => e.type === "dm" && e.from === peerId && fetchNew());
+  every(30000, fetchNew);
   $("#dm-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const content = e.target.m.value.trim(); if (!content) return;
@@ -851,7 +925,8 @@ async function renderMessages(peerId) {
 }
 
 async function renderGroup(id) {
-  const g = await api(`/api/groups/${id}`);
+  const [info, shared] = await Promise.all([api(`/api/groups/${id}`), api(`/api/groups/${id}/lessons`)]);
+  const g = { ...info, lessons: shared.lessons, members: shared.members };
   app.innerHTML = `${flow("Share", "Collaborate", "Evaluate")}
     <div class="row spread" style="margin-bottom:14px"><div><a href="#/community" class="small">← Community</a><h1 style="margin:4px 0">👥 ${esc(g.name)}</h1>
       <div class="muted">${esc(g.description)}</div></div><button id="leave">Leave group</button></div>
@@ -888,7 +963,8 @@ async function renderGroup(id) {
   };
   await load();
   if (!last) log.innerHTML = `<div class="empty small">No messages yet. Say hello 👋</div>`;
-  every(3000, load);
+  onLive((e) => e.type === "group_message" && e.group_id === id && load());
+  every(30000, load);
   $("#group-form").onsubmit = async (e) => {
     e.preventDefault();
     const content = e.target.m.value.trim(); if (!content) return;
@@ -953,6 +1029,97 @@ async function renderProgress() {
     } catch (err) { out.innerHTML = `<div class="error">${esc(err.message)}</div>`; }
     e.target.disabled = false;
   };
+}
+
+// ------------------------------------------------------------------ administration
+
+const ago = (t) => { if (!t) return "never"; const s = Math.round(Date.now() / 1000 - t); return s < 90 ? `${s}s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
+
+async function renderAdmin(section = "status") {
+  if (!state.me.permissions.includes("admin:system")) { app.innerHTML = `<div class="error">Administrators only.</div>`; return; }
+  const tabs = [["status", "System status"], ["queue", "Job queue"], ["users", "Users & roles"], ["audit", "Audit log"], ["logs", "Logs"]];
+  app.innerHTML = `<h1>Administration</h1>
+    <div class="tabs">${tabs.map(([k, l]) => `<a href="#" data-admin="${k}" class="${k === section ? "active" : ""}">${l}</a>`).join("")}</div>
+    <div id="admin-panel"><span class="spinner"></span></div>`;
+  $$("[data-admin]").forEach((a) => a.onclick = (e) => { e.preventDefault(); clearTimers(); renderAdmin(a.dataset.admin); });
+  const panel = $("#admin-panel");
+  const draw = { status: adminStatus, queue: adminQueue, users: adminUsers, audit: adminAudit, logs: adminLogs }[section];
+  await draw(panel);
+  if (section === "status" || section === "queue") every(10000, () => draw(panel).catch(() => {}));
+}
+
+async function adminStatus(panel) {
+  const s = await api("/api/admin/status");
+  const row = ([name, svc]) => {
+    const state = !svc.up ? ["bad", "down"] : svc.ready ? ["good", "ready"] : ["warn", "degraded"];
+    const checks = Object.entries(svc.checks || {}).map(([k, c]) => `<span class="chip" style="background:var(--${c.ok ? "good" : c.critical ? "bad" : "warn"}-bg);color:var(--${c.ok ? "good" : c.critical ? "bad" : "warn"})" title="${esc(c.detail)}">${esc(k)}: ${esc(c.detail)}</span>`).join("");
+    return `<tr><td><b>${esc(name)}</b><div class="small muted">${esc(svc.url)}</div></td><td><span class="badge ${state[0] === "good" ? "ready" : state[0] === "bad" ? "failed" : "working"}">${state[1]}</span></td><td>${checks}</td></tr>`;
+  };
+  const q = s.queue.counts || {};
+  panel.innerHTML = `<div class="tiles">
+      <div class="card tile"><div class="v">${Object.values(s.services).filter((x) => x.ready).length}/${Object.keys(s.services).length}</div><div class="l">Services ready</div></div>
+      <div class="card tile"><div class="v">${q.queued ?? 0} · ${q.running ?? 0}</div><div class="l">Jobs queued · running</div></div>
+      <div class="card tile"><div class="v">${q.dead ?? 0}</div><div class="l">Dead jobs</div></div>
+      <div class="card tile"><div class="v">${s.ollama.running ? "● on" : "○ off"}</div><div class="l">Local AI (${esc(s.ollama.models.join(", ") || "no models")})</div></div>
+      <div class="card tile"><div class="v">${s.tls ? "HTTPS" : "HTTP"}</div><div class="l">Gateway transport</div></div>
+    </div>
+    <div class="card"><h3>Services</h3><table class="prov">${Object.entries(s.services).map(row).join("")}</table></div>
+    ${s.running_jobs.length ? `<div class="card" style="margin-top:14px"><h3>Running now</h3>${s.running_jobs.map((j) => `<div class="list-row"><span>#${j.id} ${esc(j.type)} <span class="small muted">attempt ${j.attempts} · ${esc(j.worker || "")}</span></span><span class="small">${esc(j.progress || "working…")}</span></div>`).join("")}</div>` : ""}
+    <p class="small muted">Refreshes every 10 s. Metrics for Prometheus: <code>/metrics</code> on each service (ports 8100–8105).</p>`;
+}
+
+async function adminQueue(panel) {
+  const [all, dead] = await Promise.all([api("/api/admin/queue"), api("/api/admin/queue?status=dead")]);
+  const job = (j) => `<div class="list-row"><div><b>#${j.id} ${esc(j.type)}</b> <span class="chip">${esc(j.status)}</span>
+      <span class="small muted">lesson ${esc(j.payload.lesson_id ?? "–")} · attempt ${j.attempts}/${j.max_attempts} · ${ago(j.updated_at)}</span>
+      ${j.last_error ? `<div class="small error" style="margin-top:4px">${esc(j.last_error.slice(0, 300))}</div>` : ""}</div>
+      ${j.status === "dead" ? `<button data-retry="${j.id}">Retry</button>` : ""}</div>`;
+  panel.innerHTML = `<div class="card" style="margin-bottom:14px"><h3>Dead jobs (${dead.jobs.length})</h3>${dead.jobs.map(job).join("") || `<p class="muted small">None — every job either succeeded or is still being retried.</p>`}</div>
+    <div class="card"><h3>Recent jobs</h3>${all.jobs.map(job).join("") || `<p class="muted small">No jobs yet.</p>`}</div>`;
+  $$("[data-retry]", panel).forEach((b) => b.onclick = async () => { await api(`/api/admin/queue/${b.dataset.retry}/retry`, { method: "POST" }); toast("Queued for retry"); adminQueue(panel); });
+}
+
+async function adminUsers(panel) {
+  const users = await api("/api/admin/users");
+  panel.innerHTML = `<div class="card"><table class="prov"><tr><td>User</td><td>Role</td><td>Last sign-in</td><td></td></tr>
+    ${users.map((u) => `<tr><td><b>${esc(u.display_name)}</b> <span class="small muted">@${esc(u.username)}</span>${u.disabled ? ' <span class="badge failed">disabled</span>' : ""}</td>
+      <td><select data-role="${u.id}">${["learner", "instructor", "admin"].map((r) => `<option ${u.roles.includes(r) ? "selected" : ""}>${r}</option>`).join("")}</select></td>
+      <td class="small">${ago(u.last_login_at)}</td>
+      <td>${u.id === state.me.id ? "" : `<button class="small ${u.disabled ? "" : "danger"}" data-disable="${u.id}" data-to="${u.disabled ? 0 : 1}">${u.disabled ? "Enable" : "Disable"}</button>`}</td></tr>`).join("")}</table>
+    <p class="small muted">Learner: study and share. Instructor: also moderate groups and see group analytics. Admin: also this console.</p></div>`;
+  $$("[data-role]", panel).forEach((sel) => sel.onchange = async () => {
+    try { await api(`/api/admin/users/${sel.dataset.role}/roles`, { method: "PUT", json: { roles: [sel.value] } }); toast("Role updated — takes effect at their next token refresh"); }
+    catch (err) { toast(err.message); adminUsers(panel); }
+  });
+  $$("[data-disable]", panel).forEach((b) => b.onclick = async () => {
+    await api(`/api/admin/users/${b.dataset.disable}/disabled`, { method: "PUT", json: { disabled: b.dataset.to === "1" } });
+    adminUsers(panel);
+  });
+}
+
+async function adminAudit(panel, filter = "") {
+  const a = await api(`/api/admin/audit?limit=200${filter ? `&action=${encodeURIComponent(filter)}` : ""}`);
+  panel.innerHTML = `<div class="row" style="margin-bottom:12px">${Object.entries(a.integrity).map(([svc, r]) => `<span class="chip" style="background:var(--${r.ok ? "good" : "bad"}-bg);color:var(--${r.ok ? "good" : "bad"})">${esc(svc)}: ${r.ok ? `chain intact (${r.entries})` : `TAMPERED at entry ${r.broken_at}`}</span>`).join("")}</div>
+    <form id="audit-filter" class="row" style="margin-bottom:12px"><input name="q" value="${esc(filter)}" placeholder="Filter by action, e.g. auth.* or share.*" style="flex:1"><button>Filter</button></form>
+    <div class="card"><table class="prov">${a.entries.map((e) => `<tr><td class="small">${new Date(e.ts * 1000).toLocaleString()}</td>
+      <td><b>${esc(e.action)}</b><div class="small muted">${esc(e.service)}${e.target_type ? ` · ${esc(e.target_type)} ${esc(e.target_id)}` : ""}</div></td>
+      <td class="small">${esc(e.actor || "—")}<div class="muted">${esc(e.ip || "")}</div></td>
+      <td class="small"><code>${esc(JSON.stringify(e.details))}</code></td></tr>`).join("") || `<tr><td>No entries.</td></tr>`}</table></div>`;
+  $("#audit-filter").onsubmit = (e) => { e.preventDefault(); adminAudit(panel, e.target.q.value.trim()); };
+}
+
+async function adminLogs(panel, q = {}) {
+  const params = new URLSearchParams(Object.entries({ limit: 200, ...q }).filter(([, v]) => v));
+  const entries = await api(`/api/admin/logs?${params}`);
+  panel.innerHTML = `<form id="log-filter" class="row" style="margin-bottom:12px">
+      <select name="service"><option value="">all services</option>${["gateway", "users", "learning", "chat", "rag", "worker"].map((s) => `<option ${q.service === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+      <select name="level"><option value="">any level</option>${["INFO", "WARNING", "ERROR"].map((l) => `<option ${q.level === l ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <input name="request_id" value="${esc(q.request_id || "")}" placeholder="Request ID (follows one action across services)" style="flex:1"><button>Show</button></form>
+    <div class="card" style="font-family:ui-monospace,Consolas,monospace;font-size:.8rem">${entries.map((e) => `<div class="list-row" style="display:block;padding:4px 0">
+      <span class="muted">${new Date(e.ts * 1000).toLocaleTimeString()}</span> <b style="color:var(--${e.level === "ERROR" ? "bad" : e.level === "WARNING" ? "warn" : "accent"})">${esc(e.level)}</b>
+      [${esc(e.service)}] ${esc(e.msg)} ${e.request_id && e.request_id !== "-" ? `<a href="#" data-rid="${esc(e.request_id)}" class="muted">req ${esc(e.request_id.slice(0, 8))}</a>` : ""}</div>`).join("") || "No log lines."}</div>`;
+  $("#log-filter").onsubmit = (e) => { e.preventDefault(); adminLogs(panel, Object.fromEntries(new FormData(e.target))); };
+  $$("[data-rid]", panel).forEach((a) => a.onclick = (e) => { e.preventDefault(); adminLogs(panel, { request_id: a.dataset.rid }); });
 }
 
 async function renderProfile() {

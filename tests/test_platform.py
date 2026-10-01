@@ -318,3 +318,24 @@ def test_model_layer_drives_the_study_kit(fake_llm, new_user):
     assert client.get("/api/system/engine").json()["model"] == "tiny-test-model:1b"
     lesson = ready_sample(client)
     assert seen and lesson["engine"] == "offline" and lesson["provenance"]["engine"] == "offline"
+
+
+def test_vector_store_is_created_once_under_concurrent_first_use():
+    """Regression: a readiness check and an index request arriving together each opened embedded
+    Qdrant, and the second failed because Qdrant allows one client per folder."""
+    from concurrent.futures import ThreadPoolExecutor
+    from platform_core import vectors
+    vectors.reset()
+    with ThreadPoolExecutor(16) as pool:
+        stores = list(pool.map(lambda _: vectors.store(), range(32)))
+    assert len({id(s) for s in stores}) == 1
+
+
+def test_old_cached_pages_keep_working_and_the_client_is_revalidated(new_user):
+    """Regression: a browser with the Phase 1 page cached called /api/login and got "Unknown API path"."""
+    client = new_user("legacy_browser")
+    username = client.get("/api/me").json()["username"]
+    old_tab = TestClient(gateway_app)
+    assert old_tab.post("/api/login", json={"username": username, "password": "secret123"}).status_code == 200
+    assert old_tab.get("/api/me").status_code == 200
+    assert TestClient(gateway_app).get("/app.js").headers["cache-control"] == "no-cache"

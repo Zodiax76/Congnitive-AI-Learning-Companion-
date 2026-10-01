@@ -36,6 +36,8 @@ ROUTES = [
     (r"^/api/admin/queue", "learning"),
 ]
 COMPILED = [(re.compile(p), s) for p, s in ROUTES]
+# Phase 1 paths a browser tab with an old cached page may still call.
+LEGACY = {"/api/login": "/api/auth/login", "/api/register": "/api/auth/register", "/api/logout": "/api/auth/logout"}
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers",
               "transfer-encoding", "upgrade", "host", "content-length"}
 SERVICES = ["users", "learning", "chat", "rag"]
@@ -99,6 +101,10 @@ async def security_headers(request: Request, call_next):
             return JSONResponse({"detail": "Too many requests — please wait a moment"}, status_code=429,
                                 headers={"Retry-After": str(max(1, round(wait)))})
     response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        # Revalidate the web client on every load (cheap 304s via ETag) so an upgrade is never
+        # masked by a stale cached script calling endpoints that have moved.
+        response.headers["Cache-Control"] = "no-cache"
     response.headers.setdefault("Content-Security-Policy", CSP)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
@@ -202,7 +208,8 @@ async def websocket_proxy(ws: WebSocket):
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
 async def proxy(path: str, request: Request):
-    service = route_for(request.url.path)
+    upstream_path = LEGACY.get(request.url.path, request.url.path)
+    service = route_for(upstream_path)
     if not service:
         raise HTTPException(404, "Unknown API path")
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_BY_HOP}
@@ -210,7 +217,7 @@ async def proxy(path: str, request: Request):
     headers["x-forwarded-for"] = client_ip(request)
     headers["x-forwarded-proto"] = request.url.scheme
     upstream = http.async_client(service)
-    target = httpx.URL(path=request.url.path, query=request.url.query.encode())
+    target = httpx.URL(path=upstream_path, query=request.url.query.encode())
     try:
         req = upstream.build_request(request.method, target, headers=headers, content=request.stream())
         response = await upstream.send(req, stream=True)

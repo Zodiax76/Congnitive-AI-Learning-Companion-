@@ -140,11 +140,18 @@ class SqliteStore:
 
 
 _store = None
+_store_lock = threading.Lock()
 
 
 def store():
+    """The process-wide vector store. Created once even under concurrent first requests: embedded
+    Qdrant refuses a second client on the same folder."""
     global _store
-    if _store is None:
+    if _store is not None:
+        return _store
+    with _store_lock:
+        if _store is not None:
+            return _store
         backend = config.env("COMPANION_VECTOR_BACKEND", "qdrant")
         if backend == "qdrant":
             try:
@@ -159,6 +166,7 @@ def store():
 
 def reset():
     global _store
-    if _store is not None:
-        _store.close()
-    _store = None
+    with _store_lock:
+        if _store is not None:
+            _store.close()
+        _store = None

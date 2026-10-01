@@ -80,8 +80,9 @@ def main() -> None:
         start_http_server(port, addr="127.0.0.1", registry=metrics.REGISTRY)
     except OSError:
         log.warning("metrics port %s busy (another worker?); metrics not exposed by this worker", port)
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: _stop.set())
+    for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)):  # SIGBREAK: the launcher on Windows
+        if sig is not None:
+            signal.signal(sig, lambda *_: _stop.set())
     log.info("worker %s ready for %s", queue.worker_id(), ", ".join(pipeline.JOB_TYPES))
     idle = 0.5
     while not _stop.is_set():

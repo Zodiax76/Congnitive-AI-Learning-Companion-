@@ -1,6 +1,6 @@
 @echo off
 rem Cognitive Companion: create the virtual environment on first run, start the project's
-rem own local AI (Ollama), then start the web server.
+rem own local AI (Ollama), then start the platform: gateway, services and pipeline worker(s).
 cd /d "%~dp0"
 if not exist .venv\Scripts\python.exe (
     echo Creating virtual environment...
@@ -13,11 +13,8 @@ if exist .env (
 rem Port 8000 is left free for other apps (e.g. NetSentry). Override with COMPANION_PORT in .env.
 if "%COMPANION_PORT%"=="" set "COMPANION_PORT=8100"
 call "%~dp0start_ollama.bat"
-echo.
-echo   Cognitive Companion is starting at http://127.0.0.1:%COMPANION_PORT%
-echo   Press Ctrl+C to stop.
-echo.
-.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port %COMPANION_PORT%
+rem The launcher starts every service, restarts any that crash, and stops them all on Ctrl+C.
+.venv\Scripts\python launcher.py
 goto :eof
 :error
 echo Setup failed. Make sure Python 3.11+ is installed and on PATH.

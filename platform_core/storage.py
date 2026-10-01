@@ -7,6 +7,7 @@ operator never sees plaintext.
 import os
 import shutil
 import tempfile
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -125,11 +126,16 @@ class EncryptedFiles:
 
 
 _store = None
+_store_lock = threading.Lock()
 
 
 def store() -> EncryptedFiles:
     global _store
-    if _store is None:
+    if _store is not None:
+        return _store
+    with _store_lock:
+        if _store is not None:
+            return _store
         if config.env("COMPANION_STORAGE", "local") == "s3":
             backend = S3Store(config.env("COMPANION_S3_BUCKET", "companion-uploads"), config.env("COMPANION_S3_ENDPOINT"),
                               config.env("COMPANION_S3_ACCESS_KEY"), config.env("COMPANION_S3_SECRET_KEY"))

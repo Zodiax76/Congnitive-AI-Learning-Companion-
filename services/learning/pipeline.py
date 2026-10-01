@@ -79,7 +79,10 @@ def index_lesson(payload: dict, progress) -> None:
     with db.connect(store.DB) as conn:
         conn.execute("UPDATE lessons SET indexed_chunks=? WHERE id=?", (indexed, lesson["id"]))
     progress(f"{indexed} passages indexed")
-    queue.enqueue("lesson.generate", {"lesson_id": lesson["id"]}, dedupe_key=f"generate:{lesson['id']}")
+    if payload.get("then_generate", True):
+        queue.enqueue("lesson.generate", {"lesson_id": lesson["id"]}, dedupe_key=f"generate:{lesson['id']}")
+    else:  # re-index only (e.g. after an upgrade): keep the existing study kit and learners' progress
+        store.set_status(lesson["id"], "ready")
 
 
 def generate_lesson(payload: dict, progress) -> None:
