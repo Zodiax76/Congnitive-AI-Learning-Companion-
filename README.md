@@ -15,6 +15,8 @@ Paste YouTube URL → Extract/Transcribe → Analyze → Generate Reports & Note
 | 1 — Requirements & design | [SRS](docs/phase-1/SRS.md) · [use-case diagrams](docs/phase-1/diagrams/) · [model benchmark](docs/phase-1/model-benchmark.md) |
 | 2 — Enterprise architecture | [Architecture](docs/phase-2/ARCHITECTURE.md) |
 | 3 — Multi-source ingestion | [Ingestion](docs/phase-3/INGESTION.md) |
+| 4 — Speech & document intelligence | [Speech & documents](docs/phase-4/SPEECH_AND_DOCUMENTS.md) |
+| **Progress through the whole brief** | [PROGRESS](docs/PROGRESS.md) |
 
 ## Run it
 
@@ -44,7 +46,7 @@ administrator** and sees the **Admin** console. Then click **Try a sample lectur
 Prometheus. See [ARCHITECTURE §7](docs/phase-2/ARCHITECTURE.md#7-deployment).
 
 **Tests:** `.venv\Scripts\python -m pip install -r requirements-dev.txt`, then
-`.venv\Scripts\python -m pytest`. That's 93 tests, with no network or language models needed.
+`.venv\Scripts\python -m pytest`. That's 107 tests, with no network or language models needed.
 
 ## Architecture
 
