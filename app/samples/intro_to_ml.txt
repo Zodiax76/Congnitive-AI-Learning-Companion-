@@ -1,0 +1,74 @@
+Introduction to Machine Learning: How Machines Learn From Data
+Welcome everyone. Today we are going to build an intuition for how machine learning actually works.
+Machine learning is a field of computer science where programs learn patterns from data instead of following rules written by hand.
+In traditional programming, a developer writes the rules and the computer applies them to data to produce answers.
+In machine learning, we give the computer data and the answers, and it works out the rules by itself.
+Those learned rules are stored in what we call a model.
+A model is a mathematical function with adjustable parameters that maps inputs to outputs.
+Let's make this concrete with an example: predicting the price of a house.
+The inputs might be the size of the house, the number of bedrooms, and the neighbourhood.
+Each of these measurable inputs is called a feature.
+A feature is an individual measurable property of the thing we are trying to make a prediction about.
+The value we want to predict, the price, is called the label or the target.
+When our training data contains both features and labels, we are doing supervised learning.
+Supervised learning is learning a mapping from inputs to known outputs using labelled examples.
+There are two main kinds of supervised learning problems.
+Regression is predicting a continuous number, like a house price or tomorrow's temperature.
+Classification is predicting a category, like whether an email is spam or not spam.
+Now, what if we have data but no labels at all?
+That is unsupervised learning.
+Unsupervised learning finds structure in unlabelled data, for example grouping similar customers together.
+Grouping similar items without labels is called clustering, and k-means is a classic clustering algorithm.
+There is also a third family called reinforcement learning.
+Reinforcement learning is learning by trial and error, where an agent takes actions and receives rewards or penalties.
+It is how computers learned to play games like chess and Go at superhuman level.
+For the rest of this lecture we will focus on supervised learning, because it is the most widely used.
+So how does a model actually learn? The key idea is the loss function.
+A loss function measures how far the model's predictions are from the true labels.
+For regression, a common loss function is mean squared error, the average of the squared differences between predictions and true values.
+Training a model means finding the parameters that make the loss as small as possible.
+The most important algorithm for doing this is gradient descent.
+Gradient descent is an optimisation method that repeatedly adjusts the parameters in the direction that reduces the loss the fastest.
+Imagine standing on a foggy hill and wanting to reach the valley. You feel the slope under your feet and take a small step downhill.
+You repeat that step again and again until the ground is flat. That is gradient descent.
+The size of each step is controlled by the learning rate.
+The learning rate is a setting that decides how big each update to the parameters is.
+If the learning rate is too large, you overshoot the valley and the loss bounces around or even grows.
+If the learning rate is too small, training becomes painfully slow.
+Settings like the learning rate, which we choose before training rather than learn from data, are called hyperparameters.
+Now here is the most important warning in all of machine learning.
+A model that does well on the data it was trained on is not necessarily a good model.
+Overfitting is when a model memorises the training data, including its noise, and fails to generalise to new data.
+Think of a student who memorises the answers to last year's exam but cannot solve a new question.
+The opposite problem is underfitting.
+Underfitting is when a model is too simple to capture the real pattern, so it performs poorly even on the training data.
+The goal is generalisation, which means performing well on data the model has never seen.
+To measure generalisation honestly, we split our data.
+The training set is the portion of data used to fit the model's parameters.
+The test set is data held back until the very end and used only once to estimate real-world performance.
+Often we also keep a validation set, which is used to tune hyperparameters and compare models during development.
+If you tune your model on the test set, you are quietly overfitting to it, and your reported accuracy becomes too optimistic.
+When data is scarce, we use cross-validation.
+Cross-validation is a technique that splits the data into k folds, trains on k minus one folds, tests on the remaining fold, and repeats so every fold is used for testing once.
+Averaging the k scores gives a more reliable estimate than a single split.
+How do we fight overfitting? One powerful tool is regularisation.
+Regularisation is a technique that adds a penalty for model complexity to the loss function, encouraging simpler models.
+Other tools include collecting more data, choosing simpler models, and stopping training early when validation performance stops improving.
+This tension between too simple and too complex is called the bias-variance trade-off.
+Bias is error from wrong assumptions, which causes underfitting.
+Variance is error from being too sensitive to small changes in the training data, which causes overfitting.
+A good model balances bias and variance.
+Finally, let's talk about how we evaluate a classifier.
+Accuracy is the fraction of predictions that are correct.
+But accuracy can be misleading when classes are imbalanced.
+If only one percent of transactions are fraud, a model that always says not fraud is ninety-nine percent accurate and completely useless.
+That is why we also use precision and recall.
+Precision is the fraction of predicted positives that are actually positive.
+Recall is the fraction of actual positives that the model successfully finds.
+There is usually a trade-off between them, and the F1 score combines both into a single number.
+Let's summarise the workflow. First, collect and clean data and choose features.
+Second, split the data into training, validation and test sets.
+Third, train a model by minimising a loss function with gradient descent.
+Fourth, tune hyperparameters on the validation set, watching for overfitting.
+And finally, report performance once on the test set using the right metrics.
+Next week we will open a notebook and build a spam classifier together using exactly these steps. See you then.

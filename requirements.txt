@@ -1,0 +1,14 @@
+fastapi==0.142.2
+uvicorn[standard]==0.54.0
+python-multipart==0.0.32
+pypdf==6.19.0
+youtube-transcript-api==1.2.4
+yt-dlp==2026.8.19
+# Local speech-to-text for audio/video and caption-less YouTube videos. Optional: remove if you only use PDFs/captions.
+faster-whisper==1.2.1
+# PyAV 19 removed an argument faster-whisper 1.2.1 still passes (metadata_errors); keep below 19.
+av==18.1.0
+
+# tests
+pytest==9.1.1
+httpx==0.28.1

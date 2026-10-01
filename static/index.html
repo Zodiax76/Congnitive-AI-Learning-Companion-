@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cognitive Companion</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>">
+</head>
+<body>
+  <header class="top hidden" id="topbar">
+    <div class="inner">
+      <a class="brand" href="#/library"><span class="logo">🧠</span> Cognitive Companion</a>
+      <nav class="main">
+        <a href="#/library" data-nav="library">Library</a>
+        <a href="#/community" data-nav="community">Community <span id="req-badge" class="count hidden" title="Connection requests"></span></a>
+        <a href="#/messages" data-nav="messages">Messages <span id="dm-badge" class="count hidden" title="Unread messages"></span></a>
+        <a href="#/progress" data-nav="progress">Progress</a>
+      </nav>
+      <div class="me">
+        <span id="engine-badge" class="badge"></span>
+        <a href="#/profile" id="me-name"></a>
+        <button class="ghost small" id="logout">Sign out</button>
+      </div>
+    </div>
+  </header>
+  <main id="app"></main>
+  <script src="/app.js"></script>
+</body>
+</html>
