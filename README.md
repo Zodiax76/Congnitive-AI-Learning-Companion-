@@ -15,6 +15,7 @@ Paste YouTube URL → Extract/Transcribe → Analyze → Generate Reports & Note
 | 1 — Requirements & design | [SRS](docs/phase-1/SRS.md) · [use-case diagrams](docs/phase-1/diagrams/) · [model benchmark](docs/phase-1/model-benchmark.md) |
 | 2 — Enterprise architecture | [Architecture](docs/phase-2/ARCHITECTURE.md) |
 | 3 — Multi-source ingestion | [Ingestion](docs/phase-3/INGESTION.md) |
+| 4 — Speech & document intelligence (in progress) | [Speech & documents](docs/phase-4/SPEECH_AND_DOCUMENTS.md) |
 
 ## Run it
 
@@ -24,7 +25,7 @@ run.bat        :: every time: starts the local AI, all services, the worker and 
 ```
 
 **On a Mac**, double-click the same two steps in Finder: `setup_ai.command` once, then `run.command`.
-The first run creates the virtual environment (Python 3.11+ is needed; macOS's own `python3` is
+The first run creates the virtual environment (Python 3.12+ is needed, because the pinned numpy 2.5 requires it; macOS's own `python3` is
 often older: get one from python.org or `brew install python@3.13`) and the browser opens when the
 app is ready. Close the window or press Ctrl+C to stop it. Ollama uses the Mac's GPU (Metal).
 If macOS says the file can't be opened, right-click it → **Open** once, or run
@@ -44,7 +45,7 @@ administrator** and sees the **Admin** console. Then click **Try a sample lectur
 Prometheus. See [ARCHITECTURE §7](docs/phase-2/ARCHITECTURE.md#7-deployment).
 
 **Tests:** `.venv\Scripts\python -m pip install -r requirements-dev.txt`, then
-`.venv\Scripts\python -m pytest`. That's 93 tests, with no network or language models needed.
+`.venv\Scripts\python -m pytest`. That's 132 tests, with no network or language models needed.
 
 ## Architecture
 
@@ -88,6 +89,7 @@ its model, model version, settings and input hash. Details:
 | Area | What you get |
 |---|---|
 | **Ingest** | YouTube with a preview (metadata, chapters, caption check; captions, else audio + Whisper) · audio/video checked by content, audio extracted for Whisper · PDF by page and paragraph, scanned pages by OCR · .txt/.md/.srt/.vtt. Every passage keeps its timestamp or page; originals encrypted at rest |
+| **Speech intelligence** | Transcripts cleaned (hesitations, stutters, caption echoes, `[Music]` cues) without moving a timestamp · speakers from caption markers (`>>`, `PROFESSOR:`, WebVTT voices) · a topic outline (`00:00–02:15 → Introduction`) from YouTube chapters or from where the vocabulary changes |
 | **Analyze** | Summary, topics, difficulty, study time · chapters · key points · glossary · knowledge graph |
 | **Chat with lecture** | RAG answers with clickable timestamps/pages |
 | **Practice** | Bloom's-taxonomy quiz · SM-2 flashcards · "explain it back" grading |

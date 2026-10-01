@@ -14,7 +14,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 1 | Requirements & system design | ✅ done before this run | [SRS](phase-1/SRS.md) |
 | 2 | Enterprise architecture | ✅ done before this run | [Architecture](phase-2/ARCHITECTURE.md) |
 | 3 | Multi-source ingestion | ✅ done before this run | [Ingestion](phase-3/INGESTION.md) |
-| 4 | Speech & document intelligence | ⏳ in progress | |
+| 4 | Speech & document intelligence | ⏳ in progress: speech processing ✅ (cloud run 1, branch `cloud-weekend`); document processing and semantic chunking to do | [Speech & documents](phase-4/SPEECH_AND_DOCUMENTS.md) |
 | 5 | AI learning-material generation | ⏳ planned | |
 | 6 | RAG lecture intelligence + RAG evaluation | ⏳ planned | |
 | 7 | Bloom's taxonomy & adaptive learning | ⏳ planned | |
@@ -33,7 +33,39 @@ platform (ports 8200–8205) went through it in a browser.
 Decisions that would normally have been checked with you are listed here, each with its reason, so
 any of them can be reversed.
 
+**Cloud weekend run 1 (1 Oct 2026, Phase 4 speech processing):**
+
+- **Tests run on Python 3.12, not 3.11.** The pinned `numpy==2.5.3` has no build for 3.11, so
+  `pip install -r requirements-dev.txt` fails there. The README now says 3.12+. `run.command` and
+  `run.bat` still say 3.11 in their messages, and `run.command` would accept a lone `python3.11`.
+  They were left alone because they are outside this slice. Either fix those messages, or pin
+  numpy 2.4.x if 3.11 must be supported.
+- **Speaker diarisation for Whisper is not attempted.** faster-whisper has none, and pyannote would
+  be a large Hugging Face download. That breaks the "never download large models" rule here, and
+  Hugging Face is blocked on your network. Speakers come from caption markers only, and a Whisper
+  lesson says so.
+- **Speaker names are recognised only in capitals** (`PROFESSOR:`), or from `Speaker N:` and WebVTT
+  voice tags, so that `Note:` is never taken for a name.
+- **Topic sections use TextTiling** (lexical cohesion), which runs offline and fast. Embedding-based
+  segmentation would need the embedding model at ingest time. YouTube chapters, when there are two or
+  more, always win.
+- **Cleaned segments replace the raw ones** in `lessons.segments`, so notes and search use clean text.
+  The raw text isn't kept separately: the original file or caption track is the record. Every
+  timestamp is preserved.
+- **Subtitle times now keep milliseconds and end times.** This changed two existing test assertions
+  (`test_units.py::test_srt_parsing`, one line in `test_flow.py`) from whole seconds to exact times.
+
 ## Couldn't be verified on this PC
+
+**From the cloud weekend runs** (a Linux container: no Whisper model, no Ollama, no GPU, YouTube not
+used):
+
+- Phase 4 speech processing on **real Whisper output**: tested with a fake Whisper and with
+  hand-written transcripts only.
+- Phase 4 on **real YouTube auto-captions** (rolling echoes, `&gt;&gt;` markers): the shapes are
+  reproduced in tests from the youtube-transcript-api format; no real video was fetched.
+- The browser check used the offline engine on the real multi-process platform in headless
+  Chromium, not your Windows PC, a Mac or Docker.
 
 - YouTube and Hugging Face are blocked on this network.
 - There is no Mac, no Docker and no usable GPU (a GT 710).
