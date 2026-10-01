@@ -14,7 +14,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 1 | Requirements & system design | ✅ done before this run | [SRS](phase-1/SRS.md) |
 | 2 | Enterprise architecture | ✅ done before this run | [Architecture](phase-2/ARCHITECTURE.md) |
 | 3 | Multi-source ingestion | ✅ done before this run | [Ingestion](phase-3/INGESTION.md) |
-| 4 | Speech & document intelligence | ⏳ in progress: speech processing ✅ (cloud run 1, branch `cloud-weekend`); document processing and semantic chunking to do | [Speech & documents](phase-4/SPEECH_AND_DOCUMENTS.md) |
+| 4 | Speech & document intelligence | ⏳ in progress: speech processing ✅ (cloud run 1), document processing ✅ (cloud run 2), both on branch `cloud-weekend`; semantic chunking with metadata to do | [Speech & documents](phase-4/SPEECH_AND_DOCUMENTS.md) |
 | 5 | AI learning-material generation | ⏳ planned | |
 | 6 | RAG lecture intelligence + RAG evaluation | ⏳ planned | |
 | 7 | Bloom's taxonomy & adaptive learning | ⏳ planned | |
@@ -55,6 +55,23 @@ any of them can be reversed.
 - **Subtitle times now keep milliseconds and end times.** This changed two existing test assertions
   (`test_units.py::test_srt_parsing`, one line in `test_flow.py`) from whole seconds to exact times.
 
+**Cloud weekend run 2 (1 Oct 2026, Phase 4 document processing):**
+
+- **Rules, not a layout model.** Block kinds come from font size and weight, alignment, image boxes
+  and text patterns (`companion/docstruct.py`). Layout and table-structure models are large
+  downloads, which the "never download large models" rule and your network rule out.
+- **Page numbers and running headers/footers are removed from the segments**, not just labelled,
+  so they never reach search, notes or quizzes. What was removed is counted in
+  `source_meta.structure.removed`, and the printed page number is kept as `page_label`. A running
+  header must be short (≤ 12 words), not heading-sized, and not a body-size sentence ending in a full
+  stop. This is so that templated text and repeated chapter titles stay.
+- **Table captions are merged into their table** (the segment's text starts with the caption), so
+  a search for "Table 1" finds the table itself. Figure captions become the figure's text.
+- **Images with no caption and no text on them get no segment** (they have no text to search). They
+  are still listed in `structure.figure_list`.
+- **`source_meta.paragraphs` still counts all blocks**, as in Phase 3, so older code and tests
+  keep working. The worker's progress line now says "blocks" instead.
+
 ## Couldn't be verified on this PC
 
 **From the cloud weekend runs** (a Linux container: no Whisper model, no Ollama, no GPU, YouTube not
@@ -64,6 +81,9 @@ used):
   hand-written transcripts only.
 - Phase 4 on **real YouTube auto-captions** (rolling echoes, `&gt;&gt;` markers): the shapes are
   reproduced in tests from the youtube-transcript-api format; no real video was fetched.
+- Phase 4 document processing on **real lecture PDFs** (slides, papers, scanned handouts): tested
+  only on PDFs generated with fpdf2 and on hand-placed lines. Real documents will have layouts the
+  rules don't cover; the limitations are in §8 of the phase document.
 - The browser check used the offline engine on the real multi-process platform in headless
   Chromium, not your Windows PC, a Mac or Docker.
 

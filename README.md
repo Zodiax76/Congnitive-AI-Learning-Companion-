@@ -90,6 +90,7 @@ its model, model version, settings and input hash. Details:
 |---|---|
 | **Ingest** | YouTube with a preview (metadata, chapters, caption check; captions, else audio + Whisper) · audio/video checked by content, audio extracted for Whisper · PDF by page and paragraph, scanned pages by OCR · .txt/.md/.srt/.vtt. Every passage keeps its timestamp or page; originals encrypted at rest |
 | **Speech intelligence** | Transcripts cleaned (hesitations, stutters, caption echoes, `[Music]` cues) without moving a timestamp · speakers from caption markers (`>>`, `PROFESSOR:`, WebVTT voices) · a topic outline (`00:00–02:15 → Introduction`) from YouTube chapters or from where the vocabulary changes |
+| **Document intelligence** | PDF blocks classified as headings (with levels), paragraphs, lists, tables (rows and caption), figures (image and caption), captions and references · page numbers and running headers/footers taken out, the printed page number kept · two-column pages read column by column · every block keeps the headings above it |
 | **Analyze** | Summary, topics, difficulty, study time · chapters · key points · glossary · knowledge graph |
 | **Chat with lecture** | RAG answers with clickable timestamps/pages |
 | **Practice** | Bloom's-taxonomy quiz · SM-2 flashcards · "explain it back" grading |
