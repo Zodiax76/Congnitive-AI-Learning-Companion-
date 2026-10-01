@@ -82,8 +82,9 @@ def main() -> int:
     scheme = "https" if config.tls_enabled() else "http"
     order = [Process(n, service_command(n), health=f"http://127.0.0.1:{config.port(n)}/health")
              for n in ("users", "rag", "learning", "chat")]
+    metrics_base = int(config.env("COMPANION_WORKER_METRICS_PORT", "8105"))
     order += [Process(f"worker-{i + 1}", [sys.executable, "-m", "services.worker.main"],
-                      env={"COMPANION_WORKER_METRICS_PORT": str(8105 + i)}) for i in range(workers)]
+                      env={"COMPANION_WORKER_METRICS_PORT": str(metrics_base + i)}) for i in range(workers)]
     gateway = Process("gateway", service_command("gateway"),
                       health=f"{scheme}://127.0.0.1:{config.port('gateway')}/health")
     everything = order + [gateway]

@@ -5,6 +5,7 @@ service token and the current request ID. Tests replace the network with in-proc
 `register_inprocess`, so the whole system can be exercised in one process.
 """
 import logging
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 
 import httpx
 
@@ -35,20 +36,29 @@ def headers(user_token: str | None = None) -> dict:
     return h
 
 
+def _stateless(c):
+    """Never remember cookies. These clients are shared by every request in the process: a stored
+    cookie (e.g. a session set by the users service at sign-in) would be sent on behalf of every
+    other user. Cookies travel only in the headers of the request being forwarded."""
+    c.cookies.jar = CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
+    return c
+
+
 def client(name: str) -> httpx.Client:
     if name in _inprocess_sync:
         return _inprocess_sync[name]
     if name not in _sync:
-        _sync[name] = httpx.Client(base_url=config.service_url(name), timeout=httpx.Timeout(60, connect=3))
+        _sync[name] = _stateless(httpx.Client(base_url=config.service_url(name), timeout=httpx.Timeout(60, connect=3)))
     return _sync[name]
 
 
 def async_client(name: str) -> httpx.AsyncClient:
     if name not in _async:
         if name in _inprocess_async:
-            _async[name] = httpx.AsyncClient(transport=_inprocess_async[name], base_url=f"http://{name}")
+            c = httpx.AsyncClient(transport=_inprocess_async[name], base_url=f"http://{name}")
         else:
-            _async[name] = httpx.AsyncClient(base_url=config.service_url(name), timeout=httpx.Timeout(600, connect=3))
+            c = httpx.AsyncClient(base_url=config.service_url(name), timeout=httpx.Timeout(600, connect=3))
+        _async[name] = _stateless(c)
     return _async[name]
 
 

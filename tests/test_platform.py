@@ -339,3 +339,15 @@ def test_old_cached_pages_keep_working_and_the_client_is_revalidated(new_user):
     assert old_tab.post("/api/login", json={"username": username, "password": "secret123"}).status_code == 200
     assert old_tab.get("/api/me").status_code == 200
     assert TestClient(gateway_app).get("/app.js").headers["cache-control"] == "no-cache"
+
+
+def test_gateway_never_shares_one_users_session_with_another():
+    """Regression (critical): the gateway's shared upstream client stored the Set-Cookie of a sign-in
+    and replayed it for every later visitor, signing strangers in as that user."""
+    victim = make_client("victim_account")
+    assert victim.get("/api/me").status_code == 200
+    stranger = TestClient(gateway_app)                     # a different browser: no cookies at all
+    assert stranger.get("/api/me").status_code == 401
+    assert stranger.post("/api/auth/refresh").status_code == 401
+    from platform_core import http
+    assert all(len(c.cookies.jar) == 0 for c in http._async.values())
