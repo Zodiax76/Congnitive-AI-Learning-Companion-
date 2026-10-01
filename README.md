@@ -1,112 +1,112 @@
 # Cognitive AI Learning Companion
 
-A privacy-preserving, RAG-based learning platform that runs its AI **on your own computer**. It turns
-YouTube lectures, audio/video recordings and PDF study material into summaries, chapters, glossaries,
-knowledge graphs, quizzes, flashcards and lecture reports. You can chat with each lecture, practise with
-spaced repetition, and share material with classmates.
+A privacy-preserving, RAG-based learning platform whose AI runs **entirely on your own computer**.
+It turns YouTube lectures, audio/video recordings and PDF study material into summaries, chapters,
+glossaries, knowledge graphs, quizzes, flashcards and lecture reports. You can chat with each lecture,
+practise with spaced repetition, and share material with classmates.
 
 ```
 Paste YouTube URL → Extract/Transcribe → Analyze → Generate Reports & Notes → Chat With Lecture
 → Practice & Review → Connect With Users → Share Study Material → Chat & Collaborate → Evaluate
 ```
 
-Requirements, use cases, user stories, constraints and risks: [docs/phase-1/SRS.md](docs/phase-1/SRS.md).
+| Phase | Documents |
+|---|---|
+| 1 — Requirements & design | [SRS](docs/phase-1/SRS.md) · [use-case diagrams](docs/phase-1/diagrams/) · [model benchmark](docs/phase-1/model-benchmark.md) |
+| 2 — Enterprise architecture | [Architecture](docs/phase-2/ARCHITECTURE.md) |
 
 ## Run it
 
 ```bat
 setup_ai.bat   :: once: downloads the project's local AI models (~3.2 GB)
-run.bat        :: every time
+run.bat        :: every time: starts the local AI, all services, the worker and the gateway
 ```
 
-Then open <http://127.0.0.1:8100>, create an account, and click **Try a sample lecture**.
+Open <http://127.0.0.1:8100> and create an account. **The first account on a new installation is the
+administrator** and sees the **Admin** console. Then click **Try a sample lecture**.
 
-- `run.bat` creates `.venv` on first run, starts the **project's own Ollama** (port 11435, models in
-  `..\CognitiveCompanion-env\ollama-models`, separate from other projects), then starts the web app.
-- If Ollama isn't installed or running, every feature still works on the built-in offline engine.
-  The badge in the top bar always shows which engine is active.
-- Settings live in `.env` (copy `.env.example`).
+- A Phase 1 installation is migrated automatically on first start. The old database is kept as
+  `data/companion.phase1.db`.
+- **Back up `data/keys/`.** It holds the encryption key; without it, messages and uploaded files
+  can't be decrypted.
+- If Ollama isn't installed or running, everything still works on the built-in offline engine.
+- Settings: copy `.env.example` to `.env`.
 
-Tests: `.venv\Scripts\python -m pytest` (no network or model needed).
+**Containers** (on a machine with Docker): `docker compose up -d`, and add `--profile monitoring` for
+Prometheus. See [ARCHITECTURE §7](docs/phase-2/ARCHITECTURE.md#7-deployment).
+
+**Tests:** `.venv\Scripts\python -m pip install -r requirements-dev.txt`, then
+`.venv\Scripts\python -m pytest`. That's 74 tests, with no network or models needed.
+
+## Architecture
+
+```
+browser ──HTTPS/WS──▶ gateway :8100 ──▶ users :8101      accounts · tokens · RBAC · connections · groups
+                                    ├──▶ learning :8102   lessons · study kits · practice · sharing ──▶ job queue ──▶ worker(s)
+                                    └──▶ chat :8103       lecture/group chat · private messages · live events
+                                                rag :8104   embeddings + Qdrant vector DB (hybrid search)
+local models (Ollama :11435): gemma3:4b · qwen3-embedding:0.6b    ·    Whisper in the worker
+```
+
+| Folder | What's in it |
+|---|---|
+| `services/` | gateway, users, learning (+ pipeline), chat, rag, worker |
+| `platform_core/` | shared infrastructure: config, JSON logging, metrics, health, service HTTP, tokens & passwords, RBAC, audit chain, AES-256-GCM encryption, object storage, vector store, job queue, **model abstraction layer** |
+| `companion/` | domain logic: ingestion, AI study-kit generation and repair, offline engine, spaced repetition, exports |
+| `static/` | the web client (no build step, no CDN) |
+| `tools/` | Phase 1 migration, TLS certificate, model benchmark |
+| `launcher.py` | runs the platform without containers |
+
+Phase 2 principles: modular services, API-first, asynchronous processing, a durable queue, containers,
+centralised logging, monitoring, RBAC, encryption, audit logging, and a model abstraction layer. How
+each is met and tested: [ARCHITECTURE §4](docs/phase-2/ARCHITECTURE.md#4-the-eleven-principles).
 
 ## Local AI
 
 | Role | Model | Where it runs |
 |---|---|---|
-| Language model (notes, quiz, chat, grading) | `gemma3:4b` (set `COMPANION_LLM`) | Ollama on port 11435, CPU |
-| Embeddings (semantic search for chat) | `qwen3-embedding:0.6b` | same Ollama |
-| Speech-to-text | Whisper `base` via faster-whisper | in-process, CPU |
+| Language model | `gemma3:4b` (`COMPANION_LLM`) | the project's own Ollama, port 11435, CPU |
+| Embeddings | `qwen3-embedding:0.6b` | same Ollama |
+| Speech-to-text | Whisper `base` (faster-whisper) | inside the pipeline worker |
 
-Choosing and tuning the models: [docs/phase-1/model-benchmark.md](docs/phase-1/model-benchmark.md).
-
-- **Nothing leaves the machine.** There is no cloud AI code in the project: `COMPANION_ENGINE=auto`
-  uses the local model, or the offline engine if it is down. No API key is needed.
-- **Grounded output.** Every model call uses JSON-schema-constrained decoding. Each timestamp or page
-  the model cites is checked against the real transcript; invented ones are replaced by the real
-  passage's locator. Malformed questions are dropped, and sparse output is topped up by the extractive
-  engine.
-- **Reproducible.** Fixed seed and temperature, a versioned prompt set, and a provenance record per
-  study kit: model, model digest, settings, input SHA-256. It's shown in the Report tab and the PDF.
-- **Long lectures** (over 3,000 words) are summarised part by part before generation. Chat sends small
-  lectures whole and retrieves passages from large ones (0.6 × embedding similarity + 0.4 × BM25).
-- **GPU off by default.** On this PC the GT 710 made prompt processing 8× slower (6.5 vs 50 tokens/s).
-  Set `COMPANION_OLLAMA_GPU=1` on a machine with a capable GPU.
+There is no cloud AI code in the project. Output is grounded: JSON-schema-constrained decoding,
+locators checked against the transcript, quiz answers verified and shuffled. Each study kit records
+its model, model version, settings and input hash. Details:
+[model benchmark](docs/phase-1/model-benchmark.md).
 
 ## Features
 
 | Area | What you get |
 |---|---|
-| **Ingest** | YouTube URL (captions, else audio + Whisper) · audio/video upload · PDF by page · .txt/.md/.srt/.vtt |
-| **Analyze** | Summary, topics, difficulty, study time · chapters with start/end and summaries · key points |
-| **Notes & glossary** | Markdown notes with clickable timestamps · searchable A–Z glossary |
-| **Knowledge graph** | Concepts and typed relations (is a, causes, part of, involves…), interactive |
-| **Chat with lecture** | RAG answers citing timestamps/pages; a click seeks the video or opens the PDF page |
-| **Practice** | Bloom's-taxonomy quiz (remember → analyze) · SM-2 flashcards · "explain it back" grading |
-| **Report & export** | Lecture report · **PDF** · **Anki deck (.apkg)** · notes (.md) · subtitles (.srt) · transcript (.txt) |
-| **People** | Find users by unique `@username` · connection requests (accept/decline) |
-| **Sharing** | Share with a connection or a study group as **view**, **reshare** or **edit**; see who has access; change or revoke |
-| **Messages** | Private one-to-one chat between connected users, with unread counts |
-| **Groups** | Group chat; `/ask` gets an AI answer from the group's shared material; members' progress |
-| **Evaluate** | Mastery per concept, cognitive profile by Bloom level, 14-day activity, AI learning report |
-
-## Architecture (Phase 1 baseline)
-
-```
-app/
-  main.py       HTTP API: auth, lessons, sharing & permissions, connections, messages, groups, progress, exports
-  ingest.py     YouTube / Whisper / PDF / subtitle extraction → timestamped or paged segments
-  ai.py         engine abstraction (local Ollama · offline), prompts, schemas, output repair, provenance
-  rag.py        chunking, local embeddings, hybrid retrieval
-  offline.py    extractive engine: concepts, glossary, relations, chapters, quiz, answers, grading
-  learning.py   SM-2 scheduling and mastery scoring
-  exports.py    PDF report, Anki deck, SRT/TXT
-  db.py         SQLite schema and migrations
-static/         single-page front end (no build step, no CDN)
-tests/          API flow, Phase 1 feature tests and unit tests
-docs/phase-1/   SRS, use-case diagrams, model benchmark
-```
-
-Phase 2 splits this into the target service architecture (gateway, services, queue, vector DB).
+| **Ingest** | YouTube (captions, else audio + Whisper) · audio/video · PDF by page · .txt/.md/.srt/.vtt — originals encrypted at rest |
+| **Analyze** | Summary, topics, difficulty, study time · chapters · key points · glossary · knowledge graph |
+| **Chat with lecture** | RAG answers with clickable timestamps/pages |
+| **Practice** | Bloom's-taxonomy quiz · SM-2 flashcards · "explain it back" grading |
+| **Report & export** | PDF report · Anki deck · notes · subtitles · transcript |
+| **People & sharing** | `@username` search · connection requests · view / reshare / edit sharing with cascading revocation |
+| **Messages & groups** | Encrypted private messages · group chat with AI `/ask` · live updates over WebSocket |
+| **Evaluate** | Mastery per concept, cognitive profile, activity, AI learning report |
+| **Administration** | Service health, job queue with retry, users & roles, tamper-evident audit log, cross-service log search |
 
 ## Configuration (`.env`)
+
+The main settings are below; all of them are listed in `.env.example`.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `COMPANION_ENGINE` | `auto` | `auto` (local model, else offline) · `ollama` · `offline` |
-| `COMPANION_LLM` | `gemma3:4b` | local language model |
-| `COMPANION_EMBED_MODEL` | `qwen3-embedding:0.6b` | local embedding model (empty = keyword search only) |
-| `COMPANION_OLLAMA_PORT` | `11435` | the project's Ollama instance |
-| `COMPANION_OLLAMA_GPU` | unset | `1` lets Ollama use the GPU |
-| `COMPANION_WHISPER_MODEL` | `base` | Whisper size or a local model folder |
-| `COMPANION_PORT` | `8100` | web app port (8000 is NetSentry's) |
-| `COMPANION_DATA_DIR` | `./data` | database and uploads |
+| `COMPANION_LLM` / `COMPANION_EMBED_MODEL` | `gemma3:4b` / `qwen3-embedding:0.6b` | local models |
+| `COMPANION_PORT` | `8100` | browser port (8000 is NetSentry's) |
+| `COMPANION_WORKERS` | `1` | pipeline workers |
+| `COMPANION_TLS`, `COMPANION_HOST` | off, `127.0.0.1` | HTTPS with a self-signed certificate; LAN access |
+| `COMPANION_MASTER_KEY`, `COMPANION_INTERNAL_KEY` | generated in `data/keys/` | encryption and service-token keys |
+| `COMPANION_RATE_AUTH` / `_UPLOAD` / `_API` | 10/min · 20/h · 600/min | per-IP limits |
 
 ## Known limitations
 
-- CPU-only generation is slow: a study kit for a 7-minute lecture takes several minutes in the
-  background (see the benchmark), and chat answers take ~30 s. Streaming answers come in Phase 6.
-- The first audio/video transcription downloads Whisper (~150 MB) into `models/`, from Hugging Face or,
-  if that's blocked, from ModelScope with checksum verification.
-- Scanned PDFs have no text layer; OCR is planned for Phase 4.
-- Chat, messages and processing status refresh by polling; WebSockets come in Phase 2.
-- No rate limiting, TLS, audit log or encryption at rest yet (Phases 2 and 11).
+- CPU-only generation is slow: about 14 minutes for a 7-minute lecture, in the background. A chat
+  answer takes about 50 s.
+- The container deployment is written and checked but hasn't been run (no Docker on the development
+  PC).
+- Single-machine scale: SQLite per service and in-memory rate limits. See ARCHITECTURE §9.
+- Scanned PDFs need OCR (planned for Phase 4).

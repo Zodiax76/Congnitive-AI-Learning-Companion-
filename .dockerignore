@@ -1,0 +1,11 @@
+.venv
+.git
+data
+logs
+models
+tests
+docs
+**/__pycache__
+*.pyc
+.env
+tools/benchmark-*.json

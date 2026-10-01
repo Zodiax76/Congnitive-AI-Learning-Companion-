@@ -1,0 +1,14 @@
+# Prometheus scrape configuration for the container deployment (docker compose --profile monitoring).
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: companion-services
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["gateway:8100", "users:8101", "learning:8102", "chat:8103", "rag:8104"]
+  - job_name: companion-workers
+    dns_sd_configs:              # every scaled worker replica
+      - names: ["worker"]
+        type: A
+        port: 8105

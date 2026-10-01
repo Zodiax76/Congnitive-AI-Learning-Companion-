@@ -1,0 +1,136 @@
+# Cognitive Companion — container deployment: one container per service.
+#
+#   docker compose up -d                          # the platform on http://localhost:8100
+#   docker compose --profile monitoring up -d     # plus Prometheus on http://localhost:9090
+#   docker compose up -d --scale worker=3         # more pipeline workers
+#
+# Only the gateway is published. Everything else talks on the private "companion" network.
+# Secrets (COMPANION_MASTER_KEY, COMPANION_INTERNAL_KEY, MINIO_ROOT_PASSWORD) come from .env.
+
+x-service: &service
+  build: .
+  image: cognitive-companion:phase2
+  restart: unless-stopped
+  networks: [companion]
+  volumes:
+    - data:/data
+    - logs:/logs
+  environment: &env
+    COMPANION_DATA_DIR: /data
+    COMPANION_LOG_DIR: /logs
+    COMPANION_USERS_URL: http://users:8101
+    COMPANION_LEARNING_URL: http://learning:8102
+    COMPANION_CHAT_URL: http://chat:8103
+    COMPANION_RAG_URL: http://rag:8104
+    COMPANION_OLLAMA_HOST: http://ollama:11434
+    COMPANION_LLM: ${COMPANION_LLM:-gemma3:4b}
+    COMPANION_EMBED_MODEL: ${COMPANION_EMBED_MODEL:-qwen3-embedding:0.6b}
+    COMPANION_ENGINE: ${COMPANION_ENGINE:-auto}
+    COMPANION_QDRANT_URL: http://qdrant:6333
+    COMPANION_STORAGE: s3
+    COMPANION_S3_ENDPOINT: http://minio:9000
+    COMPANION_S3_BUCKET: companion-uploads
+    COMPANION_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-companion}
+    COMPANION_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+    # Set both in .env (base64 of 32 random bytes) so keys survive volume loss and live outside the data volume.
+    COMPANION_MASTER_KEY: ${COMPANION_MASTER_KEY:-}
+    COMPANION_INTERNAL_KEY: ${COMPANION_INTERNAL_KEY:-}
+    COMPANION_TLS: ${COMPANION_TLS:-}
+
+services:
+  users:
+    <<: *service
+    command: ["uvicorn", "services.users.app:app", "--host", "0.0.0.0", "--port", "8101", "--no-access-log"]
+    environment: { <<: *env, SERVICE_PORT: "8101" }
+
+  rag:
+    <<: *service
+    command: ["uvicorn", "services.rag.app:app", "--host", "0.0.0.0", "--port", "8104", "--no-access-log"]
+    environment: { <<: *env, SERVICE_PORT: "8104" }
+    depends_on: { qdrant: { condition: service_started }, ollama: { condition: service_started } }
+
+  learning:
+    <<: *service
+    command: ["uvicorn", "services.learning.app:app", "--host", "0.0.0.0", "--port", "8102", "--no-access-log"]
+    environment: { <<: *env, SERVICE_PORT: "8102" }
+    depends_on: { users: { condition: service_healthy }, minio: { condition: service_started } }
+
+  chat:
+    <<: *service
+    command: ["uvicorn", "services.chat.app:app", "--host", "0.0.0.0", "--port", "8103", "--no-access-log"]
+    environment: { <<: *env, SERVICE_PORT: "8103" }
+    depends_on: { users: { condition: service_healthy } }
+
+  worker:
+    <<: *service
+    command: ["python", "-m", "services.worker.main"]
+    environment: { <<: *env, COMPANION_WORKER_METRICS_ADDR: "0.0.0.0", COMPANION_WORKER_METRICS_PORT: "8105" }
+    volumes:
+      - data:/data
+      - logs:/logs
+      - whisper-models:/app/models          # the Whisper model is downloaded once
+    healthcheck: { disable: true }
+    depends_on: { learning: { condition: service_healthy }, rag: { condition: service_healthy } }
+
+  gateway:
+    <<: *service
+    command: ["uvicorn", "services.gateway.app:app", "--host", "0.0.0.0", "--port", "8100", "--no-access-log",
+              "--proxy-headers", "--timeout-graceful-shutdown", "10"]
+    environment: { <<: *env, SERVICE_PORT: "8100" }
+    ports: ["${COMPANION_PORT:-8100}:8100"]
+    depends_on:
+      users: { condition: service_healthy }
+      learning: { condition: service_healthy }
+      chat: { condition: service_healthy }
+      rag: { condition: service_healthy }
+
+  # ---- infrastructure ---------------------------------------------------------------------
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    networks: [companion]
+    volumes: [ollama-models:/root/.ollama]
+    # For an NVIDIA GPU, uncomment:
+    # deploy: { resources: { reservations: { devices: [{ driver: nvidia, count: all, capabilities: [gpu] }] } } }
+
+  ollama-models:   # one-shot: pull the project's models into the ollama volume
+    image: ollama/ollama:latest
+    networks: [companion]
+    environment: { OLLAMA_HOST: "ollama:11434" }
+    entrypoint: ["sh", "-c", "sleep 5 && ollama pull ${COMPANION_LLM:-gemma3:4b} && ollama pull ${COMPANION_EMBED_MODEL:-qwen3-embedding:0.6b}"]
+    depends_on: [ollama]
+    restart: "no"
+
+  qdrant:
+    image: qdrant/qdrant:v1.15.4
+    restart: unless-stopped
+    networks: [companion]
+    volumes: [qdrant-data:/qdrant/storage]
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    networks: [companion]
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-companion}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+    volumes: [object-data:/data]
+
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: [monitoring]
+    networks: [companion]
+    volumes: ["./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+
+networks:
+  companion: {}
+
+volumes:
+  data: {}
+  logs: {}
+  whisper-models: {}
+  ollama-models: {}
+  qdrant-data: {}
+  object-data: {}

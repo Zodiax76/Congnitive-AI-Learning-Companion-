@@ -77,7 +77,7 @@ def main() -> None:
     port = int(config.env("COMPANION_WORKER_METRICS_PORT", "8105"))
     try:
         from prometheus_client import start_http_server
-        start_http_server(port, addr="127.0.0.1", registry=metrics.REGISTRY)
+        start_http_server(port, addr=config.env("COMPANION_WORKER_METRICS_ADDR", "127.0.0.1"), registry=metrics.REGISTRY)
     except OSError:
         log.warning("metrics port %s busy (another worker?); metrics not exposed by this worker", port)
     for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)):  # SIGBREAK: the launcher on Windows
