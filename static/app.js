@@ -187,6 +187,9 @@ function seek(seconds) {
   }
 }
 
+// A thumbnail that can't load (offline, or YouTube blocked) disappears instead of showing a broken image.
+document.addEventListener("error", (e) => { if (e.target.classList?.contains("thumb")) e.target.remove(); }, true);
+
 document.addEventListener("click", (e) => {
   const ts = e.target.closest(".ts");
   if (!ts) return;
@@ -311,9 +314,11 @@ function drawAddPanel() {
   const panel = $("#add-panel");
   if (addMode === "youtube") {
     panel.innerHTML = `<form class="row" id="yt-form"><input name="url" placeholder="https://www.youtube.com/watch?v=…" required style="flex:1;min-width:240px">
-      <button class="primary">Create lesson</button></form>
-      <p class="small muted" style="margin-top:8px">Uses the video's captions. If it has none, the audio is downloaded and transcribed locally with Whisper.</p>`;
-    $("#yt-form").onsubmit = (e) => submitLesson(e, () => api("/api/lessons/youtube", { json: { url: e.target.url.value } }));
+      <button class="primary">Check video</button></form>
+      <p class="small muted" style="margin-top:8px">Checks the video and its captions first. Captions are used when they exist; otherwise the audio is downloaded and transcribed locally with Whisper.</p>
+      <div id="yt-preview"></div>`;
+    $("#yt-form").onsubmit = previewYouTube;
+    $("#yt-form").url.oninput = () => { $("#yt-preview").innerHTML = ""; };
   } else if (addMode === "upload") {
     panel.innerHTML = `<form class="stack" id="up-form">
       <div class="row"><input type="file" name="file" required style="flex:2;min-width:240px"
@@ -326,6 +331,43 @@ function drawAddPanel() {
       <button class="primary" id="sample-btn">Add sample lecture</button></div>`;
     $("#sample-btn").onclick = (e) => submitLesson(e, () => api("/api/lessons/sample", { method: "POST" }));
   }
+}
+
+function captionPlan(p) {
+  const c = p.captions || {};
+  if (c.chosen) {
+    const kind = c.chosen.generated ? "auto-generated" : "human-made";
+    return `✅ ${esc(kind)} ${esc(c.chosen.language)} captions${c.chosen.translated_to ? " (translated to English)" : ""} will be used`
+      + (c.tracks.length > 1 ? ` <span class="muted">· ${c.tracks.length} caption tracks</span>` : "");
+  }
+  if (c.checked) return "🎙️ No captions: the audio will be transcribed locally with Whisper";
+  return "⚠️ Couldn't reach YouTube to check captions. You can still add the video; the worker will check again";
+}
+
+async function previewYouTube(e) {
+  e.preventDefault();
+  const form = e.target, btn = $("button", form), box = $("#yt-preview");
+  btn.disabled = true; btn.innerHTML = `<span class="spinner"></span> Checking…`;
+  try {
+    const p = await api("/api/lessons/youtube/preview", { json: { url: form.url.value } });
+    const facts = [p.channel && esc(p.channel), p.duration && fmtTime(p.duration), p.upload_date && esc(p.upload_date),
+      p.chapters?.length && `${p.chapters.length} chapters`].filter(Boolean).join(" · ");
+    box.innerHTML = `<div class="yt-preview">
+        <img class="thumb" src="${esc(p.thumbnail)}" alt="">
+        <div class="stack" style="gap:6px;flex:1;min-width:220px">
+          <b>${esc(p.title)}</b>
+          <div class="small muted">${facts || "Details unavailable: YouTube couldn't be reached"}</div>
+          <div class="small">${captionPlan(p)}</div>
+          <div class="row"><button class="primary" id="yt-add">Add this lecture</button><button id="yt-cancel">Cancel</button></div>
+        </div></div>`;
+    $("#yt-cancel").onclick = () => { box.innerHTML = ""; };
+    $("#yt-add").onclick = (ev) => submitLesson(ev, async () => {
+      await api("/api/lessons/youtube", { json: { url: form.url.value } });
+      form.reset(); box.innerHTML = "";
+    });
+  } catch (err) {
+    box.innerHTML = `<div class="error" style="margin-top:10px">${esc(err.message)}</div>`;
+  } finally { btn.disabled = false; btn.textContent = "Check video"; }
 }
 
 async function submitLesson(e, send) {
@@ -366,8 +408,11 @@ function lessonCard(l) {
        <div class="small muted">${esc(l.difficulty || "")} · ~${l.study_minutes || "?"} min ${engineBadge(l.engine)}</div>
        <div><div class="small muted">Your mastery</div>${meter(l.mastery)}</div>`
     : `<div class="small ${l.status === "failed" ? "error" : "muted"}">${esc(l.status_detail || "Waiting to start…")}</div>`;
+  const src = l.source || {};
+  const length = src.duration ? fmtTime(src.duration) : src.pages ? `${src.pages} page${src.pages > 1 ? "s" : ""}` : "";
   return `<div class="card lesson-card" data-id="${l.id}" tabindex="0">
-    <div class="row spread"><span class="src-icon">${SOURCE_ICON[l.source_type] || "📘"}</span>${statusBadge(l)}</div>
+    ${src.thumbnail ? `<img class="thumb" src="${esc(src.thumbnail)}" alt="" loading="lazy">` : ""}
+    <div class="row spread"><span class="src-icon">${SOURCE_ICON[l.source_type] || "📘"}${length ? ` <span class="small muted">${length}</span>` : ""}</span>${statusBadge(l)}</div>
     <h3>${esc(l.title)}</h3>${l.mine ? "" : `<div class="small muted">Shared by ${esc(l.owner)}</div>`}${body}</div>`;
 }
 
@@ -419,13 +464,14 @@ function drawLessonShell() {
       </div>
     </div>
     ${ready ? `<div class="lesson-layout">
-        <div class="card" id="source-card">${playerHtml(L)}<div class="transcript" id="transcript">${transcriptHtml(L)}</div></div>
+        <div class="card" id="source-card">${playerHtml(L)}${sourceDetails(L)}<div class="transcript" id="transcript">${transcriptHtml(L)}</div></div>
         <div class="card"><div class="tabs">${LESSON_TABS.map(([k, label]) => `<a href="#/lesson/${L.id}/${k}" data-tab="${k}">${label}</a>`).join("")}</div>
           <div id="lesson-panel"></div></div>
       </div>`
     : `<div class="card"><div id="lesson-panel">${L.status === "failed"
         ? `<div class="error"><b>Processing failed.</b> ${esc(L.status_detail)}</div>`
-        : `<div class="row"><span class="spinner"></span><div><b>${esc(L.status)}…</b><div class="muted small">${esc(L.status_detail || "Queued")}</div></div></div>`}</div></div>`}`;
+        : `<div class="row"><span class="spinner"></span><div><b>${esc(L.status)}…</b><div class="muted small">${esc(L.status_detail || "Queued")}</div></div></div>`}</div>
+        ${sourceDetails(L, true)}</div>`}`;
   const el = $("#yt-player") || $("#media-player");
   state.player = el ? { kind: el.id === "yt-player" ? "youtube" : "media", el } : null;
   $("#regen")?.addEventListener("click", async () => {
@@ -455,8 +501,73 @@ function playerHtml(L) {
   return `<h3 style="margin-bottom:0">Transcript</h3><p class="small muted">Click a timestamp anywhere to jump to that point.</p>`;
 }
 
+const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} kB`;
+const safeUrl = (u) => /^https:\/\//.test(u || "") ? u : "";
+
+function transcriptSource(m) {
+  if (m.transcript_source === "captions" && m.captions?.chosen) {
+    const c = m.captions.chosen;
+    return `${c.generated ? "Auto-generated" : "Human-made"} ${esc(c.language)} captions${c.translated_to ? ", translated to English" : ""}`;
+  }
+  if (m.transcript_source === "whisper") {
+    const t = m.transcription || {};
+    return `Transcribed locally with Whisper (${esc(t.model || t.engine || "")})`
+      + (t.language ? ` · language ${esc(t.language)}${t.language_probability ? ` (${Math.round(t.language_probability * 100)}%)` : ""}` : "");
+  }
+  return m.transcript_source ? esc(m.transcript_source) : "";
+}
+
+function sourceDetails(L, open = false) {
+  const m = L.source_meta || {};
+  if (!Object.keys(m).length || L.source_type === "sample") return "";
+  const rows = [];
+  const add = (label, value) => value && rows.push(`<dt>${label}</dt><dd>${value}</dd>`);
+  if (L.source_type === "youtube") {
+    const ch = safeUrl(m.channel_url);
+    add("Channel", m.channel && (ch ? `<a href="${esc(ch)}" target="_blank" rel="noopener">${esc(m.channel)}</a>` : esc(m.channel)));
+    add("Published", m.upload_date && esc(m.upload_date));
+    add("Length", m.duration && fmtTime(m.duration));
+    add("Transcript", transcriptSource(m));
+    add("Chapters", m.chapters?.length && m.chapters.map((c) => `<span class="ts" data-t="${+c.start || 0}">${fmtTime(+c.start || 0)}</span> ${esc(c.title)}`).join("<br>"));
+    add("Source", safeUrl(m.url) && `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.url)}</a>`);
+    add("Description", m.description && `<details><summary>Show</summary><div class="desc">${esc(m.description)}</div></details>`);
+  } else if (L.source_type === "audio" || L.source_type === "video") {
+    add("File", m.filename && esc(m.filename));
+    add("Format", m.container_long && esc(m.container_long));
+    add("Length", m.duration && fmtTime(m.duration));
+    add("Video", m.video && `${esc(m.video.codec)} · ${m.video.width}×${m.video.height}${m.video.fps ? ` · ${m.video.fps} fps` : ""}`);
+    add("Audio", m.audio && `${esc(m.audio.codec)} · ${m.audio.sample_rate} Hz · ${m.audio.channels === 1 ? "mono" : m.audio.channels === 2 ? "stereo" : `${m.audio.channels} channels`}`);
+    add("Size", m.size_bytes && bytes(m.size_bytes));
+    add("Transcript", transcriptSource(m));
+  } else if (L.source_type === "pdf") {
+    add("File", m.filename && esc(m.filename));
+    add("Title", m.title && esc(m.title));
+    add("Author", m.author && esc(m.author));
+    add("Pages", m.pages);
+    const ocr = m.ocr_pages || [];
+    add("Text", m.text_pages !== undefined && `${m.text_pages} page${m.text_pages === 1 ? "" : "s"} with a text layer` +
+      (ocr.length ? `, ${ocr.length} scanned page${ocr.length === 1 ? "" : "s"} read with OCR (${Math.round((m.ocr_confidence || 0) * 100)}% confidence)` : ""));
+    add("Size", m.size_bytes && bytes(m.size_bytes));
+  } else {
+    add("File", m.filename && esc(m.filename));
+    add("Words", m.words);
+  }
+  return rows.length ? `<details class="source-info"${open ? " open" : ""}><summary>Source details</summary><dl>${rows.join("")}</dl></details>` : "";
+}
+
 function transcriptHtml(L) {
-  if (L.source_type === "pdf") return `<p class="small muted">${L.segments.length} passages extracted. Click a page reference like <span class="ts">p. 1</span> to open it.</p>`;
+  if (L.source_type === "pdf") {
+    const pages = new Map();
+    for (const s of L.segments) { if (!pages.has(s.page)) pages.set(s.page, []); pages.get(s.page).push(s); }
+    return `<p class="small muted">${L.segments.length} paragraphs from ${pages.size} page${pages.size === 1 ? "" : "s"}. Click a page number to open it.</p>` +
+      [...pages].map(([page, segs]) => {
+        const ocr = segs.filter((s) => s.method === "ocr");
+        const conf = ocr.length ? Math.round(ocr.reduce((a, s) => a + (s.confidence || 0), 0) / ocr.length * 100) : 0;
+        return `<div class="page-group"><div class="page-head"><span class="ts" data-page="${page}">p. ${page}</span>
+            ${ocr.length ? `<span class="badge ocr" title="This page is a scanned image; its text was read with OCR">OCR ${conf}%</span>` : ""}</div>
+          ${segs.map((s) => `<p class="para">${esc(s.text)}</p>`).join("")}</div>`;
+      }).join("");
+  }
   return L.segments.map((s) => s.start !== null && s.start !== undefined
     ? `<div class="seg" data-t="${s.start}"><span class="ts" data-t="${s.start}">${fmtTime(s.start)}</span><span>${esc(s.text)}</span></div>`
     : `<div class="seg"><span>${esc(s.text)}</span></div>`).join("");

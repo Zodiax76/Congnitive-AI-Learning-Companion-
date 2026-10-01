@@ -92,6 +92,20 @@ label { display: block; font-weight: 500; margin-bottom: 4px; font-size: .9rem; 
 .lesson-card { display: flex; flex-direction: column; gap: 8px; cursor: pointer; transition: transform .1s; }
 .lesson-card:hover { transform: translateY(-2px); border-color: var(--accent); }
 .lesson-card h3 { margin: 0; }
+.lesson-card .thumb { margin: -18px -18px 0; width: calc(100% + 36px); max-width: none; border-radius: var(--radius) var(--radius) 0 0; }
+.thumb { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--surface-2); border-radius: 8px; }
+.yt-preview { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.yt-preview .thumb { width: 200px; flex: none; max-width: 100%; }
+.source-info { margin-top: 12px; font-size: .88rem; }
+.source-info summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.source-info dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 10px 0 0; }
+.source-info dt { color: var(--muted); }
+.source-info dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.source-info .desc { white-space: pre-wrap; max-height: 220px; overflow-y: auto; margin-top: 6px; color: var(--muted); }
+.page-group { padding: 6px 6px 2px; border-top: 1px solid var(--border); }
+.page-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.page-group .para { margin: 0 0 8px; }
+.badge.ocr { background: var(--warn-bg); color: var(--warn); }
 .src-icon { font-size: 1.3rem; }
 .meter { height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; }
 .meter > div { height: 100%; background: var(--accent); border-radius: 99px; }
