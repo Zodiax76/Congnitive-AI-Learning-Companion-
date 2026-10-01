@@ -9,7 +9,7 @@ the phase into three parts:
 |---|---|---|
 | Speech processing: speech-to-text, timestamps, segment detection, speakers where supported, transcript normalisation | ✅ built and tested (§§1–5) | [`companion/speech.py`](../../companion/speech.py), called by [`services/learning/pipeline.py`](../../services/learning/pipeline.py) |
 | Document processing: headings, paragraphs, tables, lists, figures, page numbers, references | ✅ built and tested (§6) | [`companion/docstruct.py`](../../companion/docstruct.py), fed by [`companion/pdfdoc.py`](../../companion/pdfdoc.py) |
-| Semantic chunking with metadata (`document_id`, `lecture_id`, `chapter_id`, `page_number`, `timestamp_start/end`, `source_type`, `topic`) | ⏳ after document processing | |
+| Semantic chunking with metadata (`document_id`, `lecture_id`, `chapter_id`, `page_number`, `timestamp_start/end`, `source_type`, `topic`) | ✅ built and tested (§7) | [`companion/chunking.py`](../../companion/chunking.py), called by the RAG service ([`services/rag/app.py`](../../services/rag/app.py)) |
 
 ## 1. Where it runs
 
@@ -86,7 +86,7 @@ The lesson page shows it as *"Cleaned: Removed or repaired: 12 hesitations"*.
 **faster-whisper does not identify speakers**, so a Whisper transcript has none. The lesson says so:
 *"Whisper does not identify speakers, so this transcript has no speaker labels."* Speaker
 diarisation would need a separate model (for example pyannote), which is a large download, and
-Hugging Face is blocked on the development network. It is listed under §8.
+Hugging Face is blocked on the development network. It is listed under §9.
 
 Captions often *do* mark speakers, and those markers are used:
 
@@ -290,9 +290,116 @@ open that page, and what was left out. The text view draws each block as what it
 level, bulleted lists, tables (scrolling sideways on a phone rather than widening the page), figures
 with a badge, and references in smaller type with a hanging indent.
 
-## 7. Verification
+## 7. Semantic chunking
 
-### 7.1 Speech processing
+The brief asks for passages made *"instead of blindly splitting every 500 tokens"*, in four steps:
+document → structural segmentation → semantic segmentation → chunk creation → metadata attachment.
+Until this slice, the RAG service cut every lesson into ~120-word passages, whatever they said; a
+passage could start halfway through a table and end in the next section. Each step is now a stage of
+[`chunking.chunk()`](../../companion/chunking.py).
+
+### 7.1 Where it runs
+
+Chunking belongs to the RAG service, which is the only owner of the vector database. The pipeline
+worker sends it the lesson's segments together with the lesson's context:
+
+```
+lesson.index ──▶ POST rag /internal/index {lesson_id, segments,
+                                           context: {document_id, source_type, outline}}
+                   chunking.chunk()        → passages with metadata
+                   embedding_text()        → each passage under its section path, embedded
+                   vector DB               ← passage, metadata and vector
+             ──▶ lessons.source_meta.chunking ← {version, chunks, chapters, topics, median_words, …}
+```
+
+`outline` is the speech outline (§5) of a timed transcript; PDFs bring their structure in their
+segments (`kind`, `heading_path`, §6). The same chunker serves keyword search on a lesson that has
+no stored vectors, and the chat service's own keyword fallback, so all three see the same passages.
+
+### 7.2 Structural segmentation
+
+| Source | A section is | Its chapter | Its topic |
+|---|---|---|---|
+| PDF read by §6 | the blocks under one heading | the first heading level that varies across the document | the nearest heading |
+| Timed transcript with an outline | one outline section (YouTube chapters, else TextTiling) | that section | that section's title |
+| Anything else (plain text, a PDF from before Phase 4) | the whole text | none | none |
+
+For a PDF, a document title that opens every heading path (*Thermodynamics* in the test notes) is
+not a chapter; the chapters are the level below it (*1 Entropy*, *2 Heat engines*, *References*). A
+heading followed straight by a subheading has no text of its own, so it joins its subsection; every
+heading is therefore the first line of the passage that holds its text. Text before the first
+heading belongs to no chapter.
+
+Two rules from Phase 3 are kept. A passage **never spans two pages**, so a PDF citation names one
+page. A section running over a page break is cut there. The exception is a heading left alone at the
+foot of a page, which goes with its text on the next page; the passage then cites the page its text
+is on. For transcripts, a caption before the first outline section (speech starting before the
+first chapter mark) joins the first section.
+
+### 7.3 Semantic segmentation
+
+A section of up to 200 words (`MAX_WORDS`) is one passage. A longer one is cut at the gap where its
+vocabulary changes most:
+
+1. The section is broken into candidate units: each sentence (or caption, or ≤ 35 words of an
+   unpunctuated caption run), and each **table, list, figure or reference entry whole**.
+   An atomic block is split only if it is itself longer than 200 words, and then without losing a word.
+2. For each gap that would leave both sides at least 40 words (`MIN_WORDS`) and the first piece at
+   most 200, the stemmed content words of the ~60 words before the gap are compared with the ~60
+   after it (cosine similarity, as in TextTiling, §5).
+3. A small size term (0.25 × distance from the 120-word target, as a fraction of it) and a penalty
+   for a gap in the middle of a sentence are added. The lowest-scoring gap wins, and the rest of the
+   section is cut the same way.
+
+So the cut falls where one topic ends. In the tests, 74 words on networks followed by 157 on
+photosynthesis are cut between the two. A size-only cut would land inside the photosynthesis text
+(near word 120). Because no piece may be shorter than 40 words, a heading (which opens its
+section) is never cut off from its text.
+
+### 7.4 Chunk creation and metadata
+
+Each passage keeps Phase 3's fields (`idx`, `text`, `loc`, `end_loc`, `page`) and gains:
+
+| Field | Meaning | Example |
+|---|---|---|
+| `document_id` | the source content: `sha256:` + 16 hex digits of an uploaded file, `youtube:<video id>`, `sample:<name>`, else `lesson:<id>`. The same file read into two lessons shares it | `sha256:18942710bc284854` |
+| `lecture_id` | the lesson | `12` |
+| `chapter_id` | `<lecture_id>:<chapter number>`, unique across lessons, so it can be filtered on alone | `12:2` |
+| `chapter` | the chapter's title | `2 Heat engines` |
+| `page_number`, `page_label` | the PDF page the passage's text starts on, and its printed number (§6.4) | `2`, `"ii"` |
+| `timestamp_start`, `timestamp_end` | seconds, from the passage's first caption to the end of its last. A caption without an end time ends where the next one starts | `51.2`, `127.6` |
+| `source_type` | `pdf`, `youtube`, `audio`, `video`, `text`, `sample` | `pdf` |
+| `topic` | the nearest heading, or the outline section's title | `1.1 Microstates` |
+| `section_path`, `kinds`, `speakers`, `words` | the headings above it, the block kinds it holds, who speaks in it, its length | `["Thermodynamics", "1 Entropy"]`, `["heading", "list", "table"]` |
+
+A PDF passage keeps each block on its own line (tables keep their `|` rows). A transcript passage
+runs its captions together as prose. Every word of the source appears in exactly one passage, in
+order; a test checks this.
+
+**What is embedded.** Retrieval embeds each passage under its section path (*Thermodynamics › 1
+Entropy* + text), so a passage that never names its subject (*"It is measured in joules per
+kelvin"*) is still found by it. A passage that already opens with its own heading is embedded as it
+is. The stored text is always the source's own, so quotations and citations are exact.
+
+**Where the metadata goes.** Both vector stores keep it: in Qdrant as point payload, and in the
+SQLite fallback as a JSON `meta` column, added by migration, so passages stored before this slice
+still load. Search hits carry every field, so chat material now tells the model the topic of each
+retrieved passage (`<passage title="…" topic="2 Heat engines">`). Filtering by chapter or page in
+retrieval is part of Phase 6 (RAG lecture intelligence).
+
+**Existing lessons.** `CHUNKER_VERSION` is 2 (Phase 3's fixed-size passages count as 1).
+When a worker starts, it queues a rebuild for every ready lesson whose `source_meta.chunking.version`
+differs (`pipeline.reindex_stale()`). The rebuild is `lesson.index` with `then_generate: false`,
+which no longer changes the lesson's status: the lesson stays *ready* and keeps its study kit and
+learners' progress throughout. Duplicate jobs are not queued, so several workers starting together
+are safe. If the RAG service cannot be reached, no chunking record is written and the next start
+tries again.
+
+On the lesson page, **Source details** shows *"5 passages in 3 chapters · about 40 words each"*.
+
+## 8. Verification
+
+### 8.1 Speech processing
 
 **Automated: 39 new tests** in [`tests/test_speech.py`](../../tests/test_speech.py), for 132 in the
 suite, all passing with no network and no language model. The transcripts are written out in the
@@ -323,7 +430,7 @@ speaker headings. There was no horizontal scrolling at phone width and no consol
 run reported 57 timestamps repaired, which exposed the subtitle end-time loss described in §2. After
 the fix it reported none.
 
-### 7.2 Document processing
+### 8.2 Document processing
 
 **Automated: 25 new tests** in [`tests/test_documents.py`](../../tests/test_documents.py), for 157 in
 the suite, all passing with no network and no language model. Every PDF is generated in the test with
@@ -360,7 +467,42 @@ text view drew 6 headings, the table's 4 rows, the list's 3 items, 1 figure and 
 was no horizontal scrolling at phone width. The only console errors were two 401 responses from
 loading the page before the test account existed, which is how the page checks for a session.
 
-## 8. Limitations
+### 8.3 Semantic chunking
+
+**Automated: 38 new tests** in [`tests/test_chunking.py`](../../tests/test_chunking.py), for 195 in
+the suite, all passing with no network and no language model. The PDFs are the §8.2 test notes, and
+the transcripts are the §8.1 three-topic lecture, so every expected section and cut is known.
+
+| Area | Tests |
+|---|---|
+| Structure (PDF) | the test notes give exactly 5 passages with their chapter ids, chapters, topics and pages; the document title is not a chapter; a heading with no text of its own joins its subsection; every heading opens its passage; a heading at the foot of a page goes with its text and cites that page; a section over a page break is cut there; a lone title is a chapter; text before the first heading has no chapter |
+| Semantic cuts | two topics in one text are cut exactly between them; with the change at word 74 and the target at 120, the change still wins; sizes stay within 40–200 words over a long text; a short section is one passage; an oversized table is split without losing a word; a heading is never cut off |
+| Atomic blocks | each table, list, figure and reference entry is inside exactly one passage; page furniture never reaches a passage; every word is kept once and in order |
+| Transcripts | passages follow the speech outline and never cross a topic; `timestamp_start/end` stay inside their section and the last ends at the last caption's end; a caption without an end time ends at the next one; no outline gives one section with no chapter; captions before the first chapter join it; speakers are listed |
+| Metadata | `document_id` for uploads, YouTube, the sample and others; every brief field on every passage; the section path is added to the embedded text only when the passage doesn't open with its heading; empty and blank input; identical output twice |
+| RAG and stores | indexing reports the chunking and stores every field; hybrid search hits carry `document_id`, `lecture_id`, `chapter_id`, `source_type`, `page_number` and `topic`; indexing without an embedding model still reports the chunking; keyword search of an unindexed lesson has the metadata; the SQLite store round-trips it, and passages stored before the `meta` column still load; the vector store's field list matches the chunker's |
+| Chat | retrieved passages name their topic in the model's material, with quotes made safe; the keyword fallback uses the same passages |
+| Pipeline | an uploaded PDF records its chunking with its `sha256:` document id; the sample lecture is chunked into its 5 outline sections; a stale lesson is rebuilt by `reindex_stale()` without its status changing and with its study kit kept, and is not queued twice; failed lessons are not rebuilt |
+
+Six pieces of code were broken on purpose to see whether the tests catch it: ignoring cohesion when
+choosing a cut (1 test failed), the heading-joins-subsection rule (5), cutting at page breaks (1),
+the chapter depth (4), keeping atomic blocks whole (1) and the foot-of-page heading rule (1). The first
+time, ignoring cohesion broke nothing: the two topics in the first test happen to change near the
+120-word target. The test with the change at word 74 was added for that. A guard against cutting
+straight after a heading was also found unreachable, because the 40-word minimum already prevents
+it, and was removed.
+
+**Live, on the real multi-process platform** (gateway :8100, four services, one worker, offline
+engine, no embedding model, Chromium through Playwright, in a cloud container): the 3-page test notes
+were uploaded through the API. The lesson became ready with `source_meta.chunking` = 5 passages,
+3 chapters, 5 topics, document id `sha256:18942710bc284854`. The sample lecture gave 8 passages in
+its 5 outline sections. Both lessons' chunking records were then deleted to make them look like
+Phase 3 lessons, and the platform was restarted. The worker logged *"queued 2 lesson(s) for
+re-indexing with chunker version 2"*, both records came back, and both lessons stayed *ready*. The
+lesson page at 1280 and 390 px showed *"5 passages in 3 chapters · about 40 words each"* in Source
+details, with no horizontal scrolling and no console errors.
+
+## 9. Limitations
 
 **Speech processing**
 
@@ -399,6 +541,25 @@ loading the page before the test account existed, which is how the page checks f
 - **References inside text** (`as shown in [3]`) are not linked to their entries yet.
 - **Words hyphenated across a line end** are not rejoined: doing it safely needs a dictionary to
   tell a broken word from a hyphenated one such as `well-known`. Soft hyphens are removed.
-- **Not used yet downstream.** The offline study kit still treats every block as text, so a
-  reference entry can in principle become a flashcard. The semantic-chunking slice (next) will use
-  the kinds and heading paths; generation using them belongs to Phase 5.
+- **Used by search, not yet by generation.** Semantic chunking (§7) uses the kinds and heading
+  paths. The offline study kit still treats every block as text, so a reference entry can in
+  principle become a flashcard; generation that uses the structure belongs to Phase 5.
+
+**Semantic chunking**
+
+- **Lexical, not embedding-based, cuts.** Where a long section is cut is decided from shared
+  vocabulary, which needs no model and gives the same passages with or without an embedding model.
+  Two sub-topics that use the same words may stay in one passage. Embedding-based segmentation would
+  make the passages depend on which embedding model is installed and change whenever it does.
+- **Short sections are not merged.** A subsection of a dozen words (*Key terms* in the test notes)
+  is a passage of its own, so its topic stays exact. Many tiny subsections make many tiny passages,
+  which rank less well in BM25.
+- **A cut may still fall inside a paragraph** when a section is one long paragraph with no better
+  gap; a gap at the end of a sentence is preferred.
+- **Media chapters are the outline's sections**: a transcript has no levels of heading, so
+  `chapter` and `topic` are the same there.
+- **Retrieval does not filter on the metadata yet** (by chapter, page or time range); the fields are
+  stored and returned so that Phase 6 can.
+- Existing lessons are rebuilt when a worker starts. This was checked on the real platform with two
+  lessons (§8.3); a library of thousands of lessons would queue that many jobs, run one at a time per
+  worker.

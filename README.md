@@ -15,7 +15,7 @@ Paste YouTube URL → Extract/Transcribe → Analyze → Generate Reports & Note
 | 1 — Requirements & design | [SRS](docs/phase-1/SRS.md) · [use-case diagrams](docs/phase-1/diagrams/) · [model benchmark](docs/phase-1/model-benchmark.md) |
 | 2 — Enterprise architecture | [Architecture](docs/phase-2/ARCHITECTURE.md) |
 | 3 — Multi-source ingestion | [Ingestion](docs/phase-3/INGESTION.md) |
-| 4 — Speech & document intelligence (in progress) | [Speech & documents](docs/phase-4/SPEECH_AND_DOCUMENTS.md) |
+| 4 — Speech & document intelligence | [Speech & documents](docs/phase-4/SPEECH_AND_DOCUMENTS.md) |
 
 ## Run it
 
@@ -91,6 +91,7 @@ its model, model version, settings and input hash. Details:
 | **Ingest** | YouTube with a preview (metadata, chapters, caption check; captions, else audio + Whisper) · audio/video checked by content, audio extracted for Whisper · PDF by page and paragraph, scanned pages by OCR · .txt/.md/.srt/.vtt. Every passage keeps its timestamp or page; originals encrypted at rest |
 | **Speech intelligence** | Transcripts cleaned (hesitations, stutters, caption echoes, `[Music]` cues) without moving a timestamp · speakers from caption markers (`>>`, `PROFESSOR:`, WebVTT voices) · a topic outline (`00:00–02:15 → Introduction`) from YouTube chapters or from where the vocabulary changes |
 | **Document intelligence** | PDF blocks classified as headings (with levels), paragraphs, lists, tables (rows and caption), figures (image and caption), captions and references · page numbers and running headers/footers taken out, the printed page number kept · two-column pages read column by column · every block keeps the headings above it |
+| **Semantic chunking** | Search passages follow the source's structure (a PDF's headings, a recording's topic sections), are cut where the vocabulary changes rather than every N words, keep tables, lists and references whole, and never cross two pages · each carries `document_id`, `lecture_id`, `chapter_id`, `page_number`, `timestamp_start/end`, `source_type` and `topic` into the vector database and search results · lessons indexed by an older chunker are rebuilt in the background when a worker starts |
 | **Analyze** | Summary, topics, difficulty, study time · chapters · key points · glossary · knowledge graph |
 | **Chat with lecture** | RAG answers with clickable timestamps/pages |
 | **Practice** | Bloom's-taxonomy quiz · SM-2 flashcards · "explain it back" grading |

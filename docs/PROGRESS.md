@@ -14,7 +14,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 1 | Requirements & system design | ✅ done before this run | [SRS](phase-1/SRS.md) |
 | 2 | Enterprise architecture | ✅ done before this run | [Architecture](phase-2/ARCHITECTURE.md) |
 | 3 | Multi-source ingestion | ✅ done before this run | [Ingestion](phase-3/INGESTION.md) |
-| 4 | Speech & document intelligence | ⏳ in progress: speech processing ✅ (cloud run 1), document processing ✅ (cloud run 2), both on branch `cloud-weekend`; semantic chunking with metadata to do | [Speech & documents](phase-4/SPEECH_AND_DOCUMENTS.md) |
+| 4 | Speech & document intelligence | ✅ done on branch `cloud-weekend` (not merged to `main`): speech processing (cloud run 1), document processing (run 2), semantic chunking with metadata (run 3). Deferred: speaker diarisation of Whisper transcripts (needs a large Hugging Face model; speakers come from caption markers) | [Speech & documents](phase-4/SPEECH_AND_DOCUMENTS.md) |
 | 5 | AI learning-material generation | ⏳ planned | |
 | 6 | RAG lecture intelligence + RAG evaluation | ⏳ planned | |
 | 7 | Bloom's taxonomy & adaptive learning | ⏳ planned | |
@@ -72,6 +72,28 @@ any of them can be reversed.
 - **`source_meta.paragraphs` still counts all blocks**, as in Phase 3, so older code and tests
   keep working. The worker's progress line now says "blocks" instead.
 
+**Cloud weekend run 3 (1–2 Oct 2026, Phase 4 semantic chunking):**
+
+- **Chunking lives in the RAG service**, which owns the vector database; the worker sends it the
+  lesson's context (`document_id`, `source_type`, speech outline). Search of unindexed lessons and
+  chat's keyword fallback use the same chunker.
+- **`document_id` names the content, `lecture_id` the lesson.** An upload's id is `sha256:` + 16
+  hex digits of the file, a video's is `youtube:<id>`, so the same file in two lessons shares it.
+  `chapter_id` is `<lecture_id>:<n>` so that it is unique on its own.
+- **The chapter of a PDF is the first heading level that varies.** A title that opens every page's
+  headings is not a chapter. For media, a chapter is an outline section.
+- **Passages still never span two pages** (kept from Phase 3, so a citation names one page), and
+  short subsections are not merged into their neighbours, so each passage's topic stays exact.
+- **Sizes: 120-word target, 40–200 words, cut by lexical cohesion.** Embedding-based cuts would
+  make passages depend on the installed embedding model.
+- **The section path is embedded with the passage** (*Thermodynamics › 1 Entropy* + text) when the
+  passage doesn't already open with its heading. The stored and quoted text is unchanged.
+- **Old indexes are rebuilt automatically when a worker starts** (`CHUNKER_VERSION` 2). A
+  rebuild-only `lesson.index` job no longer sets the lesson to *indexing* and back, so learners never
+  see a ready lesson go busy. Before this, nothing called that path.
+- **Metadata filtering in retrieval is left to Phase 6.** The fields are stored and returned, but
+  search doesn't filter on them yet.
+
 ## Couldn't be verified on this PC
 
 **From the cloud weekend runs** (a Linux container: no Whisper model, no Ollama, no GPU, YouTube not
@@ -83,7 +105,13 @@ used):
   reproduced in tests from the youtube-transcript-api format; no real video was fetched.
 - Phase 4 document processing on **real lecture PDFs** (slides, papers, scanned handouts): tested
   only on PDFs generated with fpdf2 and on hand-placed lines. Real documents will have layouts the
-  rules don't cover; the limitations are in §8 of the phase document.
+  rules don't cover; the limitations are in §9 of the phase document.
+- Phase 4 semantic chunking with a **real embedding model** (`nomic-embed-text` through Ollama):
+  tested with a toy embedder only. Whether embedding the section path improves retrieval on real
+  lectures is untested; Phase 6's RAG evaluation should measure it.
+- The background rebuild of old indexes on **your existing library** (lessons indexed by Phase 3 on
+  your PC): checked on a fresh platform with two lessons made to look old, not on a real Qdrant
+  folder from Phase 3.
 - The browser check used the offline engine on the real multi-process platform in headless
   Chromium, not your Windows PC, a Mac or Docker.
 
