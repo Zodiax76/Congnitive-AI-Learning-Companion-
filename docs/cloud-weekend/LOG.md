@@ -83,3 +83,47 @@ mark Phase 4 done.
 
 **Couldn't be verified:** real lecture PDFs (slides, papers, scans from a real scanner), only
 generated ones; still no real Whisper, real YouTube, Mac, Docker or the owner's Windows PC.
+
+## Run 3 — Thursday 1 October 2026, 22:51–23:10 UTC
+
+**Slice:** Phase 4, part 3 of 3: **semantic chunking with metadata**. With this, **Phase 4 is done**.
+
+**Done:**
+- `companion/chunking.py`, new. It runs the brief's four steps. Structural segmentation: a PDF's
+  headings (a chapter is the first level that varies) or a recording's speech-outline sections.
+  Semantic segmentation: a section over 200 words is cut at the gap of lowest lexical cohesion near
+  the 120-word target, tables, lists, figures and reference entries are kept whole, and a passage
+  never spans two pages. Chunk creation keeps every word once and in order, and each heading stays
+  with its text. Metadata: `document_id`, `lecture_id`, `chapter_id`, `chapter`, `page_number`,
+  `page_label`, `timestamp_start/end`, `source_type`, `topic`, `section_path`, `kinds`, `speakers`,
+  `words`.
+- The RAG service chunks with it, embeds each passage under its section path, and stores the
+  metadata in Qdrant payloads and in a new SQLite `meta` column (migration). Search hits return it.
+  Chat passages name their topic, and the keyword fallbacks use the same chunks.
+- The pipeline sends `document_id`, `source_type` and the speech outline, and records
+  `source_meta.chunking`. `pipeline.reindex_stale()` runs at worker start and rebuilds lessons
+  indexed by an older chunker without changing their status or study kit.
+- Lesson page, Source details: a new row, *"5 passages in 3 chapters · about 40 words each"*.
+- Phase document §7 (semantic chunking), §8.3 (verification) and §9 limitations. README features
+  and PROGRESS are updated, with Phase 4 marked done, plus decisions and unverified items.
+
+**Tests:** 195 passed, 0 failed (157 before, plus 38 in `tests/test_chunking.py`). Six mutation
+checks were run. Five failed tests at once. The sixth (ignoring cohesion) broke nothing at first, so
+a test with the topic change far from the target size was added; with it, that mutation fails 1 test.
+A guard that could never be reached was removed.
+
+**Live check:** the real multi-process platform (offline engine, no embedding model). An uploaded
+PDF gave 5 passages in 3 chapters. Both lessons' chunking records were then deleted and the platform
+restarted. The worker queued and rebuilt both, and they stayed *ready*. The new row was checked in
+headless Chromium at 1280 and 390 px: no horizontal scroll, no console errors.
+
+**Next (run 4):** Phase 5, **AI learning-material generation**. Read the brief's Phase 5 first
+(summary levels: executive, detailed, chapter; then the rest of 5.x). A good first slice is
+**chapter summaries built from Phase 4's structure**: the speech outline and PDF chapters should
+seed the study kit's chapters in place of the offline engine's word-count split (`offline.split_sections`).
+Reference entries should be kept out of flashcards and quizzes. Both are noted in §9 of the phase 4
+document.
+
+**Couldn't be verified:** chunking with a real embedding model (toy embedder only), the rebuild on
+a real Phase 3 Qdrant folder, and still no real Whisper, real YouTube, real lecture PDFs, Mac,
+Docker or the owner's Windows PC.
