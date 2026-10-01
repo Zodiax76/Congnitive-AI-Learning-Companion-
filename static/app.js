@@ -418,7 +418,8 @@ function lessonCard(l) {
 
 // ------------------------------------------------------------------ lesson
 
-const LESSON_TABS = [["overview", "Overview", "Analyze"], ["chapters", "Chapters", "Analyze"], ["notes", "Notes", "Reports & Notes"],
+const LESSON_TABS = [["overview", "Overview", "Analyze"], ["chapters", "Chapters", "Analyze"], ["structure", "Structure", "Extract / Transcribe"],
+  ["notes", "Notes", "Reports & Notes"],
   ["glossary", "Glossary", "Reports & Notes"], ["graph", "Knowledge graph", "Analyze"], ["chat", "Chat", "Chat with lecture"],
   ["quiz", "Quiz", "Practice & Review"], ["cards", "Flashcards", "Practice & Review"], ["explain", "Explain it back", "Practice & Review"],
   ["report", "Report & export", "Reports & Notes"], ["share", "Share", "Share"]];
@@ -528,6 +529,7 @@ function sourceDetails(L, open = false) {
     add("Published", m.upload_date && esc(m.upload_date));
     add("Length", m.duration && fmtTime(m.duration));
     add("Transcript", transcriptSource(m));
+    add("Speakers", speakerInfo(m.speech));
     add("Chapters", m.chapters?.length && m.chapters.map((c) => `<span class="ts" data-t="${+c.start || 0}">${fmtTime(+c.start || 0)}</span> ${esc(c.title)}`).join("<br>"));
     add("Source", safeUrl(m.url) && `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.url)}</a>`);
     add("Description", m.description && `<details><summary>Show</summary><div class="desc">${esc(m.description)}</div></details>`);
@@ -539,6 +541,7 @@ function sourceDetails(L, open = false) {
     add("Audio", m.audio && `${esc(m.audio.codec)} · ${m.audio.sample_rate} Hz · ${m.audio.channels === 1 ? "mono" : m.audio.channels === 2 ? "stereo" : `${m.audio.channels} channels`}`);
     add("Size", m.size_bytes && bytes(m.size_bytes));
     add("Transcript", transcriptSource(m));
+    add("Speakers", speakerInfo(m.speech));
   } else if (L.source_type === "pdf") {
     add("File", m.filename && esc(m.filename));
     add("Title", m.title && esc(m.title));
@@ -547,6 +550,10 @@ function sourceDetails(L, open = false) {
     const ocr = m.ocr_pages || [];
     add("Text", m.text_pages !== undefined && `${m.text_pages} page${m.text_pages === 1 ? "" : "s"} with a text layer` +
       (ocr.length ? `, ${ocr.length} scanned page${ocr.length === 1 ? "" : "s"} read with OCR (${Math.round((m.ocr_confidence || 0) * 100)}% confidence)` : ""));
+    const blocks = m.structure?.blocks || {};
+    add("Structure", Object.keys(blocks).length && ["heading", "paragraph", "list", "table", "figure", "reference"]
+      .filter((k) => blocks[k]).map((k) => `${blocks[k]} ${k}${blocks[k] > 1 ? "s" : ""}`).join(" · "));
+    add("Removed", m.structure?.running_headers_removed?.length && `running header “${esc(m.structure.running_headers_removed[0])}” and page numbers`);
     add("Size", m.size_bytes && bytes(m.size_bytes));
   } else {
     add("File", m.filename && esc(m.filename));
@@ -555,22 +562,87 @@ function sourceDetails(L, open = false) {
   return rows.length ? `<details class="source-info"${open ? " open" : ""}><summary>Source details</summary><dl>${rows.join("")}</dl></details>` : "";
 }
 
+function speakerInfo(sp) {
+  if (!sp) return "";
+  if (sp.speakers?.length) return sp.speakers.map(esc).join(", ");
+  if (sp.speaker_turns) return `${sp.speaker_turns} speaker changes marked in the captions (no names)`;
+  return `<span class="muted">${esc(sp.speaker_source || "")}</span>`;
+}
+
+const timeRange = (a, b) => (b !== null && b !== undefined && b !== a ? `${fmtTime(a)}–${fmtTime(b)}` : fmtTime(a));
+
+// One PDF block as what it is: a heading, list, table, figure or reference, not just a paragraph.
+function blockHtml(s) {
+  switch (s.kind) {
+    case "heading": return `<div class="doc-h lvl${Math.min(s.level || 1, 3)}">${esc(s.text)}</div>`;
+    case "list": {
+      const tag = s.ordered ? "ol" : "ul";
+      return `<${tag} class="para">${(s.items || [s.text]).map((i) => `<li>${esc(i)}</li>`).join("")}</${tag}>`;
+    }
+    case "table": return `<div class="doc-table"><table>${(s.rows || []).map((r, i) =>
+        `<tr>${r.map((c) => i ? `<td>${esc(c ?? "")}</td>` : `<th>${esc(c ?? "")}</th>`).join("")}</tr>`).join("")}</table>
+        ${s.caption ? `<div class="small muted">${esc(s.caption)}</div>` : ""}</div>`;
+    case "figure": return `<div class="doc-fig">🖼 ${s.caption ? esc(s.caption) : `<span class="muted">Figure without a caption</span>`}</div>`;
+    case "reference": return `<p class="doc-ref">${esc(s.text)}</p>`;
+    default: return `<p class="para">${esc(s.text)}</p>`;
+  }
+}
+
 function transcriptHtml(L) {
   if (L.source_type === "pdf") {
     const pages = new Map();
     for (const s of L.segments) { if (!pages.has(s.page)) pages.set(s.page, []); pages.get(s.page).push(s); }
-    return `<p class="small muted">${L.segments.length} paragraphs from ${pages.size} page${pages.size === 1 ? "" : "s"}. Click a page number to open it.</p>` +
+    return `<p class="small muted">${L.segments.length} blocks from ${pages.size} page${pages.size === 1 ? "" : "s"}. Click a page number to open it.</p>` +
       [...pages].map(([page, segs]) => {
         const ocr = segs.filter((s) => s.method === "ocr");
         const conf = ocr.length ? Math.round(ocr.reduce((a, s) => a + (s.confidence || 0), 0) / ocr.length * 100) : 0;
+        const label = segs.find((s) => s.page_label)?.page_label;
         return `<div class="page-group"><div class="page-head"><span class="ts" data-page="${page}">p. ${page}</span>
+            ${label && label !== String(page) ? `<span class="small muted">printed page ${esc(label)}</span>` : ""}
             ${ocr.length ? `<span class="badge ocr" title="This page is a scanned image; its text was read with OCR">OCR ${conf}%</span>` : ""}</div>
-          ${segs.map((s) => `<p class="para">${esc(s.text)}</p>`).join("")}</div>`;
+          ${segs.map(blockHtml).join("")}</div>`;
       }).join("");
   }
-  return L.segments.map((s) => s.start !== null && s.start !== undefined
-    ? `<div class="seg" data-t="${s.start}"><span class="ts" data-t="${s.start}">${fmtTime(s.start)}</span><span>${esc(s.text)}</span></div>`
-    : `<div class="seg"><span>${esc(s.text)}</span></div>`).join("");
+  // Lectures: the topics found in the content head their part of the transcript.
+  const topics = (L.structure?.segmentation === "topic" ? L.structure.sections : []).filter((t) => t.start !== null && t.start !== undefined);
+  let t = 0, speaker = null, turn = 0;
+  return L.segments.map((s) => {
+    let head = "";
+    while (t < topics.length && s.start !== null && s.start !== undefined && s.start >= topics[t].start - 0.01) {
+      head += `<div class="topic-head"><span class="ts" data-t="${topics[t].start}">${timeRange(topics[t].start, topics[t].end)}</span> ${esc(topics[t].title)}</div>`;
+      t++;
+    }
+    if (s.speaker && s.speaker !== speaker) head += `<div class="speaker">${esc(s.speaker)}</div>`;
+    else if (!s.speaker && (s.turn || 0) !== turn) head += `<div class="speaker muted">— another speaker —</div>`;
+    speaker = s.speaker || null; turn = s.turn || 0;
+    return head + (s.start !== null && s.start !== undefined
+      ? `<div class="seg" data-t="${s.start}"><span class="ts" data-t="${s.start}">${fmtTime(s.start)}</span><span>${esc(s.text)}</span></div>`
+      : `<div class="seg"><span>${esc(s.text)}</span></div>`);
+  }).join("");
+}
+
+async function tabStructure(panel, L) {
+  panel.innerHTML = `<div class="empty"><span class="spinner"></span></div>`;
+  const data = await api(`/api/lessons/${L.id}/passages`);
+  const st = data.structure || {};
+  const how = st.segmentation === "heading" ? "by the document's headings" : st.segmentation === "topic"
+    ? `into topics where the content changes (${st.method === "embedding" ? "embedding similarity" : "word similarity"})` : "";
+  const where = (x) => x.timestamp_start !== null && x.timestamp_start !== undefined ? timeRange(x.timestamp_start, x.timestamp_end)
+    : x.page_number ? (x.page_end && x.page_end !== x.page_number ? `pp. ${x.page_number}–${x.page_end}` : `p. ${x.page_number}`) : "";
+  const span = (s) => s.start !== null && s.start !== undefined ? timeRange(s.start, s.end)
+    : s.page_start ? (s.page_end && s.page_end !== s.page_start ? `pp. ${s.page_start}–${s.page_end}` : `p. ${s.page_start}`) : "";
+  panel.innerHTML = `<p class="muted small">How the material was divided for chapters and search: structural segmentation ${how},
+      then semantic segmentation into passages that never cross a section${L.source_type === "pdf" ? " or a page" : ""}.
+      ${data.indexed ? "" : "<b>Not in the search index yet</b> (no embedding model): this is how it would be divided."}</p>
+    <h3>${st.segmentation === "topic" ? "Topics" : "Sections"}</h3>
+    <div class="stack" style="margin-bottom:16px">${(st.sections || []).map((s) => `<div class="concept" style="margin-left:${Math.max(0, (s.level || 1) - 1) * 14}px">
+        <div class="row spread"><b>${esc(s.title)}</b><span class="small">${s.start !== null && s.start !== undefined
+          ? `<span class="ts" data-t="${s.start}">${span(s)}</span>` : s.page_start ? `<span class="ts" data-page="${s.page_start}">${span(s)}</span>` : ""}</span></div>
+        <div class="small muted">${s.words} words${s.keywords?.length ? ` · ${s.keywords.slice(0, 5).map(esc).join(", ")}` : ""}</div></div>`).join("")}</div>
+    <h3>Search passages <span class="small muted">${data.passages.length} · about ${st.avg_chunk_words || "?"} words each</span></h3>
+    <div class="table-wrap"><table class="passages"><thead><tr><th>Chunk</th><th>Chapter</th><th>Topic</th><th>Where</th><th>Words</th><th>Text</th></tr></thead>
+      <tbody>${data.passages.map((p) => `<tr><td>${esc(p.chunk_id || p.idx)}</td><td>${esc(p.chapter_id || "")}</td><td>${esc(p.topic || "")}</td>
+        <td>${where(p)}</td><td>${p.words || ""}</td><td><details><summary>${esc((p.text || "").slice(0, 70))}…</summary>${esc(p.text)}</details></td></tr>`).join("")}</tbody></table></div>`;
 }
 
 function drawTab(tab) {
@@ -579,7 +651,7 @@ function drawTab(tab) {
   $("#lesson-flow").innerHTML = flow(entry[2]);
   $$(".tabs a[data-tab]").forEach((a) => a.classList.toggle("active", a.dataset.tab === entry[0]));
   const panel = $("#lesson-panel");
-  ({ overview: tabOverview, chapters: tabChapters, notes: tabNotes, glossary: tabGlossary, graph: tabGraph, chat: tabChat,
+  ({ overview: tabOverview, chapters: tabChapters, structure: tabStructure, notes: tabNotes, glossary: tabGlossary, graph: tabGraph, chat: tabChat,
      quiz: tabQuiz, cards: tabCards, explain: tabExplain, report: tabReport, share: tabShare }[entry[0]])(panel, L);
 }
 
