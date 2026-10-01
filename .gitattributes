@@ -1,5 +1,8 @@
 * text=auto
 *.bat text eol=crlf
+# macOS scripts need Unix endings: a carriage return on the #! line makes a Finder double-click fail.
+*.command text eol=lf
+*.sh text eol=lf
 *.svg text
 *.png binary
 *.pdf binary

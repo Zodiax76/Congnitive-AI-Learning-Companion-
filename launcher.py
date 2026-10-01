@@ -42,8 +42,10 @@ class Process:
         self.restarts, self.next_start = 0, 0.0
 
     def start(self):
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0  # so Ctrl+C reaches only the launcher
-        self.proc = subprocess.Popen(self.command, cwd=ROOT, env={**os.environ, **self.env}, creationflags=flags)
+        # A process group of its own, so Ctrl+C (and on macOS/Linux, closing the terminal window) reaches
+        # only the launcher, which then stops everything in order.
+        group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {"process_group": 0}
+        self.proc = subprocess.Popen(self.command, cwd=ROOT, env={**os.environ, **self.env}, **group)
 
     def alive(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -71,12 +73,19 @@ class Process:
         return False
 
 
+def say(message: str) -> None:
+    try:
+        print(message, flush=True)
+    except OSError:  # the terminal window was closed; keep shutting down
+        pass
+
+
 def main() -> int:
     from tools import migrate_phase1
 
     migrated = migrate_phase1.migrate_if_needed()
     if migrated:
-        print(f"  Migrated Phase 1 data: {migrated}")
+        say(f"  Migrated Phase 1 data: {migrated}")
 
     workers = int(config.env("COMPANION_WORKERS", "1"))
     scheme = "https" if config.tls_enabled() else "http"
@@ -98,29 +107,31 @@ def main() -> int:
     if hasattr(signal, "SIGBREAK"):
         signal.signal(signal.SIGBREAK, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, request_stop)  # the terminal window was closed
 
     for proc in everything:
         proc.start()
         if not proc.wait_healthy():
-            print(f"  {proc.name} did not become healthy — see logs/{proc.name.split('-')[0]}.jsonl")
+            say(f"  {proc.name} did not become healthy — see logs/{proc.name.split('-')[0]}.jsonl")
             for p in everything:
                 p.stop()
             return 1
-    print(f"\n  Cognitive Companion is running at {scheme}://127.0.0.1:{config.port('gateway')}"
-          f"  ({len(order) - workers} services, {workers} worker{'s' if workers > 1 else ''}, gateway)\n"
-          "  Press Ctrl+C to stop.\n", flush=True)
+    say(f"\n  Cognitive Companion is running at {scheme}://127.0.0.1:{config.port('gateway')}"
+        f"  ({len(order) - workers} services, {workers} worker{'s' if workers > 1 else ''}, gateway)\n"
+        "  Press Ctrl+C to stop.\n")
 
     while not stopping["now"]:
         for proc in everything:
             if not proc.alive() and time.time() >= proc.next_start:
                 proc.restarts += 1
                 delay = min(60, 2 ** proc.restarts)
-                print(f"  {proc.name} exited (code {proc.proc.returncode}); restarting (attempt {proc.restarts})", flush=True)
+                say(f"  {proc.name} exited (code {proc.proc.returncode}); restarting (attempt {proc.restarts})")
                 proc.start()
                 proc.next_start = time.time() + delay
         time.sleep(1)
 
-    print("\n  Stopping…", flush=True)
+    say("\n  Stopping…")
     for proc in reversed(everything):
         proc.stop()
     deadline = time.time() + 15
@@ -129,7 +140,7 @@ def main() -> int:
             time.sleep(0.2)
         if proc.alive():
             proc.proc.kill()
-    print("  Stopped.")
+    say("  Stopped.")
     return 0
 
 

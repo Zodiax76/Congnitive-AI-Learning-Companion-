@@ -22,6 +22,13 @@ setup_ai.bat   :: once: downloads the project's local AI models (~3.2 GB)
 run.bat        :: every time: starts the local AI, all services, the worker and the gateway
 ```
 
+**On a Mac**, double-click the same two steps in Finder: `setup_ai.command` once, then `run.command`.
+The first run creates the virtual environment (Python 3.11+ is needed; macOS's own `python3` is
+often older: get one from python.org or `brew install python@3.13`) and the browser opens when the
+app is ready. Close the window or press Ctrl+C to stop it. Ollama uses the Mac's GPU (Metal).
+If macOS says the file can't be opened, right-click it → **Open** once, or run
+`chmod +x *.command` in Terminal if the download lost its permissions.
+
 Open <http://127.0.0.1:8100> and create an account. **The first account on a new installation is the
 administrator** and sees the **Admin** console. Then click **Try a sample lecture**.
 
