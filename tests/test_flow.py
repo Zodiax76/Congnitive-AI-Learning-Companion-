@@ -35,9 +35,11 @@ def test_sample_lesson_is_analysed_into_a_study_kit(new_user):
     assert a["difficulty"] in {"beginner", "intermediate", "advanced"}
     assert all(c["loc"].startswith("[") for c in a["concepts"])        # every concept points back to the lecture
     assert "## Key concepts" in lesson["notes_md"]
-    assert len(lesson["quiz"]) >= 6 and all(len(q["options"]) == 4 for q in lesson["quiz"])
-    assert "answer_index" not in lesson["quiz"][0]                       # answers are graded server-side
-    assert lesson["flashcard_count"] == len(a["glossary"]) >= len(a["concepts"])
+    assert len(lesson["quiz"]) >= 6 and len({q["qtype"] for q in lesson["quiz"]}) >= 5   # several question types
+    for q in lesson["quiz"]:                                             # options fit the type
+        assert len(q["options"]) == {"true_false": 2, "fill_blank": 0, "short_answer": 0}.get(q["qtype"], 4), q
+    assert "answer_index" not in lesson["quiz"][0] and "answer_text" not in lesson["quiz"][0]   # graded server-side
+    assert lesson["flashcard_count"] >= len(a["concepts"])
     notes = client.get(f"/api/lessons/{lesson['id']}/notes.md")
     assert notes.status_code == 200 and notes.text.startswith("# ")
 

@@ -83,7 +83,8 @@ def test_schemas_are_strict():
                 check(sub)
         if schema.get("type") == "array":
             check(schema["items"])
-    for s in (ai.OUTLINE_SCHEMA, ai.CONCEPTS_SCHEMA, ai.QUIZ_SCHEMA, ai.PART_SCHEMA, ai.EXPLANATION_SCHEMA, ai.REPORT_SCHEMA):
+    for s in (ai.OUTLINE_SCHEMA, ai.CONCEPTS_SCHEMA, ai.QUIZ_SCHEMA, ai.CARDS_SCHEMA, ai.PART_SCHEMA, ai.EXPLANATION_SCHEMA,
+              ai.REPORT_SCHEMA, ai.outline_schema(["t1", "t2"])):
         check(s)
 
 
@@ -92,11 +93,15 @@ SEGS = [{"text": "Recursion is when a function calls itself to solve smaller sub
         {"text": "Without a base case the call stack overflows.", "start": 11.0, "page": None}]
 
 FAKE = {
-    "outline": {"summary": "Recursion solves problems by self-reference.", "topics": ["Recursion"], "prerequisites": [],
+    "outline": {"executive_summary": "Recursion lets a function solve a problem by solving smaller copies of it.",
+                "summary": "Recursion solves problems by self-reference.", "topics": ["Recursion"], "prerequisites": [],
+                "detailed_summary": [{"concept": "recursion", "text": "Recursion is when a function calls itself on a "
+                                      "smaller subproblem until a base case stops it [0:00]"},
+                                     {"concept": "base case", "text": "The base case is the condition that ends the "
+                                      "chain of calls; without it the call stack overflows [0:06]"}],
                 "difficulty": "beginner", "difficulty_reason": "r", "study_minutes": 10,
                 "key_takeaways": ["Every recursion needs a base case [99:99]"],           # invented locator
-                "sections": [{"title": "Intro", "loc": "[0:00]", "end_loc": "[0:11]", "summary": "s",
-                              "points": ["A function calls itself [0:00]"]}]},
+                "chapters": [{"id": "c1", "title": "Intro", "summary": "s", "points": ["A function calls itself [0:00]"]}]},
     "concepts": {"concepts": [{"term": "recursion", "definition": "A function calling itself.", "loc": "[0:00]", "importance": 9},
                               {"term": "base case", "definition": "The condition that stops recursion.", "loc": "[5:55]", "importance": 4},
                               {"term": "call stack", "definition": "Where calls wait.", "loc": "[0:11]", "importance": 3},
@@ -105,22 +110,52 @@ FAKE = {
                  "relations": [{"source": "base case", "relation": "part of", "target": "recursion"},
                                {"source": "recursion", "relation": "causes", "target": "unknown thing"}]},
     "quiz": {"quiz": [
-        {"concept": "recursion", "bloom": "apply", "question": "q?", "options": ["a", "b", "c", "d"], "answer": "B",
-         "explanation": "because [0:00]"},
-        {"concept": "recursion", "bloom": "remember", "question": "bad", "options": ["a", "b"], "answer": "A",
-         "explanation": "e"},
+        {"concept": "recursion", "qtype": "mcq", "bloom": "apply", "difficulty": "medium", "question": "q?",
+         "options": ["a", "b", "c", "d"], "answer": "B", "explanation": "because [0:00]"},
+        {"concept": "recursion", "qtype": "mcq", "bloom": "remember", "difficulty": "easy", "question": "bad",
+         "options": ["a", "b"], "answer": "A", "explanation": "e"},
         # Labelled options and a wrong letter: the explanation clearly describes option C.
-        {"concept": "base case", "bloom": "understand", "question": "What stops a recursion?",
+        {"concept": "base case", "qtype": "conceptual", "bloom": "understand", "difficulty": "medium",
+         "question": "What stops a recursion?",
          "options": ["A) The call stack growing", "B) A loop counter", "C) A base case condition that stops the calls",
                      "D) The compiler"], "answer": "D",
-         "explanation": "A base case is the condition that stops the recursive calls [0:06]"}]},
+         "explanation": "A base case is the condition that stops the recursive calls [0:06]"},
+        {"concept": "base case", "qtype": "true_false", "bloom": "understand", "difficulty": "easy",
+         "question": "A base case starts the recursion.", "options": ["True", "False"], "answer": "False",
+         "explanation": "The base case stops it [0:06]"},
+        {"concept": "call stack", "qtype": "fill_blank", "bloom": "remember", "difficulty": "easy",
+         "question": "Without a base case the _____ overflows.", "options": [], "answer": "call stack",
+         "explanation": "The call stack overflows [0:11]"},
+        {"concept": "recursion", "qtype": "fill_blank", "bloom": "remember", "difficulty": "easy",
+         "question": "A _____ is a kind of loop.", "options": [], "answer": "monad",          # not in the material
+         "explanation": "x [0:00]"},
+        {"concept": "recursion", "qtype": "short_answer", "bloom": "understand", "difficulty": "hard",
+         "question": "Why does recursion need a base case?", "options": [],
+         "answer": "Without a base case the calls never stop and the call stack overflows.", "explanation": "[0:11]"}]},
+    "cards": {"cards": [
+        {"concept": "recursion", "bloom": "remember", "front": "What is recursion?", "back": "A function calling itself [0:00]"},
+        {"concept": "base case", "bloom": "understand", "front": "Why is a base case needed?", "back": "It stops the calls [9:99]"},
+        {"concept": "call stack", "bloom": "apply", "front": "What happens to a function with no base case?",
+         "back": "The call stack overflows [0:11]"},
+        {"concept": "recursion", "bloom": "analyze", "front": "How do recursion and the call stack relate?",
+         "back": "Each call waits on the stack [0:11]"},
+        {"concept": "recursion", "bloom": "remember", "front": "What is recursion?", "back": "duplicate front"}]},
 }
+
+
+def schema_name(schema) -> str:
+    """Which request this is, from the schema's shape (the outline schema is built per lesson)."""
+    props = set((schema or {}).get("properties", {}))
+    for name, key in (("outline", "executive_summary"), ("concepts", "concepts"), ("quiz", "quiz"), ("cards", "cards"),
+                      ("part", "terms")):
+        if key in props:
+            return name
+    return "text"
 
 
 def fake_ollama(calls):
     def _fake(messages, *, schema=None, max_tokens=4096):
-        name = {id(ai.OUTLINE_SCHEMA): "outline", id(ai.CONCEPTS_SCHEMA): "concepts", id(ai.QUIZ_SCHEMA): "quiz",
-                id(ai.PART_SCHEMA): "part"}.get(id(schema), "text")
+        name = schema_name(schema)
         calls.append(name)
         if name == "part":
             return json.dumps({"title": "Part", "summary": "sum", "points": ["p [0:00]"], "terms": []})
@@ -133,7 +168,7 @@ def test_ollama_study_pack_is_used_and_repaired(fake_llm):
     llm = fake_llm(fake_ollama(calls), name="gemma3:4b", version="sha256:abc")
     pack, engine = ai.study_pack("Recursion 101", SEGS)
     a = pack["analysis"]
-    assert engine == "ollama" and calls == ["outline", "concepts", "quiz"]
+    assert engine == "ollama" and calls == ["outline", "concepts", "quiz", "cards"]
     allowed = {"[0:00]", "[0:06]", "[0:11]"}
     assert all(c["loc"] in allowed for c in a["concepts"])                  # [5:55] was replaced by a real locator
     assert a["key_takeaways"][0].endswith(("[0:06]", "[0:00]", "[0:11]"))   # [99:99] too
@@ -141,12 +176,27 @@ def test_ollama_study_pack_is_used_and_repaired(fake_llm):
     assert {"source": "base case", "target": "recursion", "relation": "part of"} in a["relations"]
     assert all(r["target"] != "unknown thing" for r in a["relations"])     # edges to unknown terms dropped
     assert "stack overflow" in {g["term"] for g in a["glossary"]}
-    assert all(len(q["options"]) == 4 for q in pack["quiz"])                # the malformed question is gone
+    assert all(q["question"] != "bad" for q in pack["quiz"])                # the malformed question is gone
+    model_qs = {q["question"]: q for q in pack["quiz"]}
+    tf = model_qs["A base case starts the recursion."]
+    assert tf["qtype"] == "true_false" and tf["options"] == ["True", "False"] and tf["answer_index"] == 1
+    blank = model_qs["Without a base case the _____ overflows."]
+    assert blank["answer_index"] == -1 and blank["answer_text"] == "call stack" and "call stacks" in blank["accept"]
+    assert "A _____ is a kind of loop." not in model_qs                      # its answer isn't in the material
+    assert model_qs["Why does recursion need a base case?"]["qtype"] == "short_answer"
+    assert {q["qtype"] for q in pack["quiz"]} >= {"mcq", "true_false", "fill_blank", "short_answer", "conceptual"}
+    assert all(q["difficulty"] in ("easy", "medium", "hard", "expert") for q in pack["quiz"])
+    cards = pack["flashcards"]
+    assert len([c for c in cards if c["front"] == "What is recursion?"]) == 1   # the duplicate was dropped
+    assert next(c for c in cards if c["front"] == "Why is a base case needed?")["back"].endswith(("[0:06]", "[0:00]", "[0:11]"))
+    assert {c["bloom"] for c in cards} >= {"remember", "understand", "apply", "analyze"}
+    assert a["executive_summary"].startswith("Recursion lets") and a["detailed_summary"][0]["concept"] == "recursion"
+    assert a["sections"][0]["title"] == "Intro" and a["sections"][0]["id"] == "c1"
     base = next(q for q in pack["quiz"] if q["question"] == "What stops a recursion?")
     assert "The call stack growing" in base["options"]                      # "A) " labels stripped
     assert base["options"][base["answer_index"]] == "A base case condition that stops the calls"  # wrong letter corrected
     repairs = pack["provenance"]["repairs"]
-    assert repairs["answers_corrected"] == 1 and repairs["questions_dropped"] == 1 and repairs["locators_replaced"] >= 2
+    assert repairs["answers_corrected"] == 1 and repairs["questions_dropped"] == 2 and repairs["locators_replaced"] >= 2
     prov = pack["provenance"]
     assert prov["model"] == llm.name and prov["model_digest"] == "sha256:abc" and prov["options"]["seed"] == 42
     assert len(prov["input_sha256"]) == 64
@@ -158,7 +208,7 @@ def test_long_material_is_condensed_part_by_part(monkeypatch):
     monkeypatch.setattr(ai, "_generate", fake_ollama(calls))
     long = [{"text": "Recursion is when a function calls itself. " * 40, "start": float(i * 60), "page": None} for i in range(12)]
     ai.study_pack("Long lecture", long)
-    assert calls.count("part") >= 2 and calls[-3:] == ["outline", "concepts", "quiz"]
+    assert calls.count("part") >= 2 and calls[-4:] == ["outline", "concepts", "quiz", "cards"]
 
 
 def test_model_failure_falls_back_to_offline(monkeypatch):
@@ -275,14 +325,13 @@ def test_exports():
 
 def test_prompt_echoes_are_replaced(monkeypatch):
     """A small model sometimes returns the instructions as content ("A paragraph of 4-6 sentences")."""
-    echo = {"summary": "A paragraph of 4-6 sentences", "topics": ["Recursion"], "prerequisites": [],
-            "difficulty": "beginner", "difficulty_reason": "r", "study_minutes": 10,
+    echo = {"executive_summary": "2-3 sentences", "summary": "A paragraph of 4-6 sentences", "topics": ["Recursion"],
+            "prerequisites": [], "detailed_summary": [], "difficulty": "beginner", "difficulty_reason": "r", "study_minutes": 10,
             "key_takeaways": ["3-6 key points a student must remember [0:00]"],
-            "sections": [{"title": "Chapter title", "loc": "", "end_loc": "[0:11]", "summary": "one sentence",
-                          "points": ["p"]}]}
+            "chapters": [{"id": "c1", "title": "Chapter title", "summary": "one sentence", "points": ["p"]}]}
 
     def fake(messages, *, schema=None, max_tokens=4096):
-        if schema is ai.OUTLINE_SCHEMA:
+        if schema_name(schema) == "outline":
             return json.dumps(echo)
         return fake_ollama([])(messages, schema=schema, max_tokens=max_tokens)
 
@@ -295,17 +344,19 @@ def test_prompt_echoes_are_replaced(monkeypatch):
     assert all(s["title"] != "Chapter title" for s in a["sections"])
     assert not any("key points a student" in k for k in a["key_takeaways"])
     repairs = pack["provenance"]["repairs"]
-    assert repairs["echoes_removed"] >= 2 and {"summary", "chapters", "key_points"} <= set(repairs["topped_up"])
+    assert repairs["echoes_removed"] >= 2 and {"summary", "key_points"} <= set(repairs["topped_up"])
+    assert "chapters: 1 of 1" in repairs["topped_up"]
 
 
 def test_answer_positions_are_shuffled_reproducibly(monkeypatch):
     """A model that always puts the answer at B must not produce a quiz you can pass by always picking B."""
-    quiz = {"quiz": [{"concept": "recursion", "bloom": "remember", "question": f"Question number {n}?",
+    quiz = {"quiz": [{"concept": "recursion", "qtype": "mcq", "bloom": "remember", "difficulty": "easy",
+                      "question": f"Question number {n}?",
                       "options": [f"wrong {n} one", f"right answer {n}", f"wrong {n} two", f"wrong {n} three"],
                       "answer": "B", "explanation": f"The right answer {n} is correct [0:00]"} for n in range(8)]}
 
     def fake(messages, *, schema=None, max_tokens=4096):
-        if schema is ai.QUIZ_SCHEMA:
+        if schema_name(schema) == "quiz":
             return json.dumps(quiz)
         return fake_ollama([])(messages, schema=schema, max_tokens=max_tokens)
 
@@ -317,3 +368,37 @@ def test_answer_positions_are_shuffled_reproducibly(monkeypatch):
     assert len({q["answer_index"] for q in model_qs}) >= 3                  # answers spread over positions
     again, _ = ai.study_pack("Recursion 101", SEGS)
     assert [q["options"] for q in again["quiz"]] == [q["options"] for q in first["quiz"]]  # reproducible
+
+
+def test_one_failed_model_call_keeps_the_rest(monkeypatch):
+    """The outline loops and is aborted (as gemma3 did, "token repeat limit reached"); the model's concepts,
+    quiz and cards are still used, and the outline comes from the offline engine."""
+    def fake(messages, *, schema=None, max_tokens=4096):
+        if schema_name(schema) == "outline":
+            raise ai.AIError("Ollama request failed: prediction aborted, token repeat limit reached")
+        return fake_ollama([])(messages, schema=schema, max_tokens=max_tokens)
+
+    monkeypatch.setenv("COMPANION_ENGINE", "ollama")
+    monkeypatch.setattr(ai, "_generate", fake)
+    pack, engine = ai.study_pack("Recursion 101", SEGS)
+    repairs = pack["provenance"]["repairs"]
+    assert engine == "ollama" and "repeat limit" in repairs["model_failures"]["outline"]
+    assert any(q["question"] == "What stops a recursion?" for q in pack["quiz"])      # the model's quiz survived
+    assert pack["analysis"]["summary"] and pack["analysis"]["sections"]               # outline filled in offline
+
+
+def test_points_with_leading_or_listed_locators_are_fixed(monkeypatch):
+    outline = dict(FAKE["outline"], key_takeaways=["[0:06] A base case stops the recursion",
+                                                   "Every call adds a stack frame [0:00, 0:06, 0:11]"])
+
+    def fake(messages, *, schema=None, max_tokens=4096):
+        if schema_name(schema) == "outline":
+            return json.dumps(outline)
+        return fake_ollama([])(messages, schema=schema, max_tokens=max_tokens)
+
+    monkeypatch.setenv("COMPANION_ENGINE", "ollama")
+    monkeypatch.setattr(ai, "_generate", fake)
+    pack, _ = ai.study_pack("Recursion 101", SEGS)
+    first, second = pack["analysis"]["key_takeaways"]
+    assert first == "A base case stops the recursion [0:06]"
+    assert "," not in second and second.endswith(("[0:00]", "[0:06]", "[0:11]")) and second.count("[") == 1

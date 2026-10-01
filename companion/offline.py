@@ -276,10 +276,15 @@ def _clean(text: str) -> str:
 
 # ---------------------------------------------------------------- study pack
 
-def study_pack(title: str, segments: list[dict]) -> dict:
+def study_pack(title: str, segments: list[dict], structure: dict | None = None) -> dict:
+    from . import chapters as chaptering, chunking, practice
+
     units = build_units(segments)
     if not units:
         raise ValueError("no text to analyse")
+    if not (structure or {}).get("sections"):
+        structure = chunking.analyse(segments, "")[1]
+    skeleton = chaptering.skeleton(structure, segments)
     total_words = sum(len(u["text"].split()) for u in units)
     picked = pick_concepts(units, n=12)
     weights = dict(picked)
@@ -296,19 +301,26 @@ def study_pack(title: str, segments: list[dict]) -> dict:
     for c in concepts:
         c["importance"] = max(1, round(5 * c.pop("_score") / top_score))
 
-    k = max(3, min(8, round(total_words / 250)))
+    # Chapters are the material's own (topics or headings); here each gets a summary and key points.
+    where = chaptering.Locator(skeleton, segments)
+    members: dict[str, list[dict]] = {ch["id"]: [] for ch in skeleton}
+    for u in units:
+        cid = where._unit_chapter(u) or (skeleton[0]["id"] if skeleton else None)
+        if cid in members and u.get("kind") != "heading":
+            members[cid].append(u)
     sections = []
-    for sec_units in split_sections(units, k):
+    for ch in skeleton:
+        sec_units = members.get(ch["id"]) or []
         ids = {u["i"] for u in sec_units}
-        # Title a section after the concepts it introduces; fall back to its own keywords.
         introduced = [c["term"] for c in concepts if def_units[c["term"]]["i"] in ids]
-        title_terms = introduced[:2] or [t for t, _ in keywords(sec_units, n=2)]
         ranked = sorted(sec_units, key=lambda u: -_unit_score(u, weights))
         points = sorted(ranked[:3], key=lambda u: u["i"])
+        heading = structure.get("segmentation") == "heading"
+        title_terms = introduced[:2] or [t for t, _ in keywords(sec_units, n=2)]
         sections.append({
-            "title": " & ".join(t[0].upper() + t[1:] for t in title_terms) or "Overview",
-            "loc": sec_units[0]["loc"],
-            "end_loc": sec_units[-1]["loc"],
+            "id": ch["id"], "loc": ch["loc"], "end_loc": ch["end_loc"], "start": ch.get("start"), "end": ch.get("end"),
+            "page_start": ch.get("page_start"), "page_end": ch.get("page_end"),
+            "title": ch["title"] if heading or not title_terms else " & ".join(t[0].upper() + t[1:] for t in title_terms),
             "summary": _clean(ranked[0]["text"]) if ranked else "",
             "points": [f"{_clean(u['text'])} {u['loc']}".strip() for u in points],
             "_best": ranked[0] if ranked else None,
@@ -316,7 +328,8 @@ def study_pack(title: str, segments: list[dict]) -> dict:
 
     # Summary: the opening statement plus the definitions of the three most important concepts.
     opening = next((u for u in units[1:] + units[:1] if len(u["text"].split()) >= 8 and "?" not in u["text"]), units[0])
-    top_defs = [def_units[c["term"]] for c in sorted(concepts, key=lambda c: -c["importance"])[:3]]
+    by_importance = sorted(concepts, key=lambda c: -c["importance"])
+    top_defs = [def_units[c["term"]] for c in by_importance[:3]]
     summary_units = sorted({u["i"]: u for u in [opening] + top_defs}.values(), key=lambda u: u["i"])
     summary_ids = {u["i"] for u in summary_units}
     ranked_all = sorted(units, key=lambda u: -_unit_score(u, weights))
@@ -325,10 +338,17 @@ def study_pack(title: str, segments: list[dict]) -> dict:
         best = sec.pop("_best")
         if best and best["i"] not in summary_ids:
             takeaways.append(_clean(best["text"]))
+    detailed = []
+    for c in by_importance[:5]:
+        follow = practice._context(c, units)
+        detailed.append({"concept": c["term"], "text": f"{c['definition']} {_clean(follow) if follow else ''} {c['loc']}".replace("  ", " ").strip()})
 
     speech = any(s.get("start") is not None for s in segments)
+    topic_names = ", ".join(s["title"] for s in sections[:4])
     analysis = {
+        "executive_summary": f"{_clean(opening['text'])} It covers {topic_names}." if topic_names else _clean(opening["text"]),
         "summary": " ".join(_clean(u["text"]) for u in summary_units),
+        "detailed_summary": detailed,
         "topics": [s["title"] for s in sections],
         "concepts": concepts,
         "key_takeaways": takeaways[:6] or [_clean(u["text"]) for u in ranked_all[4:8]],
@@ -340,15 +360,31 @@ def study_pack(title: str, segments: list[dict]) -> dict:
         "glossary": glossary_entries(units, concepts),
     }
     analysis["relations"] = find_relations(analysis["glossary"], units)
-    quiz = make_quiz(concepts, [t for t, _ in keywords(units, n=12) if " " in t])
-    return finish_pack(title, analysis, quiz, "offline")
+    quiz = practice.offline_questions(concepts, units, [t for t, _ in keywords(units, n=12) if " " in t])
+    return finish_pack(title, analysis, quiz, "offline", segments=segments, skeleton=skeleton)
 
 
-def finish_pack(title: str, analysis: dict, quiz: list[dict], engine_label: str) -> dict:
-    """Parts every engine derives the same way: notes, flashcards, graph-based analyze questions."""
+def finish_pack(title: str, analysis: dict, quiz: list[dict], engine_label: str, cards: list[dict] | None = None,
+                segments: list[dict] | None = None, skeleton: list[dict] | None = None) -> dict:
+    """Parts every engine derives the same way: graph-based analyze questions, flashcards when the
+    engine wrote none, links from every item to its chapter, and the notes."""
+    from . import chapters as chaptering, practice
+
+    segments = segments or []
+    units = build_units(segments)
     quiz = quiz + analyze_questions(analysis.get("glossary") or analysis["concepts"], analysis.get("relations", []))
-    return {"analysis": analysis, "notes_md": render_notes(title, analysis, engine_label),
-            "quiz": quiz, "flashcards": make_flashcards(analysis)}
+    cards = cards if cards is not None else practice.offline_cards(analysis, units)
+    for card in cards:
+        card.setdefault("bloom", "remember")
+    if skeleton:
+        chaptering.link(analysis, quiz, cards, analysis["sections"], segments)
+    for q in quiz:
+        q.setdefault("qtype", "mcq")
+        q.setdefault("difficulty", practice.default_difficulty(q.get("bloom", "remember"), q["qtype"]))
+        q.setdefault("answer_text", "")
+        q.setdefault("accept", [])
+    return {"analysis": analysis, "notes_md": render_notes(title, analysis, engine_label, quiz, cards),
+            "quiz": quiz, "flashcards": cards}
 
 
 def glossary_entries(units: list[dict], concepts: list[dict], limit: int = 40) -> list[dict]:
@@ -400,13 +436,6 @@ def find_relations(nodes: list[dict], units: list[dict], limit: int = 40) -> lis
     return [{k: e[k] for k in ("source", "target", "relation")} for e in ranked]
 
 
-def make_flashcards(analysis: dict) -> list[dict]:
-    cards = [{"concept": c["term"], "front": f"What is {c['term']}?",
-              "back": f"{c['definition']} {c.get('loc', '')}".strip()} for c in analysis["concepts"]]
-    known = {c["term"].lower() for c in analysis["concepts"]}
-    cards += [{"concept": g["term"], "front": f"Define: {g['term']}", "back": f"{g['definition']} {g.get('loc', '')}".strip()}
-              for g in analysis.get("glossary", []) if g["term"].lower() not in known]
-    return cards
 
 
 def analyze_questions(concepts: list[dict], relations: list[dict], limit: int = 2) -> list[dict]:
@@ -439,10 +468,17 @@ def analyze_questions(concepts: list[dict], relations: list[dict], limit: int = 
     return out
 
 
-def render_notes(title: str, a: dict, engine: str) -> str:
+def render_notes(title: str, a: dict, engine: str, quiz: list[dict] | None = None, cards: list[dict] | None = None) -> str:
     lines = [f"# {title}", "",
              f"> Study notes · {a['difficulty']} · about {a['study_minutes']} min of study · generated by the {engine} engine",
-             "", "## Summary", "", a["summary"], ""]
+             ""]
+    if a.get("executive_summary"):
+        lines += ["## In brief", "", a["executive_summary"], ""]
+    lines += ["## Summary", "", a["summary"], ""]
+    if a.get("detailed_summary"):
+        lines += ["## Detailed summary", ""]
+        for d in a["detailed_summary"]:
+            lines += [f"**{d['concept']}.** {d['text']}", ""]
     if a.get("prerequisites"):
         lines += ["## Before you start", ""] + [f"- {p}" for p in a["prerequisites"]] + [""]
     lines += ["## Key concepts", ""]
@@ -455,13 +491,35 @@ def render_notes(title: str, a: dict, engine: str) -> str:
         lines += [f"### {n}. {sec['title']} {span}".rstrip(), ""]
         if sec.get("summary"):
             lines += [f"> {sec['summary']}", ""]
-        lines += [f"- {p}" for p in sec["points"]] + [""]
+        lines += [f"- {p}" for p in sec["points"]]
+        if sec.get("concepts"):
+            lines += [f"- *Concepts:* {', '.join(sec['concepts'])}"]
+        lines += [""]
     lines += ["## Key points", ""] + [f"- {t}" for t in a["key_takeaways"]] + [""]
     if a.get("glossary"):
-        lines += ["## Glossary", ""] + [f"- **{g['term']}** — {g['definition']} {g.get('loc', '')}".rstrip()
-                                         for g in a["glossary"]] + [""]
+        lines += ["## Glossary", ""]
+        for g in a["glossary"]:
+            extra = []
+            if g.get("first_mention"):
+                extra.append(f"first mentioned {g['first_mention']}")
+            if g.get("related"):
+                extra.append(f"related: {', '.join(g['related'][:4])}")
+            lines.append(f"- **{g['term']}** — {g['definition']} {g.get('loc', '')}".rstrip()
+                         + (f" *({'; '.join(extra)})*" if extra else ""))
+        lines += [""]
     if a.get("relations"):
         lines += ["## Concept map", ""] + [f"- {r['source']} → *{r['relation']}* → {r['target']}" for r in a["relations"]] + [""]
+    if quiz or cards:
+        from .practice import QTYPE_LABEL
+
+        types = Counter(q.get("qtype", "mcq") for q in quiz or [])
+        levels = Counter(c.get("bloom", "remember") for c in cards or [])
+        lines += ["## Practice", ""]
+        if types:
+            lines.append("- Quiz: " + ", ".join(f"{n} {QTYPE_LABEL.get(t, t).lower()}" for t, n in types.most_common()))
+        if levels:
+            lines.append("- Flashcards: " + ", ".join(f"{n} {lvl}" for lvl, n in levels.most_common()))
+        lines += [""]
     lines += ["## Self-check", ""] + [f"- Can you explain **{c['term']}** without looking?" for c in a["concepts"][:6]]
     return "\n".join(lines) + "\n"
 
@@ -476,37 +534,6 @@ def _describe(definition: str, term: str) -> str:
     return _mask(text, term, "it")
 
 
-def make_quiz(concepts: list[dict], vocabulary: list[str]) -> list[dict]:
-    terms = [c["term"] for c in concepts]
-    pool = terms + [v for v in vocabulary if v not in terms]
-    quiz = []
-    for n, c in enumerate(concepts[:8]):
-        rng = random.Random(c["term"])
-        others = [t for t in pool if t.lower() != c["term"].lower()]
-        if len(others) < 3:
-            continue
-        if n % 2 == 0 or len(concepts) < 4:
-            options = rng.sample(others, 3) + [c["term"]]
-            rng.shuffle(options)
-            quiz.append({
-                "concept": c["term"], "bloom": "remember",
-                "question": f'Fill in the blank: "{_mask(c["definition"], c["term"])}"',
-                "options": options, "answer_index": options.index(c["term"]),
-                "explanation": f"{c['definition']} {c['loc']}".strip(),
-            })
-        else:
-            rivals = rng.sample([x for x in concepts if x is not c], 3)
-            # Mask the asked-about term everywhere too, so a rival option can't give it away.
-            options = [_mask(_describe(x["definition"], x["term"]), c["term"], "____") for x in rivals + [c]]
-            rng.shuffle(options)
-            answer = _mask(_describe(c["definition"], c["term"]), c["term"], "____")
-            quiz.append({
-                "concept": c["term"], "bloom": "understand",
-                "question": f"Which statement best describes {c['term']}?",
-                "options": options, "answer_index": options.index(answer),
-                "explanation": f"{c['definition']} {c['loc']}".strip(),
-            })
-    return quiz
 
 
 # ---------------------------------------------------------------- chat, grading, report

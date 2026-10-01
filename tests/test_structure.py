@@ -154,8 +154,9 @@ def test_pdf_chunks_follow_sections_and_carry_metadata(notes):
     segs, _ = notes
     chunks, st = chunking.analyse(segs, "pdf", lesson_id=7, document_id="doc-abc")
     assert st["segmentation"] == "heading" and st["method"] == "lexical"
+    # References are not a chapter of their own: they belong to the last chapter.
     assert [(c["section_id"], c["chapter_id"]) for c in chunks] == [("s1", "s1"), ("s2", "s1"), ("s3", "s3"), ("s4", "s3"),
-                                                                  ("s5", "s5"), ("s6", "s6")]
+                                                                  ("s5", "s5"), ("s6", "s5")]
     c = chunks[1]
     for key in ("chunk_id", "document_id", "lecture_id", "chapter_id", "page_number", "timestamp_start", "timestamp_end",
                 "source_type", "topic"):

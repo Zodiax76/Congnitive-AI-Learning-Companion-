@@ -75,10 +75,18 @@ def report_pdf(report: dict) -> bytes:
         pdf.set_text_color(30, 34, 51)
         pdf.multi_cell(0, 5.5, clean(value), new_x="LMARGIN", new_y="NEXT")
 
+    if a.get("executive_summary"):
+        heading("In brief")
+        text(a["executive_summary"])
     heading("Summary")
     text(a["summary"])
     if a.get("topics"):
         text("Topics: " + ", ".join(a["topics"]), size=9.5, color=(99, 107, 128))
+    if a.get("detailed_summary"):
+        heading("Detailed summary")
+        for d in a["detailed_summary"]:
+            text(d["concept"], size=10.5, bold=True, gap=0.3)
+            text(d["text"], size=10, gap=1.2)
 
     heading("Chapters")
     for n, ch in enumerate(a.get("sections", []), 1):
@@ -122,13 +130,17 @@ def report_pdf(report: dict) -> bytes:
     if report.get("quiz"):
         heading("Self-test")
         for n, q in enumerate(report["quiz"], 1):
-            text(f"Q{n} ({q['bloom']}). {q['question']}", size=10, bold=True, gap=0.3)
+            kind = " · ".join(filter(None, [q.get("qtype", "mcq").replace("_", " "), q.get("bloom"), q.get("difficulty")]))
+            text(f"Q{n} ({kind}). {q['question']}", size=10, bold=True, gap=0.3)
             for j, o in enumerate(q["options"]):
                 bullet(f"{chr(65 + j)}. {o}", indent=6)
+            if not q["options"]:
+                bullet("Write your answer: ______________________________", indent=6)
         pdf.add_page()
         heading("Answers")
         for n, q in enumerate(report["quiz"], 1):
-            text(f"Q{n}: {chr(65 + q['answer_index'])} — {q['explanation']}", size=9.5, gap=0.8)
+            given = f"{chr(65 + q['answer_index'])}" if q["answer_index"] >= 0 else q.get("answer_text", "")
+            text(f"Q{n}: {given} — {q['explanation']}", size=9.5, gap=0.8)
 
     heading("How this report was produced")
     text(f"Engine: {prov.get('engine')}; model: {prov.get('model')} {prov.get('model_digest', '')[:19]}; "

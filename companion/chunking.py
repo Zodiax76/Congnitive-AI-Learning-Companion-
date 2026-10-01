@@ -191,11 +191,13 @@ def analyse(segments: list[dict], source_type: str, lesson_id: int | None = None
         kind = "topic"
         ranges = [(f"t{n}", r) for n, r in enumerate(_topics(blocks, sims), start=1)]
 
+    levels = section_titles_levels(segments)
     sections = []
     for sid, idx in ranges:
         sec_units = [u for i in idx for u in blocks[i]["units"]]
         title, terms = _title(sec_units)
         sections.append({"id": sid, "kind": kind, "title": titles.get(sid) or ("Front matter" if sid == "s0" else title),
+                         "level": levels.get(sid, 1), "parent": parents.get(sid),
                          "keywords": terms, "blocks": idx, **_span(sec_units), "words": sum(blocks[i]["words"] for i in idx)})
 
     # ---- semantic segmentation into chunks
@@ -205,7 +207,7 @@ def analyse(segments: list[dict], source_type: str, lesson_id: int | None = None
         threshold = mean - 0.5 * std
     else:
         threshold = -1
-    level1 = _top_levels(section_titles_levels(segments), [s["id"] for s in sections])
+    level1 = _chapter_of_section(sections)
     chunks = []
     for sec in sections:
         current: list[int] = []
@@ -249,13 +251,19 @@ def section_titles_levels(segments: list[dict]) -> dict[str, int]:
     return {s["section"]: s.get("level", 1) for s in segments if s.get("kind") == "heading" and s.get("section")}
 
 
-def _top_levels(levels: dict[str, int], order: list[str]) -> dict[str, str]:
-    """Each section's chapter: the nearest level-1 section at or before it."""
+def _chapter_of_section(sections: list[dict]) -> dict[str, str]:
+    """Each section's chapter: the nearest chapter heading at or before it, chosen by the same rule
+    as the lesson's chapters (chapters.skeleton), so a chunk's chapter_id names a real chapter."""
+    from .chapters import _choose_sections
+
+    if not sections or sections[0]["kind"] == "topic":
+        return {s["id"]: s["id"] for s in sections}
+    chosen = {s["id"] for s in _choose_sections(sections)}
     out, chapter = {}, None
-    for sid in order:
-        if levels.get(sid, 1) <= 1 or chapter is None:
-            chapter = sid
-        out[sid] = chapter
+    for s in sections:
+        if s["id"] in chosen:
+            chapter = s["id"]
+        out[s["id"]] = chapter or s["id"]
     return out
 
 

@@ -136,7 +136,7 @@ def generate_lesson(payload: dict, progress) -> None:
     segments = db.loads(lesson["segments"], [])
     if not segments:
         raise Permanent("the lesson has no extracted text")
-    pack, engine = ai.study_pack(lesson["title"], segments)
+    pack, engine = ai.study_pack(lesson["title"], segments, db.loads(lesson["structure"], {}))
     pack["provenance"].update(embedding_model=status["embedding_model"] if lesson["indexed_chunks"] else None,
                               indexed_chunks=lesson["indexed_chunks"])
     store.store_pack(lesson["id"], pack, engine)

@@ -35,7 +35,13 @@ CREATE TABLE IF NOT EXISTS quiz_questions (
     options TEXT NOT NULL,
     answer_index INTEGER NOT NULL,
     explanation TEXT NOT NULL,
-    bloom TEXT NOT NULL DEFAULT 'remember'
+    bloom TEXT NOT NULL DEFAULT 'remember',
+    qtype TEXT NOT NULL DEFAULT 'mcq',            -- mcq | true_false | fill_blank | short_answer | scenario | conceptual | application
+    difficulty TEXT NOT NULL DEFAULT 'medium',    -- easy | medium | hard | expert
+    answer_text TEXT NOT NULL DEFAULT '',         -- typed questions: the answer, or a model answer
+    accept TEXT NOT NULL DEFAULT '[]',            -- other accepted spellings of a typed answer
+    chapter_id TEXT,
+    loc TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS quiz_attempts (
     id INTEGER PRIMARY KEY,
@@ -43,14 +49,19 @@ CREATE TABLE IF NOT EXISTS quiz_attempts (
     question_id INTEGER NOT NULL REFERENCES quiz_questions(id),
     chosen INTEGER NOT NULL,
     correct INTEGER NOT NULL,
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    response TEXT NOT NULL DEFAULT '',            -- a typed answer, encrypted (the learner's own words)
+    score INTEGER
 );
 CREATE TABLE IF NOT EXISTS flashcards (
     id INTEGER PRIMARY KEY,
     lesson_id INTEGER NOT NULL REFERENCES lessons(id),
     concept TEXT NOT NULL,
     front TEXT NOT NULL,
-    back TEXT NOT NULL
+    back TEXT NOT NULL,
+    bloom TEXT NOT NULL DEFAULT 'remember',
+    chapter_id TEXT,
+    loc TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS card_reviews (
     user_id INTEGER NOT NULL,
@@ -90,7 +101,18 @@ CREATE INDEX IF NOT EXISTS idx_shares_group ON shares(group_id);
 
 
 MIGRATIONS = [("lessons", "source_meta", "TEXT NOT NULL DEFAULT '{}'"),   # Phase 3
-              ("lessons", "structure", "TEXT NOT NULL DEFAULT '{}'")]     # Phase 4
+              ("lessons", "structure", "TEXT NOT NULL DEFAULT '{}'"),     # Phase 4
+              ("quiz_questions", "qtype", "TEXT NOT NULL DEFAULT 'mcq'"),  # brief §5 from here
+              ("quiz_questions", "difficulty", "TEXT NOT NULL DEFAULT 'medium'"),
+              ("quiz_questions", "answer_text", "TEXT NOT NULL DEFAULT ''"),
+              ("quiz_questions", "accept", "TEXT NOT NULL DEFAULT '[]'"),
+              ("quiz_questions", "chapter_id", "TEXT"),
+              ("quiz_questions", "loc", "TEXT NOT NULL DEFAULT ''"),
+              ("quiz_attempts", "response", "TEXT NOT NULL DEFAULT ''"),
+              ("quiz_attempts", "score", "INTEGER"),
+              ("flashcards", "bloom", "TEXT NOT NULL DEFAULT 'remember'"),
+              ("flashcards", "chapter_id", "TEXT"),
+              ("flashcards", "loc", "TEXT NOT NULL DEFAULT ''")]
 
 
 def init():
@@ -122,12 +144,15 @@ def store_pack(lesson_id: int, pack: dict, engine: str) -> None:
         conn.execute("DELETE FROM card_reviews WHERE card_id IN (SELECT id FROM flashcards WHERE lesson_id=?)", (lesson_id,))
         conn.execute("DELETE FROM flashcards WHERE lesson_id=?", (lesson_id,))
         for q in pack["quiz"]:
-            db.insert(conn, """INSERT INTO quiz_questions (lesson_id, concept, question, options, answer_index, explanation, bloom)
-                               VALUES (?,?,?,?,?,?,?)""", lesson_id, q["concept"], q["question"], json.dumps(q["options"]),
-                      q["answer_index"], q["explanation"], q.get("bloom", "remember"))
+            db.insert(conn, """INSERT INTO quiz_questions (lesson_id, concept, question, options, answer_index, explanation, bloom,
+                                 qtype, difficulty, answer_text, accept, chapter_id, loc) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      lesson_id, q["concept"], q["question"], json.dumps(q["options"]), q["answer_index"], q["explanation"],
+                      q.get("bloom", "remember"), q.get("qtype", "mcq"), q.get("difficulty", "medium"), q.get("answer_text", ""),
+                      json.dumps(q.get("accept", [])), q.get("chapter_id"), q.get("loc", ""))
         for card in pack["flashcards"]:
-            db.insert(conn, "INSERT INTO flashcards (lesson_id, concept, front, back) VALUES (?,?,?,?)",
-                      lesson_id, card["concept"], card["front"], card["back"])
+            db.insert(conn, "INSERT INTO flashcards (lesson_id, concept, front, back, bloom, chapter_id, loc) VALUES (?,?,?,?,?,?,?)",
+                      lesson_id, card["concept"], card["front"], card["back"], card.get("bloom", "remember"),
+                      card.get("chapter_id"), card.get("loc", ""))
         conn.execute("""UPDATE lessons SET analysis=?, notes_md=?, engine=?, provenance=?, status='ready', status_detail=''
                         WHERE id=?""", (json.dumps(pack["analysis"]), pack["notes_md"], engine,
                                         json.dumps(pack["provenance"]), lesson_id))

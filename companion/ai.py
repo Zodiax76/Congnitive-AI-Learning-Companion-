@@ -10,19 +10,18 @@ rather than failing the request; the reason is logged and recorded in provenance
 import hashlib
 import json
 import logging
-import random
 import re
 import time
 from typing import Callable
 
 from platform_core import config, models
 
-from . import offline
+from . import chapters as chaptering, offline, practice
 from .ingest import locator
 
 log = logging.getLogger("companion.ai")
 
-PROMPT_VERSION = "2026-10-01.1"
+PROMPT_VERSION = "2026-10-02.1"
 FULL_CONTEXT_CHARS = 24_000   # beyond this, chat sends retrieved passages instead of everything
 LONG_MATERIAL_WORDS = 3_000   # beyond this, the study pack summarises part by part first
 
@@ -130,28 +129,52 @@ def _obj(props: dict) -> dict:
 _STR = {"type": "string"}
 _STRS = {"type": "array", "items": _STR}
 _INT = {"type": "integer"}
-BLOOM = ["remember", "understand", "apply", "analyze"]
+
+
+# Bounds matter: under constrained decoding a small model can loop (re-emitting array items, or one
+# endless string) until Ollama aborts with "token repeat limit reached". Every array and long string
+# below has a ceiling the decoder enforces.
+def _text(max_chars: int) -> dict:
+    return {"type": "string", "maxLength": max_chars}
+
+
+def _list(items: dict, most: int, least: int = 0) -> dict:
+    return {"type": "array", "items": items, "minItems": least, "maxItems": most}
+BLOOM = practice.BLOOM
 RELATIONS = ["is a", "part of", "causes", "involves", "example of", "contrasts with", "related to"]
 
-OUTLINE_SCHEMA = _obj({
-    "summary": _STR,
-    "topics": _STRS,
-    "sections": {"type": "array", "items": _obj({"title": _STR, "loc": _STR, "end_loc": _STR, "summary": _STR, "points": _STRS})},
-    "key_takeaways": _STRS,
-    "prerequisites": _STRS,
-    "difficulty": {"type": "string", "enum": ["beginner", "intermediate", "advanced"]},
-    "difficulty_reason": _STR,
-    "study_minutes": _INT,
-})
+
+def outline_schema(chapter_ids: list[str]) -> dict:
+    """The outline, with chapter ids constrained to the chapters found in the material."""
+    n = len(chapter_ids)
+    return _obj({
+        "executive_summary": _text(600),
+        "summary": _text(1200),
+        "detailed_summary": _list(_obj({"concept": _text(80), "text": _text(700), "loc": _text(16)}), 6, 2),
+        "topics": _list(_text(80), 8, 1),
+        "chapters": _list(_obj({"id": {"type": "string", "enum": chapter_ids}, "title": _text(80),
+                                "summary": _text(600), "points": _list(_text(300), 4, 1)}), n, n),
+        "key_takeaways": _list(_text(300), 6, 1),
+        "prerequisites": _list(_text(160), 5),
+        "difficulty": {"type": "string", "enum": ["beginner", "intermediate", "advanced"]},
+        "difficulty_reason": _text(300),
+        "study_minutes": _INT,
+    })
+
+
+OUTLINE_SCHEMA = outline_schema(["c1"])   # the shape, for documentation and schema tests
 CONCEPTS_SCHEMA = _obj({
-    "concepts": {"type": "array", "items": _obj({"term": _STR, "definition": _STR, "loc": _STR, "importance": _INT})},
-    "glossary": {"type": "array", "items": _obj({"term": _STR, "definition": _STR, "loc": _STR})},
-    "relations": {"type": "array", "items": _obj({"source": _STR, "relation": {"type": "string", "enum": RELATIONS},
-                                                  "target": _STR})},
+    "concepts": _list(_obj({"term": _text(80), "definition": _text(300), "loc": _text(16), "importance": _INT}), 14, 1),
+    "glossary": _list(_obj({"term": _text(80), "definition": _text(260), "loc": _text(16)}), 22),
+    "relations": _list(_obj({"source": _text(80), "relation": {"type": "string", "enum": RELATIONS}, "target": _text(80)}), 24),
 })
-QUIZ_SCHEMA = _obj({"quiz": {"type": "array", "items": _obj({
-    "concept": _STR, "bloom": {"type": "string", "enum": BLOOM}, "question": _STR, "options": _STRS,
-    "answer": {"type": "string", "enum": ["A", "B", "C", "D"]}, "explanation": _STR})}})
+QUIZ_SCHEMA = _obj({"quiz": _list(_obj({
+    "concept": _text(80), "qtype": {"type": "string", "enum": practice.QTYPES}, "bloom": {"type": "string", "enum": BLOOM},
+    "difficulty": {"type": "string", "enum": practice.DIFFICULTY}, "question": _text(700), "options": _list(_text(240), 4),
+    "answer": _text(500), "explanation": _text(500)}), 14, 1)})
+CARDS_SCHEMA = _obj({"cards": _list(_obj({
+    "concept": _text(80), "bloom": {"type": "string", "enum": practice.CARD_BLOOM}, "front": _text(300),
+    "back": _text(500)}), 14, 1)})
 PART_SCHEMA = _obj({"title": _STR, "summary": _STR, "points": _STRS,
                     "terms": {"type": "array", "items": _obj({"term": _STR, "definition": _STR, "loc": _STR})}})
 EXPLANATION_SCHEMA = _obj({"score": _INT, "strengths": _STRS, "gaps": _STRS, "feedback": _STR, "model_answer": _STR})
@@ -159,15 +182,20 @@ REPORT_SCHEMA = _obj({"headline": _STR, "strengths": _STRS, "weak_areas": _STRS,
 
 GROUNDING = """Use only the material provided. Each line starts with a locator such as [12:30] (a video \
 timestamp) or [p. 4] (a PDF page). Whenever you give a `loc`, copy the locator of the line the \
-information comes from exactly as written, and end each point with its locator. If the material has no \
-locators, use ""."""
+information comes from exactly as written, and end each point with exactly one locator (never a list of \
+locators). If the material has no locators, use ""."""
 
 OUTLINE_PROMPT = f"""You turn lecture material into study notes. {GROUNDING}
-Return:
-- summary: one paragraph of 4-6 sentences.
+The material has already been divided into chapters where its topic changes; they are listed with \
+their id and where each starts and ends. Return:
+- executive_summary: 2-3 sentences: what the material covers and why it matters, for someone deciding \
+whether to study it.
+- summary: one overview paragraph of 4-6 sentences.
+- detailed_summary: 3-6 entries, one per major concept, in order: concept is its name, text explains it \
+in 2-4 sentences (what it is, how it works, why it matters), loc is the one locator where it is explained.
 - topics: 3-8 short topic names in order.
-- sections: the chapters of the material in order (3-8). loc is where the chapter starts, end_loc where \
-it ends, summary is one sentence, points are 2-4 short key points each ending with a locator.
+- chapters: one entry per listed chapter, using its id: a short title (at most 8 words) naming what the \
+chapter is about, a 2-3 sentence summary, and 2-4 key points each ending with a locator.
 - key_takeaways: 3-6 key points a student must remember.
 - prerequisites: prior knowledge assumed (may be empty).
 - difficulty, difficulty_reason (one sentence), study_minutes (to learn it properly)."""
@@ -181,11 +209,28 @@ a one-sentence definition of at most 20 words.
 - relations: 10-20 links for a knowledge graph between terms from your concepts and glossary; relation \
 is one of: {", ".join(RELATIONS)}."""
 
-QUIZ_PROMPT = f"""You write multiple-choice questions that test understanding of lecture material. {GROUNDING}
-Write 8 questions: about 3 remember, 3 understand, 2 apply (a new scenario that uses a concept). Each has \
-exactly 4 options (plain text, without "A)" labels), one correct; answer is the letter of the correct \
-option, where the first option is A. Wrong options must be plausible. concept is the concept tested. \
-explanation says why the correct option is right and ends with a locator."""
+QUIZ_PROMPT = f"""You write quiz questions that test understanding of lecture material. {GROUNDING}
+Write 12 questions of these types (qtype):
+- 3 mcq: 4 options, one correct.
+- 2 true_false: a statement to judge; options ["True", "False"]; answer "True" or "False". Make about half false.
+- 2 fill_blank: a sentence from the material with the key term replaced by _____; options []; answer is the \
+missing word or phrase exactly as the material writes it.
+- 1 short_answer: ask the student to explain something in one or two sentences; options []; answer is a \
+model answer of 1-3 sentences.
+- 2 scenario: describe a short realistic situation and ask which concept applies or what happens; 4 options.
+- 1 conceptual: which statement best describes a concept, or why something is true; 4 options.
+- 1 application: ask how to use a concept to solve a small problem; 4 options.
+For questions with 4 options: plain text options without "A)" labels, wrong options plausible, answer is the \
+letter of the correct option (the first option is A).
+bloom is the cognitive level tested (remember, understand, apply, analyze, evaluate or create). difficulty \
+is easy, medium, hard or expert; include some of each. concept is the concept tested. explanation says why the \
+answer is right and ends with a locator."""
+
+CARDS_PROMPT = f"""You write flashcards for spaced repetition from lecture material. {GROUNDING}
+Write 12 cards at five cognitive levels (bloom): 3 remember (a term or fact), 3 understand (explain why or \
+how), 2 apply (use a concept in a small example), 2 analyze (how two concepts relate or differ), 2 evaluate \
+(judge when one approach is better than another). front is a question; back is a short answer of 1-3 \
+sentences that ends with the locator it comes from. concept is the concept the card is about."""
 
 PART_PROMPT = f"""You summarise one part of a longer lecture. {GROUNDING}
 Return a short title, a 2-3 sentence summary, 3-6 key points each ending with a locator, and the \
@@ -217,30 +262,19 @@ def _condense(engine: str, title: str, segments: list[dict]) -> str:
     return "\n".join(notes)
 
 
-_OPTION_LABEL = re.compile(r"^\s*(?:\(?[A-Da-d][).:]|[A-Da-d]\s*[-–])\s+")
-
-
 def _is_echo(text: str) -> bool:
     """True when the "content" is really the prompt's own wording (a small-model failure mode)."""
     body = re.sub(r"\[[^\]]*\]", "", text).strip(" .").lower()
-    prompts = (OUTLINE_PROMPT + CONCEPTS_PROMPT + QUIZ_PROMPT).lower()
+    prompts = (OUTLINE_PROMPT + CONCEPTS_PROMPT + QUIZ_PROMPT + CARDS_PROMPT).lower()
     return len(body) >= 8 and body in prompts or body in {"chapter title", "title", "summary", "point", "key point"}
 
 
-def _check_answer(options: list[str], explanation: str, chosen: int) -> int:
-    """Trust the explanation over the letter when it clearly describes a different option."""
-    why = offline.stems(explanation)
-    overlap = [len(why & offline.stems(o)) for o in options]
-    best = max(range(len(options)), key=lambda i: overlap[i])
-    if best != chosen and overlap[best] >= 3 and overlap[best] >= overlap[chosen] + 2:
-        return best
-    return chosen
+def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, quiz: list[dict], cards: list[dict],
+            skeleton: list[dict], structure: dict) -> tuple[dict, list[dict], list[dict], dict]:
+    """Make model output safe to use: real locators, consistent terms, the material's own chapters,
+    valid questions of every type, valid flashcards.
 
-
-def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, quiz: list[dict]) -> tuple[dict, list[dict], dict]:
-    """Make model output safe to use: real locators, consistent terms, valid questions.
-
-    Returns (analysis, quiz, repairs) where repairs counts what had to be corrected.
+    Returns (analysis, quiz, cards, repairs) where repairs counts what had to be corrected.
     """
     repairs = {"locators_replaced": 0, "locators_added": 0, "answers_corrected": 0, "questions_dropped": 0,
                "echoes_removed": 0, "topped_up": []}
@@ -268,7 +302,12 @@ def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, qui
         return ""
 
     def fix_point(text: str) -> str:
-        """Points end with a locator; replace an invented one with the passage it came from."""
+        """Points end with a locator; replace an invented one with the passage it came from. A locator the
+        model put at the start ("[2:15] Loss functions…") moves to the end."""
+        text = _LOC_LIST.sub("", text)
+        lead = re.match(r"^\s*(\[[^\]]+\])\s*", text)
+        if lead and not re.search(r"\[[^\]]+\]\s*$", text):
+            text = f"{text[lead.end():]} {lead.group(1)}"
         m = re.search(r"\s*(\[[^\]]+\])\s*$", text)
         body = text[: m.start()] if m else text
         loc = fix_loc(m.group(1) if m else "", body)
@@ -282,7 +321,7 @@ def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, qui
             clean.append({"term": term, "definition": c["definition"].strip(),
                           "loc": fix_loc(c["loc"], f"{term} {c['definition']}"),
                           "importance": max(1, min(5, int(c.get("importance") or 3)))})
-    fallback = offline.study_pack(title, segments)
+    fallback = offline.study_pack(title, segments, structure)
     if len(clean) < 4:  # a small model can under-deliver; top up with the extractive engine
         repairs["topped_up"].append("concepts")
         clean += [c for c in fallback["analysis"]["concepts"] if c["term"].lower() not in seen][: 8 - len(clean)]
@@ -306,81 +345,132 @@ def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, qui
             if (r["source"].lower(), r["target"].lower()) not in pairs and (r["target"].lower(), r["source"].lower()) not in pairs:
                 relations.append(r)
 
-    sections = [{"title": s["title"].strip(),
-                 "loc": fix_loc(s["loc"], s["title"] + " " + s["summary"]),
-                 "end_loc": fix_loc(s.get("end_loc", ""), " ".join(s["points"][-1:]) or s["summary"]),
-                 "summary": s["summary"].strip() if real(s["summary"]) else "",
-                 "points": [fix_point(p) for p in s["points"] if real(p)]}
-                for s in outline.get("sections", []) if real(s["title"])]
-    if len(sections) < 2:
-        repairs["topped_up"].append("chapters")
-        sections = fallback["analysis"]["sections"]
+    # Chapters: the material's own, titled and summarised by the model where it did so soundly.
+    written = {c["id"]: c for c in outline.get("chapters", []) if c.get("id")}
+    offline_chapters = {s["id"]: s for s in fallback["analysis"]["sections"]}
+    sections, missing = [], 0
+    for ch in skeleton:
+        w = written.get(ch["id"])
+        base = offline_chapters.get(ch["id"], {})
+        if w and real(w.get("title", "")):
+            points = [fix_point(p) for p in w.get("points", []) if real(p)]
+            sections.append({**_span(ch), "title": w["title"].strip(),
+                             "summary": w["summary"].strip() if real(w.get("summary", "")) else base.get("summary", ""),
+                             "points": points or base.get("points", [])})
+        else:
+            missing += 1
+            sections.append({**_span(ch), "title": base.get("title", ch["title"]), "summary": base.get("summary", ""),
+                             "points": base.get("points", [])})
+    if missing:
+        repairs["topped_up"].append(f"chapters: {missing} of {len(skeleton)}")
 
-    summary = outline["summary"].strip()
+    summary = outline.get("summary", "").strip()
     if not real(summary) or len(summary.split()) < 25:
         repairs["topped_up"].append("summary")
         summary = fallback["analysis"]["summary"]
-    points = [fix_point(t) for t in outline["key_takeaways"] if real(t) and len(t.split()) >= 4]
+    executive = outline.get("executive_summary", "").strip()
+    if not real(executive) or len(executive.split()) < 10:
+        repairs["topped_up"].append("executive_summary")
+        executive = fallback["analysis"]["executive_summary"]
+    detailed = [{"concept": d["concept"].strip(),
+                 "text": fix_point(f"{_LOC_LIST.sub('', d['text']).strip()} {d.get('loc', '')}".strip())}
+                for d in outline.get("detailed_summary", [])
+                if real(d.get("text", "")) and len(d["text"].split()) >= 12 and d.get("concept", "").strip()]
+    if len(detailed) < 2:
+        repairs["topped_up"].append("detailed_summary")
+        detailed = fallback["analysis"]["detailed_summary"]
+    points = [fix_point(t) for t in outline.get("key_takeaways", []) if real(t) and len(t.split()) >= 4]
     if not points:
         repairs["topped_up"].append("key_points")
         points = fallback["analysis"]["key_takeaways"]
 
     analysis = {
-        "summary": summary,
-        "topics": [t for t in outline["topics"] if real(t)] or [s["title"] for s in sections],
+        "executive_summary": executive, "summary": summary, "detailed_summary": detailed,
+        "topics": [t for t in outline.get("topics", []) if real(t)] or [s["title"] for s in sections],
         "concepts": clean, "sections": sections,
         "key_takeaways": points,
-        "prerequisites": [p for p in outline["prerequisites"] if real(p)],
-        "difficulty": outline["difficulty"], "difficulty_reason": outline["difficulty_reason"],
+        "prerequisites": [p for p in outline.get("prerequisites", []) if real(p)],
+        "difficulty": outline.get("difficulty") or fallback["analysis"]["difficulty"],
+        "difficulty_reason": outline.get("difficulty_reason") or fallback["analysis"]["difficulty_reason"],
         "study_minutes": max(5, min(600, int(outline.get("study_minutes") or fallback["analysis"]["study_minutes"]))),
         "glossary": sorted(glossary.values(), key=lambda g: g["term"].lower()),
         "relations": relations,
     }
 
-    valid = []
-    for q in quiz:
-        options = [_OPTION_LABEL.sub("", o).strip() for o in q["options"] if o.strip()]
-        if len(options) != 4 or len({o.lower() for o in options}) != 4 or q.get("answer") not in ("A", "B", "C", "D"):
-            repairs["questions_dropped"] += 1
-            continue
-        chosen = "ABCD".index(q["answer"])
-        answer = _check_answer(options, q["explanation"], chosen)
-        repairs["answers_corrected"] += answer != chosen
-        # Small models put the right answer in the same position most of the time; shuffle with a seed
-        # derived from the question so the order is still reproducible.
-        order = list(range(4))
-        random.Random(q["question"]).shuffle(order)
-        valid.append({"concept": q["concept"], "bloom": q["bloom"], "question": q["question"].strip(),
-                      "options": [options[i] for i in order], "answer_index": order.index(answer),
-                      "explanation": fix_point(q["explanation"])})
+    material = " ".join(s["text"] for s in segments)
+    valid = practice.repair_questions(quiz, material, fix_point, repairs)
     if len(valid) < 4:
         repairs["topped_up"].append("quiz")
         valid += [q for q in fallback["quiz"] if q["bloom"] != "analyze"][: 8 - len(valid)]
-    return analysis, valid, repairs
+    valid = practice.top_up(valid, fallback["quiz"], "qtype", practice.QTYPES, repairs, "question types")
+    good_cards = practice.repair_cards(cards, fix_point, repairs)
+    if len(good_cards) < 4:
+        repairs["topped_up"].append("flashcards")
+        good_cards = fallback["flashcards"]
+    else:
+        good_cards = practice.top_up(good_cards, fallback["flashcards"], "bloom", practice.CARD_BLOOM, repairs, "card levels")
+    return analysis, valid, good_cards, repairs
 
 
-def study_pack(title: str, segments: list[dict]):
+_LOC_LIST = re.compile(r"\s*\[[^\]]*,[^\]]*\]")   # "[0:00, 0:22]": a list where one locator belongs
+
+
+def _span(ch: dict) -> dict:
+    return {k: ch.get(k) for k in ("id", "loc", "end_loc", "start", "end", "page_start", "page_end")}
+
+
+def _chapter_list(skeleton: list[dict]) -> str:
+    lines = []
+    for ch in skeleton:
+        span = f"{ch['loc']} to {ch['end_loc']}" if ch["end_loc"] and ch["end_loc"] != ch["loc"] else ch["loc"]
+        hint = f" (keywords: {', '.join(ch['keywords'][:5])})" if ch.get("keywords") else ""
+        lines.append(f"- {ch['id']}: {span}{hint}")
+    return "Chapters (use these ids, in this order):\n" + "\n".join(lines)
+
+
+def study_pack(title: str, segments: list[dict], structure: dict | None = None):
     started = time.time()
+    if not (structure or {}).get("sections"):
+        from . import chunking
+        structure = chunking.analyse(segments, "")[1]
+    skeleton = chaptering.skeleton(structure, segments)
 
     def model(engine):
         words = sum(len(s["text"].split()) for s in segments)
         material = _condense(engine, title, segments) if words > LONG_MATERIAL_WORDS else render_material(segments)
         user = f"Title: {title}\n\n<material>\n{material}\n</material>"
-        outline = _complete(engine, OUTLINE_PROMPT, user, schema=OUTLINE_SCHEMA, max_tokens=4096)
-        concepts = _complete(engine, CONCEPTS_PROMPT, user, schema=CONCEPTS_SCHEMA, max_tokens=6144)
+        failed = {}
+
+        def call(name, system, prompt, schema, max_tokens):
+            """One part of the kit. A failed part is filled in by the offline engine; the others are kept."""
+            try:
+                return _complete(engine, system, prompt, schema=schema, max_tokens=max_tokens)
+            except AIError as exc:
+                failed[name] = str(exc)[:200]
+                log.warning("study_pack %s: the model failed, that part comes from the offline engine: %s", name, exc)
+                return {}
+
+        outline = call("outline", OUTLINE_PROMPT, f"{_chapter_list(skeleton)}\n\n{user}",
+                       outline_schema([c["id"] for c in skeleton]), 4096)
+        concepts = call("concepts", CONCEPTS_PROMPT, user, CONCEPTS_SCHEMA, 6144)
+        if not outline and not concepts:
+            raise AIError(f"the model produced nothing usable: {failed}")
         terms = ", ".join(c["term"] for c in concepts.get("concepts", []))
-        quiz = _complete(engine, QUIZ_PROMPT, f"Concepts to test: {terms}\n\n{user}", schema=QUIZ_SCHEMA,
-                         max_tokens=4096)["quiz"]
-        analysis, quiz, repairs = _repair(title, segments, outline, concepts, quiz)
+        quiz = call("quiz", QUIZ_PROMPT, f"Concepts to test: {terms}\n\n{user}", QUIZ_SCHEMA, 6144).get("quiz", [])
+        cards = call("cards", CARDS_PROMPT, f"Concepts: {terms}\n\n{user}", CARDS_SCHEMA, 4096).get("cards", [])
+        analysis, quiz, cards, repairs = _repair(title, segments, outline, concepts, quiz, cards, skeleton, structure)
+        if failed:
+            repairs["model_failures"] = failed
         label = f"local AI ({models.llm().name})"
-        pack = offline.finish_pack(title, analysis, quiz, label)
+        pack = offline.finish_pack(title, analysis, quiz, label, cards=cards, segments=segments, skeleton=skeleton)
         pack["repairs"] = repairs
         return pack
 
-    pack, engine = _with_fallback("study_pack", model, lambda: offline.study_pack(title, segments))
+    pack, engine = _with_fallback("study_pack", model, lambda: offline.study_pack(title, segments, structure))
     input_hash = hashlib.sha256(json.dumps(segments, sort_keys=True).encode()).hexdigest()
     pack["provenance"] = provenance(engine, input_sha256=input_hash, seconds=round(time.time() - started, 1),
                                     words=sum(len(s["text"].split()) for s in segments),
+                                    chapters_from=structure.get("segmentation"),
                                     repairs=pack.pop("repairs", None))
     return pack, engine
 
@@ -450,3 +540,16 @@ def learning_report(stats: dict):
                          schema=REPORT_SCHEMA, max_tokens=1024)
 
     return _with_fallback("report", model, lambda: offline.learning_report(stats))
+
+
+def grade_answer(question: str, model_answer: str, response: str):
+    """A typed short answer, graded 0-100 against the model answer (correct at 60 or more)."""
+    def model(engine):
+        prompt = (f"Question: {question}\nModel answer: {model_answer}\n\nStudent's answer:\n{response}\n\n"
+                  "Grade the student's answer from 0 to 100 for how much of the model answer's meaning it gets "
+                  "right; wording doesn't matter, wrong statements cost points. strengths and gaps are short "
+                  "phrases. feedback is 1-2 specific sentences. model_answer repeats the model answer.")
+        return _complete(engine, "You are a fair tutor marking a short answer.", prompt, schema=EXPLANATION_SCHEMA,
+                         max_tokens=600)
+
+    return _with_fallback("grade", model, lambda: offline.evaluate_explanation("", model_answer, "", response))

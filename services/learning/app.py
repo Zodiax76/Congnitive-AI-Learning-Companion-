@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from companion import ai, exports, ingest, learning, offline, youtube
+from companion import ai, exports, ingest, learning, offline, practice, youtube
 from platform_core import audit, auth, crypto, db, http, queue, storage
 from platform_core.service import client_ip, create_app
 
@@ -192,13 +192,20 @@ def get_lesson(lesson_id: int, user: auth.User = Depends(auth.current_user)):
         acc = Access(conn)
         lesson = acc.load(lesson_id, user.id)
         row = _summary_row(conn, acc, lesson, user.id, _names({lesson["owner_id"]}))
-        questions = db.all_(conn, "SELECT id, concept, question, options, bloom FROM quiz_questions WHERE lesson_id=?", lesson_id)
+        questions = db.all_(conn, """SELECT id, concept, question, options, bloom, qtype, difficulty, chapter_id, loc
+                                     FROM quiz_questions WHERE lesson_id=?""", lesson_id)
         mastery = learning.concept_mastery(conn, user.id, lesson_id) if lesson["status"] == "ready" else {}
         cards = db.one(conn, "SELECT COUNT(*) AS n FROM flashcards WHERE lesson_id=?", lesson_id)["n"]
+        card_chapters = {r["chapter_id"]: r["n"] for r in db.all_(conn, """SELECT chapter_id, COUNT(*) AS n FROM flashcards
+                                                                       WHERE lesson_id=? GROUP BY chapter_id""", lesson_id)}
     for q in questions:
         q["options"] = json.loads(q["options"])
+    analysis = db.loads(lesson["analysis"], {})
+    for ch in analysis.get("sections", []):   # what practice each chapter links to
+        ch["question_count"] = sum(1 for q in questions if q["chapter_id"] == ch.get("id"))
+        ch["card_count"] = card_chapters.get(ch.get("id"), 0)
     return {**row, "source_ref": lesson["source_ref"] if lesson["source_type"] == "youtube" else "",
-            "segments": db.loads(lesson["segments"], []), "analysis": db.loads(lesson["analysis"], {}),
+            "segments": db.loads(lesson["segments"], []), "analysis": analysis,
             "notes_md": lesson["notes_md"], "quiz": questions, "flashcard_count": cards,
             "concept_mastery": list(mastery.values()), "provenance": db.loads(lesson["provenance"], {}),
             "source_sha256": lesson["source_sha256"], "source_meta": db.loads(lesson["source_meta"], {}),
@@ -283,7 +290,8 @@ def build_report(conn, lesson: dict, user: auth.User) -> dict:
     reviewed = db.one(conn, """SELECT COUNT(*) AS n FROM card_reviews r JOIN flashcards f ON f.id=r.card_id
                                WHERE r.user_id=? AND f.lesson_id=?""", user.id, lesson["id"])["n"]
     explained = db.one(conn, "SELECT COUNT(*) AS n FROM explanations WHERE user_id=? AND lesson_id=?", user.id, lesson["id"])["n"]
-    quiz = db.all_(conn, "SELECT question, options, answer_index, explanation, bloom FROM quiz_questions WHERE lesson_id=?", lesson["id"])
+    quiz = db.all_(conn, """SELECT question, options, answer_index, explanation, bloom, qtype, difficulty, answer_text
+                          FROM quiz_questions WHERE lesson_id=?""", lesson["id"])
     for q in quiz:
         q["options"] = json.loads(q["options"])
     source = {"youtube": f"https://youtu.be/{lesson['source_ref']}", "sample": "bundled sample lecture"}.get(
@@ -389,7 +397,8 @@ def lesson_media(lesson_id: int, range: str | None = Header(default=None), user:
 # ================================================================ practice & review
 
 class AttemptIn(BaseModel):
-    chosen: int = Field(ge=0, le=10)
+    chosen: int | None = Field(default=None, ge=0, le=10)       # choice questions: the option picked
+    answer: str | None = Field(default=None, max_length=3000)   # typed questions: what was written
 
 
 @app.post("/api/quiz/{question_id}/attempt")
@@ -399,22 +408,45 @@ def attempt(question_id: int, body: AttemptIn, user: auth.User = Depends(auth.re
         if not q:
             raise HTTPException(404, "Question not found")
         Access(conn).load(q["lesson_id"], user.id)
-        correct = int(body.chosen == q["answer_index"])
-        db.insert(conn, "INSERT INTO quiz_attempts (user_id, question_id, chosen, correct, created_at) VALUES (?,?,?,?,?)",
-                  user.id, question_id, body.chosen, correct, db.now())
-    return {"correct": bool(correct), "answer_index": q["answer_index"], "explanation": q["explanation"]}
+    result = {"answer_index": q["answer_index"], "answer_text": q["answer_text"], "explanation": q["explanation"]}
+    if q["qtype"] in practice.TEXT:
+        if not (body.answer or "").strip():
+            raise HTTPException(400, "Write an answer first")
+        if q["qtype"] == "fill_blank":
+            ok, score = practice.grade_blank(body.answer, q["answer_text"], json.loads(q["accept"] or "[]"))
+        else:  # short answer: graded against the model answer (local model, or word coverage offline)
+            graded, engine = ai.grade_answer(q["question"], q["answer_text"], body.answer)
+            score = max(0, min(100, int(graded["score"])))
+            ok = score >= 60
+            result.update(feedback=graded.get("feedback", ""), strengths=graded.get("strengths", []),
+                          gaps=graded.get("gaps", []), engine=engine)
+        chosen, response = -1, crypto.encrypt_text(body.answer.strip())
+    else:
+        if body.chosen is None:
+            raise HTTPException(400, "Choose an option first")
+        chosen, response = body.chosen, ""
+        ok = body.chosen == q["answer_index"]
+        score = 100 if ok else 0
+    with db.connect(DB) as conn:
+        db.insert(conn, """INSERT INTO quiz_attempts (user_id, question_id, chosen, correct, created_at, response, score)
+                           VALUES (?,?,?,?,?,?,?)""", user.id, question_id, chosen, int(ok), db.now(), response, score)
+    return {**result, "correct": bool(ok), "score": score}
 
 
 @app.get("/api/lessons/{lesson_id}/cards")
-def due_cards(lesson_id: int, user: auth.User = Depends(auth.current_user)):
-    """Cards due now: new cards plus reviews whose interval has elapsed, most overdue first."""
+def due_cards(lesson_id: int, chapter: str | None = None, bloom: str | None = None,
+              user: auth.User = Depends(auth.current_user)):
+    """Cards due now: new cards plus reviews whose interval has elapsed, most overdue first.
+    Optionally only one chapter's cards, or one cognitive level's."""
     with db.connect(DB) as conn:
         Access(conn).load(lesson_id, user.id)
-        cards = db.all_(conn, """
-            SELECT f.id, f.concept, f.front, f.back, r.due_at, r.reps, r.interval_days FROM flashcards f
-            LEFT JOIN card_reviews r ON r.card_id = f.id AND r.user_id = ?
+        cards = db.all_(conn, f"""
+            SELECT f.id, f.concept, f.front, f.back, f.bloom, f.chapter_id, f.loc, r.due_at, r.reps, r.interval_days
+            FROM flashcards f LEFT JOIN card_reviews r ON r.card_id = f.id AND r.user_id = ?
             WHERE f.lesson_id = ? AND (r.due_at IS NULL OR r.due_at <= ?)
-            ORDER BY COALESCE(r.due_at, 0), f.id""", user.id, lesson_id, db.now())
+            {'AND f.chapter_id = ?' if chapter else ''} {'AND f.bloom = ?' if bloom else ''}
+            ORDER BY COALESCE(r.due_at, 0), f.id""", user.id, lesson_id, db.now(),
+                        *([chapter] if chapter else []), *([bloom] if bloom else []))
         total = db.one(conn, "SELECT COUNT(*) AS n FROM flashcards WHERE lesson_id=?", lesson_id)["n"]
         next_due = db.one(conn, """SELECT MIN(r.due_at) AS t FROM card_reviews r JOIN flashcards f ON f.id=r.card_id
                                    WHERE r.user_id=? AND f.lesson_id=? AND r.due_at > ?""", user.id, lesson_id, db.now())["t"]
