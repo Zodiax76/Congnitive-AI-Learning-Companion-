@@ -66,7 +66,10 @@ class Reporter:
 def _summary(kind: str, segments: list[dict], details: dict) -> str:
     if kind == "pdf":
         ocr = details.get("ocr_pages") or []
-        return f"{len(segments)} paragraphs from {details.get('text_pages', 0) + len(ocr)} pages" + (f", {len(ocr)} by OCR" if ocr else "")
+        st = details.get("structure") or {}
+        found = [f"{st[k]} {k if st[k] != 1 else k[:-1]}" for k in ("headings", "tables", "figures") if st.get(k)]
+        return (f"{len(segments)} blocks from {details.get('text_pages', 0) + len(ocr)} pages" + (f", {len(ocr)} by OCR" if ocr else "")
+                + (f" ({', '.join(found)})" if found else ""))
     source = details.get("transcript_source")
     return f"{len(segments)} segments" + (f" from {source}" if source else "")
 

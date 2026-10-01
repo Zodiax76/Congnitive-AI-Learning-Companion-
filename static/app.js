@@ -548,6 +548,7 @@ function sourceDetails(L, open = false) {
     add("Text", m.text_pages !== undefined && `${m.text_pages} page${m.text_pages === 1 ? "" : "s"} with a text layer` +
       (ocr.length ? `, ${ocr.length} scanned page${ocr.length === 1 ? "" : "s"} read with OCR (${Math.round((m.ocr_confidence || 0) * 100)}% confidence)` : ""));
     add("Size", m.size_bytes && bytes(m.size_bytes));
+    documentRows(m.structure, add);
   } else {
     add("File", m.filename && esc(m.filename));
     add("Words", m.words);
@@ -577,17 +578,53 @@ function speechRows(m, add) {
 
 const speakerName = (s) => s.speaker || "Another speaker";
 
+// Phase 4: what the PDF's layout was read as, its headings as a contents list, and the furniture removed.
+function documentRows(st, add) {
+  if (!st) return;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const parts = [[st.headings, "heading", "headings"], [st.paragraphs, "paragraph", "paragraphs"], [st.lists, "list", "lists"],
+    [st.tables, "table", "tables"], [st.figures, "figure", "figures"], [st.references, "reference", "references"]]
+    .filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many));
+  add("Structure", parts.length && esc(parts.join(" · ")) + (st.two_column_pages?.length
+    ? `<div class="small muted">Read column by column on ${plural(st.two_column_pages.length, "two-column page", "two-column pages")}</div>` : ""));
+  const heads = (st.outline || []).filter((h) => h.level <= 3);
+  add("Contents", heads.length && heads.map((h) => `<div class="toc-${Math.min(h.level, 3)}"><span class="ts" data-page="${+h.page}">p. ${+h.page}</span> ${esc(h.title)}</div>`).join(""));
+  const r = st.removed || {};
+  const gone = [[r.page_numbers, "page number", "page numbers"], [r.headers, "running header", "running headers"],
+    [r.footers, "running footer", "running footers"]].filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many));
+  if (gone.length) add("Left out", `${esc(gone.join(", "))}<div class="small muted">So they don't turn up in search, notes or quizzes</div>`);
+}
+
+// One PDF block, drawn as what it is. Lessons from before Phase 4 have no kind and are paragraphs.
+function blockHtml(s) {
+  switch (s.kind) {
+    case "heading": return `<div class="doc-h doc-h${Math.min(s.level || 3, 4)}">${esc(s.text)}</div>`;
+    case "list": return `<ul class="para">${(s.items || [s.text]).map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`;
+    case "table": {
+      const rows = s.rows || [];
+      return `<div class="para doc-table">${s.caption ? `<div class="doc-caption">${esc(s.caption)}</div>` : ""}<div class="table-scroll"><table>${rows.map((r, n) =>
+        `<tr>${r.map((c) => n === 0 ? `<th>${esc(c)}</th>` : `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table></div></div>`;
+    }
+    case "figure": return `<div class="para doc-figure"><span class="badge" title="${s.image_bbox ? "An image on this page" : "A drawing on this page"}">Figure</span> ${esc(s.text).replace(/\n/g, "<br>")}</div>`;
+    case "caption": return `<div class="para doc-caption">${esc(s.text)}</div>`;
+    case "reference": return `<p class="para doc-ref">${esc(s.text)}</p>`;
+    default: return `<p class="para">${esc(s.text)}</p>`;
+  }
+}
+
 function transcriptHtml(L) {
   if (L.source_type === "pdf") {
     const pages = new Map();
     for (const s of L.segments) { if (!pages.has(s.page)) pages.set(s.page, []); pages.get(s.page).push(s); }
-    return `<p class="small muted">${L.segments.length} paragraphs from ${pages.size} page${pages.size === 1 ? "" : "s"}. Click a page number to open it.</p>` +
+    const label = L.segments.some((s) => s.kind) ? "blocks" : "paragraphs";
+    return `<p class="small muted">${L.segments.length} ${label} from ${pages.size} page${pages.size === 1 ? "" : "s"}. Click a page number to open it.</p>` +
       [...pages].map(([page, segs]) => {
         const ocr = segs.filter((s) => s.method === "ocr");
         const conf = ocr.length ? Math.round(ocr.reduce((a, s) => a + (s.confidence || 0), 0) / ocr.length * 100) : 0;
-        return `<div class="page-group"><div class="page-head"><span class="ts" data-page="${page}">p. ${page}</span>
+        const printed = segs[0].page_label && segs[0].page_label !== String(page) ? `<span class="small muted" title="The page number printed on the page">printed ${esc(segs[0].page_label)}</span>` : "";
+        return `<div class="page-group"><div class="page-head"><span class="ts" data-page="${page}">p. ${page}</span>${printed}
             ${ocr.length ? `<span class="badge ocr" title="This page is a scanned image; its text was read with OCR">OCR ${conf}%</span>` : ""}</div>
-          ${segs.map((s) => `<p class="para">${esc(s.text)}</p>`).join("")}</div>`;
+          ${segs.map(blockHtml).join("")}</div>`;
       }).join("");
   }
   const topics = (L.source_meta?.speech?.outline || []).slice();

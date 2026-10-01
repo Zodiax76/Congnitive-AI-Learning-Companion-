@@ -2,8 +2,9 @@
 
 A segment is {"text": str, "start": seconds | None, "page": int | None, ...}. Every later stage
 cites segments by their locator, so a note or chat answer can point back to "[12:30]" in a video
-or "[p. 4]" in a PDF. Media segments also carry "end"; PDF segments carry "block" (paragraph on
-the page), "bbox" (its position) and "method" ("text" or "ocr").
+or "[p. 4]" in a PDF. Media segments also carry "end"; PDF segments carry "block" (its number on
+the page), "bbox" (its position), "method" ("text" or "ocr") and, since Phase 4, "kind" (heading,
+paragraph, list, table, figure, caption or reference) and "heading_path" (see docstruct.py).
 
     validate_file(path, filename) -> (source_type, metadata)   at upload, before anything is queued
     extract_file(path, source_type, progress) -> (segments, details)   in the pipeline worker

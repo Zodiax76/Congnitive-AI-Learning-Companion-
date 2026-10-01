@@ -105,6 +105,16 @@ label { display: block; font-weight: 500; margin-bottom: 4px; font-size: .9rem; 
 .page-group { padding: 6px 6px 2px; border-top: 1px solid var(--border); }
 .page-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .page-group .para { margin: 0 0 8px; }
+.page-group ul.para { padding-left: 1.3em; }
+.doc-h { font-weight: 700; margin: 10px 0 4px; }
+.doc-h1 { font-size: 1.15rem; } .doc-h2 { font-size: 1.05rem; } .doc-h3, .doc-h4 { font-size: .95rem; }
+.doc-caption { color: var(--muted); font-size: .85rem; font-style: italic; margin-bottom: 4px; }
+.table-scroll { overflow-x: auto; }
+.doc-table table { border-collapse: collapse; font-size: .85rem; }
+.doc-table th, .doc-table td { border: 1px solid var(--border); padding: 3px 8px; text-align: left; vertical-align: top; }
+.doc-table th { background: var(--surface-2); }
+.doc-ref { font-size: .82rem; color: var(--muted); padding-left: 1.5em; text-indent: -1.5em; }
+.source-info .toc-2 { padding-left: 1em; } .source-info .toc-3 { padding-left: 2em; }
 .badge.ocr { background: var(--warn-bg); color: var(--warn); }
 .src-icon { font-size: 1.3rem; }
 .meter { height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; }
