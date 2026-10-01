@@ -39,8 +39,11 @@ def _check_queue():
 
 def _check_model():
     status = ai.status()
-    return status["llm_available"], f"{status['model']} via {status['provider']}" if status["llm_available"] else \
-        "local model unavailable: the offline engine is in use"
+    if status["engine"] == "ollama":
+        return True, f"{status['model']} in use"
+    if status["llm_available"]:
+        return True, "installed, but COMPANION_ENGINE=offline is set"
+    return False, "local model unavailable: the offline engine is in use"
 
 
 store.init()
