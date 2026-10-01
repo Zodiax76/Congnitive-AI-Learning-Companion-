@@ -554,6 +554,7 @@ function sourceDetails(L, open = false) {
     add("Words", m.words);
   }
   speechRows(m, add);
+  chunkingRows(m.chunking, add);
   return rows.length ? `<details class="source-info"${open ? " open" : ""}><summary>Source details</summary><dl>${rows.join("")}</dl></details>` : "";
 }
 
@@ -574,6 +575,15 @@ function speechRows(m, add) {
     [n.cues_removed, "sound cue", "sound cues"], [n.timestamps_repaired, "timestamp", "timestamps"]]
     .filter(([v]) => v > 0).map(([v, one, many]) => `${v} ${v === 1 ? one : many}`);
   if (fixes.length) add("Cleaned", `Removed or repaired: ${fixes.join(", ")}`);
+}
+
+// Phase 4: how the lesson was cut into search passages (semantic chunking).
+function chunkingRows(c, add) {
+  if (!c || !c.chunks) return;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  add("Search passages", esc(plural(c.chunks, "passage", "passages") + (c.chapters ? ` in ${plural(c.chapters, "chapter", "chapters")}` : "")
+    + ` · about ${c.median_words} words each`)
+    + `<div class="small muted">Each stays within one section (and one page of a PDF), is cut where the vocabulary changes, and carries its chapter and topic for search</div>`);
 }
 
 const speakerName = (s) => s.speaker || "Another speaker";

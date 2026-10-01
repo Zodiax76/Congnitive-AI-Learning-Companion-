@@ -1,8 +1,9 @@
 """RAG engine: the only owner of the vector database.
 
-index   chunk a lecture (~120-word passages that keep their timestamps or page; a passage never
-        spans two pages), embed each with the
-        local embedding model, store them in the vector DB.
+index   chunk a lecture semantically (companion/chunking.py: by heading or topic section, cut where
+        the vocabulary changes, never across two pages), attach each passage's metadata (document,
+        lecture, chapter, page, timestamps, source type, topic), embed each passage under its section
+        path with the local embedding model, and store passage, metadata and vector in the vector DB.
 search  rank passages for a question by a blend of meaning (cosine similarity of embeddings) and
         wording (BM25), so both paraphrases and exact terms are found. Lessons without stored
         vectors (or with the embedding model down) are searched by wording alone.
@@ -13,7 +14,7 @@ import numpy as np
 from fastapi import Depends
 from pydantic import BaseModel, Field
 
-from companion import offline
+from companion import chunking, offline
 from platform_core import auth, models, vectors
 from platform_core.service import create_app
 
@@ -36,36 +37,47 @@ app = create_app("rag", "Cognitive Companion — RAG engine",
 internal = [Depends(auth.require_service)]
 
 
-def chunks_for(segments: list[dict]) -> list[dict]:
-    return [{"idx": i, "loc": c["loc"], "end_loc": c["end_loc"], "page": c["page"], "text": c["text"]}
-            for i, c in enumerate(offline.build_chunks(offline.build_units(segments)))]
+def chunks_for(segments: list[dict], context: dict | None = None, outline: list[dict] | None = None) -> list[dict]:
+    """The lesson's passages with their metadata (see chunking.META_FIELDS)."""
+    return [{"idx": c["idx"], "loc": c["loc"], "end_loc": c["end_loc"], "page": c["page"], "text": c["text"],
+             **{k: c[k] for k in chunking.META_FIELDS}} for c in chunking.chunk(segments, context, outline)]
 
 
 def _hit(src, passage: dict) -> dict:
     return {"title": src.title, "lesson_id": src.lesson_id, "loc": passage["loc"],
-            "end_loc": passage.get("end_loc") or passage["loc"], "page": passage.get("page"), "text": passage["text"]}
+            "end_loc": passage.get("end_loc") or passage["loc"], "page": passage.get("page"), "text": passage["text"],
+            **{k: passage.get(k) for k in chunking.META_FIELDS}}
+
+
+class IndexContext(BaseModel):
+    document_id: str | None = None
+    source_type: str | None = None
+    outline: list[dict] = Field(default_factory=list)   # source_meta.speech.outline of a timed transcript
 
 
 class IndexIn(BaseModel):
     lesson_id: int
     segments: list[dict]
+    context: IndexContext = Field(default_factory=IndexContext)
 
 
 @app.post("/internal/index", dependencies=internal)
 def index(body: IndexIn):
-    chunks = chunks_for(body.segments)
+    context = {"document_id": body.context.document_id, "lecture_id": body.lesson_id, "source_type": body.context.source_type}
+    chunks = chunks_for(body.segments, context, body.context.outline)
+    shape = chunking.summary(chunks)    # reported even when nothing is embedded: keyword search uses the same passages
     store = vectors.store()
     store.delete(body.lesson_id)
     embedder = models.embedder()
     if not chunks or not embedder.available():
-        return {"indexed": 0, "reason": "no text" if not chunks else "embedding model unavailable"}
+        return {"indexed": 0, "chunking": shape, "reason": "no text" if not chunks else "embedding model unavailable"}
     try:
-        matrix = embedder.embed([c["text"] for c in chunks])
+        matrix = embedder.embed([chunking.embedding_text(c) for c in chunks])
     except models.ModelError as exc:
         log.warning("lesson %s: embedding failed: %s", body.lesson_id, exc)
-        return {"indexed": 0, "reason": str(exc)}
+        return {"indexed": 0, "chunking": shape, "reason": str(exc)}
     store.upsert(body.lesson_id, [{**c, "vector": v} for c, v in zip(chunks, matrix)])
-    return {"indexed": len(chunks), "model": embedder.name, "dimensions": int(matrix.shape[1])}
+    return {"indexed": len(chunks), "chunking": shape, "model": embedder.name, "dimensions": int(matrix.shape[1])}
 
 
 @app.post("/internal/index/{lesson_id}/delete", dependencies=internal)
@@ -97,7 +109,7 @@ def search(body: SearchIn):
                 candidates.append(_hit(src, p))
                 vecs.append(p["vector"])
         else:
-            for c in chunks_for(src.segments):
+            for c in chunks_for(src.segments, {"lecture_id": src.lesson_id}):
                 candidates.append(_hit(src, c))
                 vecs.append(None)
     if not candidates:

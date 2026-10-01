@@ -83,6 +83,9 @@ def main() -> None:
     for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)):  # SIGBREAK: the launcher on Windows
         if sig is not None:
             signal.signal(sig, lambda *_: _stop.set())
+    stale = pipeline.reindex_stale()
+    if stale:
+        log.info("queued %d lesson(s) for re-indexing with chunker version %d", stale, pipeline.chunking.CHUNKER_VERSION)
     log.info("worker %s ready for %s", queue.worker_id(), ", ".join(pipeline.JOB_TYPES))
     idle = 0.5
     while not _stop.is_set():

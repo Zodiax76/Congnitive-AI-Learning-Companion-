@@ -17,7 +17,7 @@ from typing import Callable
 
 from platform_core import config, models
 
-from . import offline
+from . import chunking, offline
 from .ingest import locator
 
 log = logging.getLogger("companion.ai")
@@ -399,11 +399,16 @@ Retriever = Callable[[str, int], list[dict]]  # (question, k) -> [{"title", "loc
 
 def _keyword_retrieve(question: str, sources: list[dict], k: int) -> list[dict]:
     """BM25 over the sources' chunks: the fallback when no semantic retriever is available."""
-    chunks = [{"title": s["title"], **c} for s in sources for c in offline.build_chunks(offline.build_units(s["segments"]))]
+    chunks = [{"title": s["title"], **c} for s in sources for c in chunking.chunk(s["segments"], {"lecture_id": s.get("lesson_id")})]
     if not chunks:
         return []
     top = offline.BM25([c["text"] for c in chunks]).top(question, k)
-    return [{"title": chunks[i]["title"], "loc": chunks[i]["loc"], "text": chunks[i]["text"]} for i in top]
+    return [{"title": chunks[i]["title"], "loc": chunks[i]["loc"], "text": chunks[i]["text"], "topic": chunks[i]["topic"]}
+            for i in top]
+
+
+def _attr(value: str) -> str:
+    return " ".join(str(value).split()).replace('"', "'")[:120]
 
 
 def _chat_material(question: str, sources: list[dict], retrieve: Retriever | None) -> str:
@@ -412,7 +417,9 @@ def _chat_material(question: str, sources: list[dict], retrieve: Retriever | Non
     if len(full) <= FULL_CONTEXT_CHARS:
         return full
     hits = retrieve(question, 8) if retrieve else _keyword_retrieve(question, sources, 8)
-    return "\n\n".join(f'<passage title="{h["title"]}">\n{h["loc"]} {h["text"]}\n</passage>' for h in hits)
+    def topic(hit):   # the section a passage comes from, so the model knows what it is about
+        return f' topic="{_attr(hit["topic"])}"' if hit.get("topic") else ""
+    return "\n\n".join(f'<passage title="{h["title"]}"{topic(h)}>\n{h["loc"]} {h["text"]}\n</passage>' for h in hits)
 
 
 def chat(question: str, sources: list[dict], history: list[dict], retrieve: Retriever | None = None):

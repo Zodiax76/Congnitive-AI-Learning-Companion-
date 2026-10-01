@@ -5,8 +5,10 @@ container deployment (COMPANION_QDRANT_URL). Embedded Qdrant allows one process 
 is why only the RAG service opens it. Fallback "sqlite" keeps vectors in a SQLite table.
 
 Collections are named by vector size, so switching to an embedding model of another size never
-mixes incompatible vectors.
+mixes incompatible vectors. Each passage keeps its chunk metadata (META: document, lecture, chapter,
+page, timestamps, source type, topic …) next to its text.
 """
+import json
 import logging
 import threading
 
@@ -15,6 +17,12 @@ import numpy as np
 from . import config, db
 
 log = logging.getLogger("companion.vectors")
+META = ("document_id", "lecture_id", "chapter_id", "chapter", "page_number", "page_label", "timestamp_start",
+        "timestamp_end", "source_type", "topic", "section_path", "kinds", "speakers", "words")   # = chunking.META_FIELDS
+
+
+def _meta(item: dict) -> dict:
+    return {k: item.get(k) for k in META if item.get(k) is not None}
 
 
 class QdrantStore:
@@ -50,7 +58,7 @@ class QdrantStore:
             name = self._collection(len(items[0]["vector"]), create=True)
             points = [models.PointStruct(id=lesson_id * 100_000 + it["idx"], vector=[float(x) for x in it["vector"]],
                                          payload={"lesson_id": lesson_id, "idx": it["idx"], "loc": it["loc"], "text": it["text"],
-                                                  "end_loc": it.get("end_loc"), "page": it.get("page")})
+                                                  "end_loc": it.get("end_loc"), "page": it.get("page"), **_meta(it)})
                       for it in items]
             self.client.upsert(name, points=points)
 
@@ -101,7 +109,8 @@ class SqliteStore:
         lesson_id INTEGER NOT NULL, idx INTEGER NOT NULL, loc TEXT NOT NULL, text TEXT NOT NULL,
         vector BLOB NOT NULL, PRIMARY KEY (lesson_id, idx))"""
 
-    MIGRATIONS = [("passages", "end_loc", "TEXT"), ("passages", "page", "INTEGER")]
+    MIGRATIONS = [("passages", "end_loc", "TEXT"), ("passages", "page", "INTEGER"),
+                  ("passages", "meta", "TEXT NOT NULL DEFAULT '{}'")]   # chunk metadata, Phase 4
 
     def __init__(self):
         self.path = config.db_path("vectors")
@@ -109,10 +118,10 @@ class SqliteStore:
 
     def upsert(self, lesson_id: int, items: list[dict]) -> None:
         with db.connect(self.path) as conn:
-            conn.executemany("INSERT OR REPLACE INTO passages (lesson_id, idx, loc, text, vector, end_loc, page) "
-                             "VALUES (?,?,?,?,?,?,?)",
+            conn.executemany("INSERT OR REPLACE INTO passages (lesson_id, idx, loc, text, vector, end_loc, page, meta) "
+                             "VALUES (?,?,?,?,?,?,?,?)",
                              [(lesson_id, it["idx"], it["loc"], it["text"], np.asarray(it["vector"], dtype=np.float32).tobytes(),
-                               it.get("end_loc"), it.get("page")) for it in items])
+                               it.get("end_loc"), it.get("page"), json.dumps(_meta(it))) for it in items])
 
     def delete(self, lesson_id: int) -> None:
         with db.connect(self.path) as conn:
@@ -121,7 +130,8 @@ class SqliteStore:
     def passages(self, lesson_id: int) -> list[dict]:
         with db.connect(self.path) as conn:
             rows = db.all_(conn, "SELECT * FROM passages WHERE lesson_id=? ORDER BY idx", lesson_id)
-        return [{**r, "vector": np.frombuffer(r["vector"], dtype=np.float32)} for r in rows]
+        return [{**{k: v for k, v in r.items() if k != "meta"}, **json.loads(r["meta"] or "{}"),
+                 "vector": np.frombuffer(r["vector"], dtype=np.float32)} for r in rows]
 
     def search(self, vector, lesson_ids: list[int], k: int) -> list[dict]:
         q = np.asarray(vector, dtype=np.float32)
@@ -129,8 +139,8 @@ class SqliteStore:
         for lid in lesson_ids:
             for p in self.passages(lid):
                 if len(p["vector"]) == len(q):
-                    hits.append({k2: p[k2] for k2 in ("lesson_id", "idx", "loc", "end_loc", "page", "text")}
-                                | {"score": float(p["vector"] @ q)})
+                    hits.append({k2: p.get(k2) for k2 in ("lesson_id", "idx", "loc", "end_loc", "page", "text", *META)
+                                 if p.get(k2) is not None} | {"score": float(p["vector"] @ q)})
         return sorted(hits, key=lambda h: -h["score"])[:k]
 
     def count(self) -> int:

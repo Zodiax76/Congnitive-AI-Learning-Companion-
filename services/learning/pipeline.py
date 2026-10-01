@@ -1,7 +1,7 @@
 """Processing pipeline: the jobs a worker runs for each lesson.
 
     lesson.ingest   → extract text or transcribe speech          (Whisper, PDF, captions)
-    lesson.index    → chunk + embed into the vector DB            (RAG service)
+    lesson.index    → semantic chunks + metadata, embedded         (RAG service)
     lesson.generate → build the study kit with the local model    (Ollama via the model layer)
 
 Each stage enqueues the next, so a failure is retried from that stage only (a slow
@@ -13,7 +13,7 @@ import logging
 import time
 from pathlib import Path
 
-from companion import ai, ingest, speech, youtube
+from companion import ai, chunking, ingest, speech, youtube
 from platform_core import db, http, queue, storage
 
 from . import store
@@ -115,22 +115,47 @@ def ingest_lesson(payload: dict, progress) -> None:
 
 
 def index_lesson(payload: dict, progress) -> None:
+    """Chunk and embed a lesson. With then_generate False it only rebuilds the index (after an upgrade
+    of the chunker): the lesson keeps its status, study kit and learners' progress throughout."""
     lesson = _lesson(payload["lesson_id"])
-    store.set_status(lesson["id"], "indexing", "Building the search index with the local embedding model")
+    rebuild_only = not payload.get("then_generate", True)
+    if not rebuild_only:
+        store.set_status(lesson["id"], "indexing", "Building the search index with the local embedding model")
     segments = db.loads(lesson["segments"], [])
+    meta = db.loads(lesson["source_meta"], {})
+    context = {"document_id": chunking.document_id(lesson["source_type"], lesson["source_ref"], lesson["source_sha256"],
+                                                   lesson["id"]),
+               "source_type": lesson["source_type"], "outline": (meta.get("speech") or {}).get("outline") or []}
     try:
-        result = http.post_json("rag", "/internal/index", {"lesson_id": lesson["id"], "segments": segments}, timeout=1800)
+        result = http.post_json("rag", "/internal/index", {"lesson_id": lesson["id"], "segments": segments, "context": context},
+                                timeout=1800)
         indexed = result.get("indexed", 0)
     except Exception as exc:  # search falls back to keywords; the study kit doesn't depend on the index
         log.warning("lesson %s: indexing failed, continuing without semantic search: %s", lesson["id"], exc)
-        indexed = 0
+        result, indexed = {}, 0
     with db.connect(store.DB) as conn:
         conn.execute("UPDATE lessons SET indexed_chunks=? WHERE id=?", (indexed, lesson["id"]))
-    progress(f"{indexed} passages indexed")
-    if payload.get("then_generate", True):
+    if result.get("chunking"):   # absent when the RAG service couldn't be reached: the next start retries
+        store.merge_meta(lesson["id"], {"chunking": {**result["chunking"], "document_id": context["document_id"],
+                                                     "indexed_at": db.now()}})
+    progress(f"{indexed} passages indexed" + (f" ({result['chunking']['chunks']} chunks)" if result.get("chunking") else ""))
+    if not rebuild_only:
         queue.enqueue("lesson.generate", {"lesson_id": lesson["id"]}, dedupe_key=f"generate:{lesson['id']}")
-    else:  # re-index only (e.g. after an upgrade): keep the existing study kit and learners' progress
-        store.set_status(lesson["id"], "ready")
+
+
+def reindex_stale() -> int:
+    """Queue a rebuild of every ready lesson whose passages were made by an older chunker (or before
+    chunk metadata existed). Safe to call from every worker at start: duplicates are not queued."""
+    with db.connect(store.DB) as conn:
+        rows = db.all_(conn, "SELECT id, source_meta FROM lessons WHERE status='ready' AND segments NOT IN ('', '[]')")
+    queued = 0
+    for row in rows:
+        version = (db.loads(row["source_meta"], {}).get("chunking") or {}).get("version")
+        if version != chunking.CHUNKER_VERSION:
+            if queue.enqueue("lesson.index", {"lesson_id": row["id"], "then_generate": False},
+                             dedupe_key=f"index:{row['id']}") is not None:
+                queued += 1
+    return queued
 
 
 def generate_lesson(payload: dict, progress) -> None:
