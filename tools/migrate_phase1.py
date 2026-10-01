@@ -54,8 +54,9 @@ def migrate() -> str:
         def rows(table, sql=None):
             return db.all_(old, sql or f"SELECT * FROM {table}") if table in tables else []
 
-        # ---- users service
-        first_id = min((u["id"] for u in rows("users")), default=None)
+        # ---- users service. The first account administers the install, unless it already has users.
+        empty = db.one(users, "SELECT COUNT(*) AS n FROM users")["n"] == 0
+        first_id = min((u["id"] for u in rows("users")), default=None) if empty else None
         for u in rows("users"):
             stored = f"pbkdf2_sha256$200000${u['salt']}${u['password_hash']}"  # the POC's PBKDF2 parameters
             roles = ["admin"] if u["id"] == first_id else ["learner"]
