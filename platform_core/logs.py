@@ -16,6 +16,8 @@ from . import config
 
 request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 user_id_var: ContextVar[int | None] = ContextVar("user_id", default=None)
+# The service handling the current request (several apps share one process in tests and tools).
+service_var: ContextVar[str | None] = ContextVar("service", default=None)
 
 SERVICE = {"name": "unknown"}
 _STANDARD = set(vars(logging.LogRecord("", 0, "", 0, "", (), None))) | {"message", "asctime"}
@@ -24,7 +26,7 @@ _STANDARD = set(vars(logging.LogRecord("", 0, "", 0, "", (), None))) | {"message
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         entry = {
-            "ts": round(record.created, 3), "level": record.levelname, "service": SERVICE["name"],
+            "ts": round(record.created, 3), "level": record.levelname, "service": service_var.get() or SERVICE["name"],
             "logger": record.name, "msg": record.getMessage(),
             "request_id": request_id_var.get(), "user_id": user_id_var.get(),
         }
@@ -37,7 +39,7 @@ class JsonFormatter(logging.Formatter):
 class ConsoleFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         rid = request_id_var.get()
-        base = f"{time.strftime('%H:%M:%S')} {record.levelname[:4]} [{SERVICE['name']}] {record.getMessage()}"
+        base = f"{time.strftime('%H:%M:%S')} {record.levelname[:4]} [{service_var.get() or SERVICE['name']}] {record.getMessage()}"
         if rid != "-":
             base += f"  (req {rid[:8]})"
         if record.exc_info:

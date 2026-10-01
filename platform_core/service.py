@@ -35,6 +35,7 @@ def create_app(name: str, title: str, checks: dict[str, tuple[Check, bool]] | No
     async def observe(request: Request, call_next):
         rid = request.headers.get("x-request-id") or logs.new_request_id()
         token = logs.request_id_var.set(rid)
+        service_token = logs.service_var.set(name)
         logs.user_id_var.set(None)
         started = time.perf_counter()
         status = 500
@@ -54,6 +55,7 @@ def create_app(name: str, title: str, checks: dict[str, tuple[Check, bool]] | No
                          extra={"http_method": request.method, "path": request.url.path, "status": status,
                                 "duration_ms": round(elapsed * 1000, 1)})
             logs.request_id_var.reset(token)
+            logs.service_var.reset(service_token)
         response.headers["X-Request-ID"] = rid
         return response
 

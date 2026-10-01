@@ -28,7 +28,8 @@ def register_inprocess(name: str, sync_client: httpx.Client, async_transport: ht
 
 
 def headers(user_token: str | None = None) -> dict:
-    h = {"X-Service-Token": security.issue_service_token(logs.SERVICE["name"]), "X-Request-ID": logs.request_id_var.get()}
+    caller = logs.service_var.get() or logs.SERVICE["name"]
+    h = {"X-Service-Token": security.issue_service_token(caller), "X-Request-ID": logs.request_id_var.get()}
     if user_token:
         h["Authorization"] = f"Bearer {user_token}"
     return h

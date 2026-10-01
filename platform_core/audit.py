@@ -39,7 +39,7 @@ def _digest(entry: dict, prev_hash: str) -> str:
 
 def record(path: Path, action: str, *, actor_id=None, actor=None, target_type=None, target_id=None,
            details: dict | None = None, ip: str | None = None) -> None:
-    entry = {"ts": round(db.now(), 6), "service": logs.SERVICE["name"], "actor_id": actor_id, "actor": actor,
+    entry = {"ts": round(db.now(), 6), "service": logs.service_var.get() or logs.SERVICE["name"], "actor_id": actor_id, "actor": actor,
              "action": action, "target_type": target_type, "target_id": None if target_id is None else str(target_id),
              "ip": ip, "request_id": logs.request_id_var.get(), "details": json.dumps(details or {}, sort_keys=True)}
     with db.connect(path, immediate=True) as conn:  # serialise writers so the chain has no forks
