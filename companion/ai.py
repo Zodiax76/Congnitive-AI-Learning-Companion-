@@ -399,7 +399,9 @@ Retriever = Callable[[str, int], list[dict]]  # (question, k) -> [{"title", "loc
 
 def _keyword_retrieve(question: str, sources: list[dict], k: int) -> list[dict]:
     """BM25 over the sources' chunks: the fallback when no semantic retriever is available."""
-    chunks = [{"title": s["title"], **c} for s in sources for c in offline.build_chunks(offline.build_units(s["segments"]))]
+    from . import chunking
+
+    chunks = [{"title": s["title"], **c} for s in sources for c in chunking.analyse(s["segments"], "")[0]]
     if not chunks:
         return []
     top = offline.BM25([c["text"] for c in chunks]).top(question, k)

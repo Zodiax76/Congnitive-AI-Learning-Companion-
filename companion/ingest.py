@@ -115,14 +115,42 @@ def subtitle_segments(text: str) -> list[dict]:
             h, m, s, _ms = cue.groups()
             start, buf = int(h or 0) * 3600 + int(m) * 60 + int(s), []
         elif line and not line.isdigit() and line != "WEBVTT" and start is not None:
-            buf.append(re.sub(r"<[^>]+>", "", line))
+            # Keep a WebVTT voice tag (<v Anna>) at the start of a cue: it names the speaker.
+            voice = re.match(r"^<v(?:\.[\w.-]+)?\s+([^>]+)>", line)
+            text = re.sub(r"<[^>]+>", "", line)
+            buf.append(f"<v {voice.group(1).strip()}>{text}" if voice and not buf else text)
     flush()
     return segments
 
 
+_MD_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+
+
 def text_segments(text: str) -> list[dict]:
-    paras = [" ".join(p.split()) for p in re.split(r"\n\s*\n", text)]
-    return [{"text": p, "start": None, "page": None} for p in paras if p]
+    """Paragraphs; in Markdown, "# Heading" lines become headings that start sections."""
+    paras = [p.strip() for p in re.split(r"\n\s*\n", text)]
+    if not any(_MD_HEADING.match(line) for p in paras for line in p.splitlines()):
+        return [{"text": " ".join(p.split()), "start": None, "page": None} for p in paras if p]
+    out, section, n = [], None, 0
+    for para in paras:
+        body = []
+        for line in para.splitlines():
+            m = _MD_HEADING.match(line.strip())
+            if m:
+                if body:
+                    out.append({"text": " ".join(" ".join(body).split()), "start": None, "page": None,
+                                "kind": "paragraph", "section": section})
+                    body = []
+                n += 1
+                section = f"s{n}"
+                out.append({"text": m.group(2), "start": None, "page": None, "kind": "heading",
+                            "level": len(m.group(1)), "section": section})
+            elif line.strip():
+                body.append(re.sub(r"^\s*[-*+]\s+", "", line.strip()))
+        if body:
+            out.append({"text": " ".join(" ".join(body).split()), "start": None, "page": None,
+                        "kind": "paragraph", "section": section})
+    return out
 
 
 def fmt_time(seconds: float) -> str:

@@ -19,6 +19,8 @@ prometheus_client==0.26.0
 pypdf==6.19.0
 # PDF text with positions (paragraph boxes) and page rendering for OCR.
 pypdfium2==5.13.0
+# Ruled-table detection in PDFs (document structure analysis).
+pdfplumber==0.11.10
 # OCR for scanned PDF pages: PP-OCR models (bundled in the wheel, ~32 MB) on ONNX Runtime, CPU.
 rapidocr==3.9.2
 onnxruntime==1.30.0

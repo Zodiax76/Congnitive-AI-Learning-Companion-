@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS lessons (
     source_sha256 TEXT NOT NULL DEFAULT '',
     indexed_chunks INTEGER NOT NULL DEFAULT 0,
     source_meta TEXT NOT NULL DEFAULT '{}',  -- what the source is: duration, codecs, pages, channel, captions...
+    structure TEXT NOT NULL DEFAULT '{}',    -- sections or topics with their spans, and how the material was chunked
     created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS quiz_questions (
@@ -88,7 +89,8 @@ CREATE INDEX IF NOT EXISTS idx_shares_group ON shares(group_id);
 """
 
 
-MIGRATIONS = [("lessons", "source_meta", "TEXT NOT NULL DEFAULT '{}'")]   # added in Phase 3
+MIGRATIONS = [("lessons", "source_meta", "TEXT NOT NULL DEFAULT '{}'"),   # Phase 3
+              ("lessons", "structure", "TEXT NOT NULL DEFAULT '{}'")]     # Phase 4
 
 
 def init():

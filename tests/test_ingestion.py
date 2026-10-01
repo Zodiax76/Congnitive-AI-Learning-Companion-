@@ -292,10 +292,10 @@ def test_chunks_never_cross_pages():
                 {"text": "Gibbs energy decides spontaneity", "start": None, "page": 2, "block": 2}]
     units = offline.build_units(segments)
     assert [(u["page"], u["loc"]) for u in units] == [(1, "[p. 1]"), (2, "[p. 2]"), (2, "[p. 2]")]
-    chunks = chunks_for(segments)
+    chunks = chunks_for(segments)[0]
     assert [(c["page"], c["loc"], c["end_loc"]) for c in chunks] == [(1, "[p. 1]", "[p. 1]"), (2, "[p. 2]", "[p. 2]")]
     long = [{"text": f"Sentence number {i} about a topic.", "start": i * 10.0, "page": None} for i in range(60)]
-    timed = chunks_for(long)
+    timed = chunks_for(long)[0]
     assert len(timed) > 1 and timed[0]["loc"] == "[0:00]" and timed[0]["end_loc"] != timed[0]["loc"]
     assert all(c["page"] is None for c in timed)
 

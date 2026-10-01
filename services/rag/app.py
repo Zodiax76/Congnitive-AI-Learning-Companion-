@@ -13,7 +13,7 @@ import numpy as np
 from fastapi import Depends
 from pydantic import BaseModel, Field
 
-from companion import offline
+from companion import chunking, offline
 from platform_core import auth, models, vectors
 from platform_core.service import create_app
 
@@ -36,36 +36,57 @@ app = create_app("rag", "Cognitive Companion — RAG engine",
 internal = [Depends(auth.require_service)]
 
 
-def chunks_for(segments: list[dict]) -> list[dict]:
-    return [{"idx": i, "loc": c["loc"], "end_loc": c["end_loc"], "page": c["page"], "text": c["text"]}
-            for i, c in enumerate(offline.build_chunks(offline.build_units(segments)))]
+META = ("chunk_id", "document_id", "lecture_id", "chapter_id", "section_id", "topic", "source_type", "page_number",
+        "page_end", "timestamp_start", "timestamp_end", "words")
+
+
+def chunks_for(segments: list[dict], source_type: str = "", lesson_id: int | None = None, document_id: str | None = None,
+               embed=None) -> tuple[list[dict], dict]:
+    """Semantic chunks (companion/chunking.py) with an index number, and the structure found."""
+    chunks, structure = chunking.analyse(segments, source_type, lesson_id, document_id, embed=embed)
+    return [{"idx": i, **chunking.public(c)} for i, c in enumerate(chunks)], structure
 
 
 def _hit(src, passage: dict) -> dict:
     return {"title": src.title, "lesson_id": src.lesson_id, "loc": passage["loc"],
-            "end_loc": passage.get("end_loc") or passage["loc"], "page": passage.get("page"), "text": passage["text"]}
+            "end_loc": passage.get("end_loc") or passage["loc"], "page": passage.get("page"), "text": passage["text"],
+            **{k: passage.get(k) for k in META}}
 
 
 class IndexIn(BaseModel):
     lesson_id: int
     segments: list[dict]
+    source_type: str = ""
+    document_id: str | None = None
 
 
 @app.post("/internal/index", dependencies=internal)
 def index(body: IndexIn):
-    chunks = chunks_for(body.segments)
     store = vectors.store()
     store.delete(body.lesson_id)
     embedder = models.embedder()
-    if not chunks or not embedder.available():
-        return {"indexed": 0, "reason": "no text" if not chunks else "embedding model unavailable"}
+    embed = embedder.embed if embedder.available() else None
     try:
-        matrix = embedder.embed([c["text"] for c in chunks])
+        chunks, structure = chunks_for(body.segments, body.source_type, body.lesson_id, body.document_id, embed=embed)
+    except models.ModelError as exc:   # the embedder failed part-way: segment by wording instead
+        log.warning("lesson %s: embedding for segmentation failed, using wording: %s", body.lesson_id, exc)
+        chunks, structure = chunks_for(body.segments, body.source_type, body.lesson_id, body.document_id)
+        embed = None
+    if not chunks or embed is None:
+        return {"indexed": 0, "structure": structure,
+                "reason": "no text" if not chunks else "embedding model unavailable"}
+    try:
+        matrix = embedder.embed([chunking.embedding_text(c) for c in chunks])
     except models.ModelError as exc:
         log.warning("lesson %s: embedding failed: %s", body.lesson_id, exc)
-        return {"indexed": 0, "reason": str(exc)}
+        return {"indexed": 0, "structure": structure, "reason": str(exc)}
     store.upsert(body.lesson_id, [{**c, "vector": v} for c, v in zip(chunks, matrix)])
-    return {"indexed": len(chunks), "model": embedder.name, "dimensions": int(matrix.shape[1])}
+    return {"indexed": len(chunks), "structure": structure, "model": embedder.name, "dimensions": int(matrix.shape[1])}
+
+
+@app.get("/internal/index/{lesson_id}/passages", dependencies=internal)
+def passages(lesson_id: int):
+    return [{k: v for k, v in p.items() if k != "vector"} for p in vectors.store().passages(lesson_id)]
 
 
 @app.post("/internal/index/{lesson_id}/delete", dependencies=internal)
@@ -97,7 +118,7 @@ def search(body: SearchIn):
                 candidates.append(_hit(src, p))
                 vecs.append(p["vector"])
         else:
-            for c in chunks_for(src.segments):
+            for c in chunks_for(src.segments, lesson_id=src.lesson_id)[0]:
                 candidates.append(_hit(src, c))
                 vecs.append(None)
     if not candidates:

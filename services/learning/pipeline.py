@@ -13,7 +13,7 @@ import logging
 import time
 from pathlib import Path
 
-from companion import ai, ingest, youtube
+from companion import ai, ingest, transcript, youtube
 from platform_core import db, http, queue, storage
 
 from . import store
@@ -66,7 +66,11 @@ class Reporter:
 def _summary(kind: str, segments: list[dict], details: dict) -> str:
     if kind == "pdf":
         ocr = details.get("ocr_pages") or []
-        return f"{len(segments)} paragraphs from {details.get('text_pages', 0) + len(ocr)} pages" + (f", {len(ocr)} by OCR" if ocr else "")
+        blocks = (details.get("structure") or {}).get("blocks", {})
+        extra = ", ".join(f"{blocks[k]} {k}{'s' if blocks[k] > 1 else ''}" for k in ("heading", "table", "figure", "reference")
+                          if blocks.get(k))
+        return (f"{len(segments)} blocks from {details.get('text_pages', 0) + len(ocr)} pages" + (f", {len(ocr)} by OCR" if ocr else "")
+                + (f" ({extra})" if extra else ""))
     source = details.get("transcript_source")
     return f"{len(segments)} segments" + (f" from {source}" if source else "")
 
@@ -89,6 +93,9 @@ def ingest_lesson(payload: dict, progress) -> None:
                 segments, details = ingest.extract_file(path, kind, report, known)
     except ingest.IngestError as exc:
         raise Permanent(str(exc)) from exc
+    if segments and segments[0].get("start") is not None:   # speech: normalise, find sentences and speakers
+        report("Normalising the transcript")
+        segments, details["speech"] = transcript.process(segments, details.get("transcript_source") or kind)
     with db.connect(store.DB) as conn:
         conn.execute("UPDATE lessons SET segments=? WHERE id=?", (json.dumps(segments), lesson["id"]))
         if kind == "youtube" and details.get("title") and lesson["title"].startswith("YouTube video "):
@@ -100,16 +107,20 @@ def ingest_lesson(payload: dict, progress) -> None:
 
 def index_lesson(payload: dict, progress) -> None:
     lesson = _lesson(payload["lesson_id"])
-    store.set_status(lesson["id"], "indexing", "Building the search index with the local embedding model")
+    store.set_status(lesson["id"], "indexing", "Finding topics and building the search index with the local embedding model")
     segments = db.loads(lesson["segments"], [])
+    body = {"lesson_id": lesson["id"], "segments": segments, "source_type": lesson["source_type"],
+            "document_id": f"doc-{(lesson['source_sha256'] or lesson['source_ref'])[:16]}"}
     try:
-        result = http.post_json("rag", "/internal/index", {"lesson_id": lesson["id"], "segments": segments}, timeout=1800)
-        indexed = result.get("indexed", 0)
+        result = http.post_json("rag", "/internal/index", body, timeout=1800)
+        indexed, structure = result.get("indexed", 0), result.get("structure") or {}
     except Exception as exc:  # search falls back to keywords; the study kit doesn't depend on the index
         log.warning("lesson %s: indexing failed, continuing without semantic search: %s", lesson["id"], exc)
-        indexed = 0
+        from companion import chunking
+        indexed, structure = 0, chunking.analyse(segments, lesson["source_type"], lesson["id"])[1]
     with db.connect(store.DB) as conn:
-        conn.execute("UPDATE lessons SET indexed_chunks=? WHERE id=?", (indexed, lesson["id"]))
+        conn.execute("UPDATE lessons SET indexed_chunks=?, structure=? WHERE id=?",
+                     (indexed, json.dumps(structure), lesson["id"]))
     progress(f"{indexed} passages indexed")
     if payload.get("then_generate", True):
         queue.enqueue("lesson.generate", {"lesson_id": lesson["id"]}, dedupe_key=f"generate:{lesson['id']}")

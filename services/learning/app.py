@@ -201,7 +201,23 @@ def get_lesson(lesson_id: int, user: auth.User = Depends(auth.current_user)):
             "segments": db.loads(lesson["segments"], []), "analysis": db.loads(lesson["analysis"], {}),
             "notes_md": lesson["notes_md"], "quiz": questions, "flashcard_count": cards,
             "concept_mastery": list(mastery.values()), "provenance": db.loads(lesson["provenance"], {}),
-            "source_sha256": lesson["source_sha256"], "source_meta": db.loads(lesson["source_meta"], {})}
+            "source_sha256": lesson["source_sha256"], "source_meta": db.loads(lesson["source_meta"], {}),
+            "structure": db.loads(lesson["structure"], {})}
+
+
+@app.get("/api/lessons/{lesson_id}/passages")
+def lesson_passages(lesson_id: int, user: auth.User = Depends(auth.current_user)):
+    """The search passages (chunks) the lesson was indexed as, with their metadata."""
+    with db.connect(DB) as conn:
+        lesson = Access(conn).load(lesson_id, user.id)
+    try:
+        stored = http.get_json("rag", f"/internal/index/{lesson_id}/passages")
+    except Exception:
+        stored = []
+    if not stored:  # not indexed (yet, or no embedding model): show how it would be chunked
+        from companion import chunking
+        stored = [chunking.public(c) for c in chunking.analyse(db.loads(lesson["segments"], []), lesson["source_type"], lesson_id)[0]]
+    return {"indexed": bool(lesson["indexed_chunks"]), "passages": stored, "structure": db.loads(lesson["structure"], {})}
 
 
 @app.delete("/api/lessons/{lesson_id}")

@@ -51,21 +51,27 @@ def stems(text: str) -> set[str]:
 # ---------------------------------------------------------------- units & chunks
 
 def build_units(segments: list[dict], max_words: int = 35) -> list[dict]:
-    """Sentence-like units, each carrying the locator (and page) of the segment it starts in.
+    """Sentence-like units, each carrying the locator, page, section and times of the segment it
+    starts in ("end" is where its last segment ends).
 
     Auto-generated captions often have no punctuation, so a unit also ends
-    once it reaches max_words. A unit never runs across a page break or out of a
-    PDF paragraph, so its locator is exact.
+    once it reaches max_words. A unit never runs across a page break, out of a
+    PDF block or across a section, so its locator is exact.
     """
-    units, text, loc, page = [], [], "", None
+    units, text, first, last = [], [], None, None
 
     def flush():
         if text:
-            units.append({"text": " ".join(text), "loc": loc, "page": page})
+            unit = {"text": " ".join(text), "loc": locator(first), "page": first.get("page"),
+                    "start": first.get("start"), "end": last.get("end"), "section": first.get("section"),
+                    "kind": first.get("kind")}
+            units.append(unit)
             text.clear()
 
     for seg in segments:
-        if text and seg.get("page") != page:
+        if not seg["text"].strip():
+            continue
+        if text and (seg.get("page") != first.get("page") or seg.get("section") != first.get("section")):
             flush()
         pieces = []
         for sentence in re.split(r"(?<=[.!?])\s+", seg["text"]):
@@ -73,15 +79,18 @@ def build_units(segments: list[dict], max_words: int = 35) -> list[dict]:
             pieces += [" ".join(toks[i:i + max_words]) for i in range(0, len(toks), max_words)]
         for piece in pieces:
             if not text:
-                loc, page = locator(seg), seg.get("page")
+                first = seg
+            last = seg
             text.append(piece.strip())
             if piece.rstrip().endswith((".", "!", "?")) or len(" ".join(text).split()) >= max_words:
                 flush()
-        if seg.get("block") is not None:  # a PDF paragraph ends here even without a full stop
+        if seg.get("block") is not None or seg.get("kind") == "heading":  # a block ends here even without a full stop
             flush()
     flush()
     for i, unit in enumerate(units):
         unit["i"] = i
+        if unit["start"] is not None and unit["end"] is None:      # a segment without an end ends where the next starts
+            unit["end"] = units[i + 1]["start"] if i + 1 < len(units) and units[i + 1]["start"] is not None else unit["start"]
     return units
 
 
@@ -504,9 +513,11 @@ def make_quiz(concepts: list[dict], vocabulary: list[str]) -> list[dict]:
 
 def answer(question: str, sources: list[dict]) -> str:
     """Quote the passages that best match the question. sources: [{"title", "segments"}]."""
+    from . import chunking
+
     chunks = []
     for src in sources:
-        for chunk in build_chunks(build_units(src["segments"])):
+        for chunk in chunking.analyse(src["segments"], "")[0]:
             chunk["title"] = src["title"]
             chunks.append(chunk)
     if not chunks:
