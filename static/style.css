@@ -228,3 +228,16 @@ table.prov code { word-break: break-all; }
 #admin-panel .card { overflow-x: auto; }
 #admin-panel table.prov td code { white-space: pre-wrap; }
 @media (max-width: 720px) { #admin-panel table.prov td:first-child { width: auto; white-space: normal; } }
+.brief { background: var(--accent-2); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
+.brief p { margin: 2px 0 0; font-weight: 500; }
+details.detailed { margin: 0 0 12px; }
+details.detailed summary { cursor: pointer; }
+.small-btn { padding: 4px 10px; font-size: .82rem; }
+.quiz-filters select { width: auto; flex: 0 1 auto; max-width: 100%; }
+.quiz-filters { flex-wrap: wrap; gap: 8px; }
+.chip.diff-easy { background: var(--good-bg); color: var(--good); }
+.chip.diff-medium { background: var(--surface-2); }
+.chip.diff-hard { background: var(--warn-bg); color: var(--warn); }
+.chip.diff-expert { background: var(--bad-bg); color: var(--bad); }
+.typed input.right, .typed textarea.right { border-color: var(--good); }
+.typed input.wrong, .typed textarea.wrong { border-color: var(--bad); }

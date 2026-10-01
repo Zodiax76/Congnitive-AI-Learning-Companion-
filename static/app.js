@@ -666,7 +666,10 @@ function tabOverview(panel, L) {
       <div><span class="small muted">Key concepts</span><b>${a.concepts.length}</b></div>
       <div><span class="small muted">Your mastery</span><b>${overall ?? "–"}${overall != null ? "%" : ""}</b></div>
     </div>
+    ${a.executive_summary ? `<div class="brief"><span class="small muted">In brief</span><p>${text(a.executive_summary)}</p></div>` : ""}
     <h3>Summary</h3><p>${text(a.summary)}</p>
+    ${a.detailed_summary?.length ? `<details class="detailed"><summary><b>Detailed summary</b> <span class="small muted">· ${a.detailed_summary.length} concepts explained</span></summary>
+      ${a.detailed_summary.map((d) => `<p><b>${esc(d.concept)}.</b> ${text(d.text)}</p>`).join("")}</details>` : ""}
     <p class="small muted">${esc(a.difficulty_reason)}</p>
     <h3>Topics</h3><div style="margin-bottom:14px">${a.topics.map((t) => `<span class="chip accent">${esc(t)}</span>`).join("")}</div>
     ${a.prerequisites?.length ? `<h3>Before you start</h3><ul>${a.prerequisites.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
@@ -683,12 +686,20 @@ function tabOverview(panel, L) {
 
 function tabChapters(panel, L) {
   const chapters = L.analysis.sections;
-  panel.innerHTML = `<p class="muted small">Chapters detected in the material. Click a time to jump there.</p>
-    <div class="stack">${chapters.map((c, i) => `<div class="concept">
-      <div class="row spread"><b>${i + 1}. ${esc(c.title)}</b>
-        <span class="small">${text(c.loc || "")}${c.end_loc && c.end_loc !== c.loc ? ` – ${text(c.end_loc)}` : ""}</span></div>
+  const span = (c) => `${text(c.loc || "")}${c.end_loc && c.end_loc !== c.loc ? ` – ${text(c.end_loc)}` : ""}`;
+  panel.innerHTML = `<p class="muted small">Chapters follow where the material changes topic${L.structure?.segmentation === "heading" ? " (its own headings)" : ""}.
+      Each links to its part of the ${L.source_type === "pdf" ? "document" : "lecture"}, its concepts, and the practice that tests it.</p>
+    <div class="stack">${chapters.map((c, i) => `<div class="concept chapter">
+      <div class="row spread"><b>${i + 1}. ${esc(c.title)}</b><span class="small">${span(c)}</span></div>
       ${c.summary ? `<p class="small" style="margin:4px 0">${text(c.summary)}</p>` : ""}
-      <ul class="small" style="margin:4px 0 0">${c.points.map((p) => `<li>${text(p)}</li>`).join("")}</ul></div>`).join("")}</div>`;
+      <ul class="small" style="margin:4px 0 0">${c.points.map((p) => `<li>${text(p)}</li>`).join("")}</ul>
+      ${c.concepts?.length ? `<div style="margin-top:6px">${c.concepts.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : ""}
+      ${c.id ? `<div class="row" style="margin-top:8px">
+        ${c.question_count ? `<button class="small-btn" data-practice="${esc(c.id)}">✍️ ${c.question_count} question${c.question_count === 1 ? "" : "s"}</button>` : ""}
+        ${c.card_count ? `<button class="small-btn" data-cards="${esc(c.id)}">🃏 ${c.card_count} flashcard${c.card_count === 1 ? "" : "s"}</button>` : ""}</div>` : ""}
+      </div>`).join("")}</div>`;
+  $$("[data-practice]", panel).forEach((b) => b.onclick = () => { state.practice = { chapter: b.dataset.practice }; location.hash = `#/lesson/${L.id}/quiz`; });
+  $$("[data-cards]", panel).forEach((b) => b.onclick = () => { state.practice = { chapter: b.dataset.cards }; location.hash = `#/lesson/${L.id}/cards`; });
 }
 
 function tabGlossary(panel, L) {
@@ -702,15 +713,17 @@ function tabGlossary(panel, L) {
     $("#gloss-list").innerHTML = hits.length ? hits.map((g) => {
       const first = g.term[0].toUpperCase(), head = first !== letter ? `<h3 style="margin:14px 0 6px">${esc(first)}</h3>` : "";
       letter = first;
+      const meta = [g.first_mention ? `first mentioned ${text(g.first_mention)}` : "",
+                    g.related?.length ? `related: ${g.related.map((r) => `<span class="chip">${esc(r)}</span>`).join("")}` : ""].filter(Boolean);
       return `${head}<div class="list-row" style="display:block"><b style="text-transform:capitalize">${esc(g.term)}</b>
-        <div class="small">${text(g.definition)} ${text(g.loc || "")}</div></div>`;
+        <div class="small">${text(g.definition)} ${text(g.loc || "")}</div>
+        ${meta.length ? `<div class="small muted" style="margin-top:3px">${meta.join(" · ")}</div>` : ""}</div>`;
     }).join("") : `<div class="empty">No matching terms.</div>`;
   };
   $("#gloss-q").oninput = (e) => draw(e.target.value);
   draw();
 }
 
-/** Fruchterman-Reingold layout, computed once (deterministic) and scaled to fit the drawing area. */
 function layoutGraph(nodes, edges, width, height) {
   const n = nodes.length, index = Object.fromEntries(nodes.map((nd, i) => [nd.id, i]));
   const k = Math.sqrt(1 / Math.max(n, 1));             // ideal edge length in a unit square
@@ -853,49 +866,109 @@ async function tabChat(panel, L) {
   $("#clear-chat").onclick = async () => { await api(`/api/lessons/${L.id}/chat`, { method: "DELETE" }); tabChat(panel, L); };
 }
 
+const QTYPE_LABEL = { mcq: "Multiple choice", true_false: "True / false", fill_blank: "Fill in the blank", short_answer: "Short answer",
+  scenario: "Scenario", conceptual: "Conceptual", application: "Application" };
+const DIFF_ORDER = ["easy", "medium", "hard", "expert"];
+
 function tabQuiz(panel, L) {
   if (!L.quiz.length) { panel.innerHTML = `<div class="empty">No quiz questions could be generated for this material.</div>`; return; }
-  let right = 0, answered = 0;
-  panel.innerHTML = `<div class="row spread" style="margin-bottom:12px"><span class="muted small">Answer each question — you'll get instant feedback. Results feed your mastery score.</span>
-      <b id="quiz-score">0 / ${L.quiz.length}</b></div>
-    <div class="stack">${L.quiz.map((q, i) => `<div class="q" data-q="${q.id}">
-      <div class="row spread"><b>Q${i + 1}.</b><span class="chip">${esc(q.bloom)}</span></div>
-      <div>${text(q.question)}</div>
-      <div class="opts">${q.options.map((o, j) => `<button data-j="${j}">${String.fromCharCode(65 + j)}. ${text(o)}</button>`).join("")}</div>
-      <div class="why hidden"></div></div>`).join("")}</div>
-    <div class="row" style="margin-top:14px"><button id="retake">↺ Retake</button></div>`;
-  $$(".q", panel).forEach((box) => $$(".opts button", box).forEach((btn) => btn.onclick = async () => {
-    if (box.dataset.done) return;
-    box.dataset.done = 1;
-    const r = await api(`/api/quiz/${box.dataset.q}/attempt`, { json: { chosen: +btn.dataset.j } });
-    $$(".opts button", box).forEach((b) => { b.disabled = true; if (+b.dataset.j === r.answer_index) b.classList.add("right"); });
-    if (!r.correct) btn.classList.add("wrong");
-    const why = $(".why", box); why.innerHTML = `${r.correct ? "✅ Correct." : "❌ Not quite."} ${text(r.explanation)}`; why.classList.remove("hidden");
-    answered++; if (r.correct) right++;
-    $("#quiz-score").textContent = `${right} / ${L.quiz.length}`;
-    if (answered === L.quiz.length) toast(`Quiz complete: ${right}/${L.quiz.length} (${Math.round(100 * right / L.quiz.length)}%)`);
-  }));
-  $("#retake").onclick = () => tabQuiz(panel, L);
+  const f = { type: "", difficulty: "", chapter: state.practice?.chapter || "" };
+  state.practice = null;
+  const chapters = L.analysis.sections.filter((c) => c.id);
+  const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`;
+  const draw = () => {
+    const qs = L.quiz.filter((q) => (!f.type || q.qtype === f.type) && (!f.difficulty || q.difficulty === f.difficulty) && (!f.chapter || q.chapter_id === f.chapter));
+    let right = 0, answered = 0;
+    panel.innerHTML = `<div class="row quiz-filters" style="margin-bottom:10px">
+        <select id="f-type">${opt("", "All question types", f.type)}${Object.keys(QTYPE_LABEL).filter((t) => L.quiz.some((q) => q.qtype === t)).map((t) => opt(t, QTYPE_LABEL[t], f.type)).join("")}</select>
+        <select id="f-diff">${opt("", "Any difficulty", f.difficulty)}${DIFF_ORDER.filter((d) => L.quiz.some((q) => q.difficulty === d)).map((d) => opt(d, d[0].toUpperCase() + d.slice(1), f.difficulty)).join("")}</select>
+        ${chapters.length > 1 ? `<select id="f-chap">${opt("", "All chapters", f.chapter)}${chapters.map((c, i) => opt(c.id, `${i + 1}. ${c.title}`, f.chapter)).join("")}</select>` : ""}
+        <b id="quiz-score" style="margin-left:auto">0 / ${qs.length}</b></div>
+      <p class="muted small" style="margin-top:0">Instant feedback; results feed your mastery score.</p>
+      <div class="stack">${qs.length ? qs.map((q, i) => `<div class="q" data-q="${q.id}" data-type="${q.qtype}">
+        <div class="row spread"><b>Q${i + 1}.</b><span><span class="chip">${esc(QTYPE_LABEL[q.qtype] || q.qtype)}</span><span class="chip">${esc(q.bloom)}</span><span class="chip diff-${esc(q.difficulty)}">${esc(q.difficulty)}</span></span></div>
+        <div>${text(q.question)}</div>
+        ${q.options.length ? `<div class="opts">${q.options.map((o, j) => `<button data-j="${j}">${q.qtype === "true_false" ? "" : `${String.fromCharCode(65 + j)}. `}${text(o)}</button>`).join("")}</div>`
+          : q.qtype === "fill_blank" ? `<form class="row typed"><input name="a" placeholder="Type the missing term" autocomplete="off" required style="flex:1"><button class="primary">Check</button></form>`
+          : `<form class="stack typed"><textarea name="a" rows="3" placeholder="Answer in one or two sentences" required></textarea><div><button class="primary">Submit for grading</button></div></form>`}
+        <div class="why hidden"></div></div>`).join("") : `<div class="empty">No questions match these filters.</div>`}</div>
+      <div class="row" style="margin-top:14px"><button id="retake">↺ Retake</button></div>`;
+    const done = (box, r) => {
+      const why = $(".why", box);
+      const typed = box.dataset.type === "fill_blank" || box.dataset.type === "short_answer";
+      why.innerHTML = `${r.correct ? "✅ Correct." : "❌ Not quite."}${typed && r.score !== undefined && box.dataset.type === "short_answer" ? ` <b>${r.score}/100</b>` : ""}
+        ${r.feedback ? `<div>${esc(r.feedback)}</div>` : ""}
+        ${typed ? `<div class="small"><b>${box.dataset.type === "fill_blank" ? "Answer" : "Model answer"}:</b> ${text(r.answer_text)}</div>` : ""}
+        <div class="small">${text(r.explanation)}</div>`;
+      why.classList.remove("hidden");
+      answered++; if (r.correct) right++;
+      $("#quiz-score").textContent = `${right} / ${qs.length}`;
+      if (answered === qs.length) toast(`Quiz complete: ${right}/${qs.length} (${Math.round(100 * right / qs.length)}%)`);
+    };
+    $$(".q", panel).forEach((box) => {
+      $$(".opts button", box).forEach((btn) => btn.onclick = async () => {
+        if (box.dataset.done) return;
+        box.dataset.done = 1;
+        const r = await api(`/api/quiz/${box.dataset.q}/attempt`, { json: { chosen: +btn.dataset.j } });
+        $$(".opts button", box).forEach((b) => { b.disabled = true; if (+b.dataset.j === r.answer_index) b.classList.add("right"); });
+        if (!r.correct) btn.classList.add("wrong");
+        done(box, r);
+      });
+      const form = $("form.typed", box);
+      if (form) form.onsubmit = async (e) => {
+        e.preventDefault();
+        if (box.dataset.done) return;
+        const btn = $("button", form); btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>`;
+        try {
+          const r = await api(`/api/quiz/${box.dataset.q}/attempt`, { json: { answer: form.a.value } });
+          box.dataset.done = 1; form.a.disabled = true; btn.remove();
+          form.a.classList.add(r.correct ? "right" : "wrong");
+          done(box, r);
+        } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = "Check"; }
+      };
+    });
+    $("#retake").onclick = draw;
+    $("#f-type").onchange = (e) => { f.type = e.target.value; draw(); };
+    $("#f-diff").onchange = (e) => { f.difficulty = e.target.value; draw(); };
+    if ($("#f-chap")) $("#f-chap").onchange = (e) => { f.chapter = e.target.value; draw(); };
+  };
+  draw();
 }
 
-async function tabCards(panel, L) {
-  const data = await api(`/api/lessons/${L.id}/cards`);
+const CARD_LEVELS = ["remember", "understand", "apply", "analyze", "evaluate"];
+
+async function tabCards(panel, L, filter = null) {
+  const f = filter || { chapter: state.practice?.chapter || "", bloom: "" };
+  state.practice = null;
+  const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+  const data = await api(`/api/lessons/${L.id}/cards${qs ? `?${qs}` : ""}`);
   const queue = data.due;
+  const chapters = L.analysis.sections.filter((c) => c.id);
+  const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`;
+  const filters = () => `<div class="row quiz-filters" style="margin-bottom:10px">
+      <select id="c-level">${opt("", "All levels", f.bloom)}${CARD_LEVELS.map((b) => opt(b, b[0].toUpperCase() + b.slice(1), f.bloom)).join("")}</select>
+      ${chapters.length > 1 ? `<select id="c-chap">${opt("", "All chapters", f.chapter)}${chapters.map((c, i) => opt(c.id, `${i + 1}. ${c.title}`, f.chapter)).join("")}</select>` : ""}</div>`;
+  const wire = () => {
+    $("#c-level").onchange = (e) => tabCards(panel, L, { ...f, bloom: e.target.value });
+    if ($("#c-chap")) $("#c-chap").onchange = (e) => tabCards(panel, L, { ...f, chapter: e.target.value });
+  };
   const draw = () => {
     if (!queue.length) {
       const next = data.next_due_at ? new Date(data.next_due_at * 1000).toLocaleString() : null;
-      panel.innerHTML = `<div class="empty"><div style="font-size:2rem">🎉</div><b>All caught up.</b>
+      panel.innerHTML = `${filters()}<div class="empty"><div style="font-size:2rem">🎉</div><b>All caught up${f.bloom || f.chapter ? " with these cards" : ""}.</b>
         <p>${data.total} cards in this deck.${next ? ` Next review: ${esc(next)}.` : ""}</p>
         <p class="small">Spaced repetition (SM-2) schedules each card just before you'd forget it.</p></div>`;
+      wire();
       return;
     }
     const c = queue[0];
-    panel.innerHTML = `<div class="row spread" style="margin-bottom:10px"><span class="muted small">${queue.length} due · click the card to flip</span>
-        <span class="chip">${esc(c.concept)}</span></div>
+    panel.innerHTML = `${filters()}<div class="row spread" style="margin-bottom:10px"><span class="muted small">${queue.length} due · click the card to flip</span>
+        <span><span class="chip accent" title="Cognitive level">${esc(c.bloom || "remember")}</span><span class="chip">${esc(c.concept)}</span></span></div>
       <div class="flash" id="flash" tabindex="0"><div class="inner">
         <div class="face front">${text(c.front)}</div><div class="face back">${text(c.back)}</div></div></div>
       <div class="grades hidden" id="grades">
         <button data-g="again" class="danger">Again</button><button data-g="hard">Hard</button><button data-g="good" class="primary">Good</button><button data-g="easy">Easy</button></div>`;
+    wire();
     const flash = $("#flash");
     const flip = () => { flash.classList.toggle("flipped"); $("#grades").classList.remove("hidden"); };
     flash.onclick = (e) => { if (!e.target.closest(".ts")) flip(); };
