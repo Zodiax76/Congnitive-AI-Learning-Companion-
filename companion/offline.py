@@ -267,8 +267,124 @@ def _clean(text: str) -> str:
 
 # ---------------------------------------------------------------- study pack
 
-def study_pack(title: str, segments: list[dict]) -> dict:
-    units = build_units(segments)
+CONTENT_EXCLUDED = {"heading", "reference"}   # headings name chapters; reference entries aren't material to learn
+
+
+def _chapter_units(segments: list[dict], chapters: list[dict]) -> tuple[list[dict], list[list[dict]]]:
+    """Units of each chapter (a unit never crosses a chapter), numbered across the whole material.
+    Headings and reference entries are left out: they are not sentences to summarise or test."""
+    units, per_chapter = [], []
+    for ch in chapters:
+        a, b = ch["segments"]
+        content = [s for s in segments[a:b] if s.get("kind") not in CONTENT_EXCLUDED]
+        mine = build_units(content)
+        for u in mine:
+            u["i"], u["ch"] = len(units), ch["no"]
+            units.append(u)
+        per_chapter.append(mine)
+    return units, per_chapter
+
+
+def _summarise_chapter(units: list[dict], weights: dict[str, float], max_words: int = 70) -> tuple[list[dict], list[dict]]:
+    """A chapter's summary (its 1-3 most central sentences, in reading order) and its key points
+    (the next most central, each with its locator). Points never repeat the summary; a chapter too
+    short for both uses its summary sentences as its points, so each chapter has a traceable point."""
+    local = dict(keywords(units, n=6))
+    top = max(local.values(), default=1.0)
+    scoring = {**{t: 0.5 * w / top for t, w in local.items()}, **weights}
+    # A summary states things: the lecturer's questions ("So how does a model learn?") are left out.
+    ranked = [u for u in sorted(units, key=lambda u: (-_unit_score(u, scoring), u["i"]))
+              if len(u["text"].split()) >= 6 and not u["text"].rstrip().endswith("?")]
+    ranked = ranked or units[:1]
+    chosen, n = [], 0
+    for u in ranked:
+        size = len(u["text"].split())
+        if chosen and (n + size > max_words or len(chosen) == 3 or _unit_score(u, scoring) == 0):
+            break
+        chosen.append(u)
+        n += size
+    ids = {u["i"] for u in chosen}
+    points = [u for u in ranked if u["i"] not in ids and _unit_score(u, scoring) > 0][:3] or chosen
+    return sorted(chosen, key=lambda u: u["i"]), sorted(points, key=lambda u: u["i"])
+
+
+def _join(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+_FRAMING = re.compile(r"^(?:introduction|recap|conclusion|summary|overview)(?::\s*|$)", re.I)
+
+
+def executive_summary(opening: dict | None, sections: list[dict], concepts: list[dict]) -> str:
+    """Short overview (5.1): what the material opens with, then what it covers: its chapters when
+    they have real names (headings, a video's chapters), else its main concepts."""
+    from .chapters import plain_title
+    lead = _clean(opening["text"]) if opening else ""
+    named_by_source = sections and sections[0].get("method") in ("headings", "chapters")
+    content = [plain_title(s["title"]) for s in sections if not s.get("references") and s.get("title")] if named_by_source else []
+    content = [t for t in content if not _FRAMING.match(t)]
+    if len(content) >= 2:
+        named = content[:5] + ([f"{len(content) - 5} more"] if len(content) > 5 else [])
+        cover = f"It covers {_join(named)}."
+    elif concepts:
+        cover = f"Its key concepts are {_join([c['term'] for c in concepts[:4]])}."
+    else:
+        cover = ""
+    return " ".join(p for p in (lead, cover) if p)
+
+
+def detailed_summary(concepts: list[dict], def_units: dict[str, dict], units: list[dict], weights: dict[str, float],
+                     limit: int = 6) -> list[dict]:
+    """Concept-oriented explanation (5.1): for each main concept, its definition and what else the
+    material says about it, in reading order, every sentence with its locator."""
+    out, used = [], set()
+    main = sorted(concepts, key=lambda c: (-c["importance"], def_units[c["term"]]["i"]))[:limit]
+    for c in sorted(main, key=lambda c: def_units[c["term"]]["i"]):
+        pat, home = _term_pattern(c["term"]), def_units[c["term"]]
+        others = {t: w for t, w in weights.items() if t.lower() != c["term"].lower()}
+        # Supporting sentences connect the concept to another one; a passing mention says nothing about it.
+        support = [u for u in units if u["i"] != home["i"] and u["i"] not in used and pat.search(u["text"])
+                   and 6 <= len(u["text"].split()) <= 45 and not u["text"].rstrip().endswith("?")
+                   and _unit_score(u, others) > 0]
+        support = sorted(support, key=lambda u: (-_unit_score(u, weights), u["i"]))[:2]
+        picked = sorted([home] + support, key=lambda u: u["i"])
+        used.update(u["i"] for u in picked)
+        out.append({"concept": c["term"], "chapter": home.get("ch"),
+                    "text": " ".join(f"{_clean(u['text'])} {u['loc']}".strip() for u in picked)})
+    return out
+
+
+def _section(ch: dict, units: list[dict], weights: dict[str, float], concepts: list[dict], def_units: dict,
+             entries: int = 0) -> dict:
+    fields = {k: ch[k] for k in ("no", "method", "segments", "start", "end", "page", "end_page", "words", "references")}
+    if ch["references"] or not units:   # a references list (or a chapter of headings only) has nothing to summarise
+        return {**fields, "title": ch["title"] or ("References" if ch["references"] else "Untitled"),
+                "loc": ch["loc"], "end_loc": ch["end_loc"],
+                "summary": f"The {entries} works this material cites." if ch["references"] and entries > 1
+                else "The work this material cites." if ch["references"] else "",
+                "points": [], "_best": None}
+    summary, points = _summarise_chapter(units, weights)
+    title = ch["title"]
+    if not title:   # one undivided chapter: name it after the concepts it introduces, else its keywords
+        ids = {u["i"] for u in units}
+        introduced = [c["term"] for c in concepts if def_units[c["term"]]["i"] in ids]
+        terms = introduced[:2] or [t for t, _ in keywords(units, n=2)]
+        title = " & ".join(t[0].upper() + t[1:] for t in terms) or "Overview"
+    return {**fields, "title": title, "loc": ch["loc"] or units[0]["loc"], "end_loc": ch["end_loc"] or units[-1]["loc"],
+            "summary": " ".join(_clean(u["text"]) for u in summary),
+            "points": [f"{_clean(u['text'])} {u['loc']}".strip() for u in points], "_best": summary[0]}
+
+
+def study_pack(title: str, segments: list[dict], chapters: list[dict] | None = None) -> dict:
+    """The whole study kit from the material alone. chapters: from chapters.detect (found here when
+    not given)."""
+    if chapters is None:
+        from .chapters import detect
+        chapters = detect(segments)
+    units, per_chapter = _chapter_units(segments, chapters) if chapters else ([], [])
+    if not units:   # nothing but headings or references: use them rather than fail
+        units = build_units(segments)
+        per_chapter = [units] + [[] for _ in chapters[1:]]
     if not units:
         raise ValueError("no text to analyse")
     total_words = sum(len(u["text"].split()) for u in units)
@@ -287,23 +403,13 @@ def study_pack(title: str, segments: list[dict]) -> dict:
     for c in concepts:
         c["importance"] = max(1, round(5 * c.pop("_score") / top_score))
 
-    k = max(3, min(8, round(total_words / 250)))
-    sections = []
-    for sec_units in split_sections(units, k):
-        ids = {u["i"] for u in sec_units}
-        # Title a section after the concepts it introduces; fall back to its own keywords.
-        introduced = [c["term"] for c in concepts if def_units[c["term"]]["i"] in ids]
-        title_terms = introduced[:2] or [t for t, _ in keywords(sec_units, n=2)]
-        ranked = sorted(sec_units, key=lambda u: -_unit_score(u, weights))
-        points = sorted(ranked[:3], key=lambda u: u["i"])
-        sections.append({
-            "title": " & ".join(t[0].upper() + t[1:] for t in title_terms) or "Overview",
-            "loc": sec_units[0]["loc"],
-            "end_loc": sec_units[-1]["loc"],
-            "summary": _clean(ranked[0]["text"]) if ranked else "",
-            "points": [f"{_clean(u['text'])} {u['loc']}".strip() for u in points],
-            "_best": ranked[0] if ranked else None,
-        })
+    sections = [_section(ch, mine, weights, concepts, def_units,
+                         sum(1 for s in segments[ch["segments"][0]:ch["segments"][1]] if s.get("kind") == "reference"))
+                for ch, mine in zip(chapters, per_chapter)]
+    if not sections:
+        sections = [_section({"no": 1, "title": "", "method": "whole", "segments": [0, len(segments)], "loc": "",
+                              "end_loc": "", "start": None, "end": None, "page": None, "end_page": None,
+                              "words": total_words, "references": False}, units, weights, concepts, def_units)]
 
     # Summary: the opening statement plus the definitions of the three most important concepts.
     opening = next((u for u in units[1:] + units[:1] if len(u["text"].split()) >= 8 and "?" not in u["text"]), units[0])
@@ -319,27 +425,35 @@ def study_pack(title: str, segments: list[dict]) -> dict:
 
     speech = any(s.get("start") is not None for s in segments)
     analysis = {
+        "executive_summary": executive_summary(opening, sections, sorted(concepts, key=lambda c: -c["importance"])),
         "summary": " ".join(_clean(u["text"]) for u in summary_units),
-        "topics": [s["title"] for s in sections],
+        "detailed_summary": detailed_summary(concepts, def_units, units, weights),
+        "topics": [s["title"] for s in sections if not s.get("references")] or [s["title"] for s in sections],
         "concepts": concepts,
-        "key_takeaways": takeaways[:6] or [_clean(u["text"]) for u in ranked_all[4:8]],
+        "key_takeaways": takeaways[:6] or [_clean(u["text"]) for u in ranked_all[4:8]] or [_clean(u["text"]) for u in ranked_all[:3]],
         "prerequisites": [],
         "difficulty": level,
         "difficulty_reason": reason,
         "study_minutes": max(5, round(total_words / (150 if speech else 220) * 1.6)),
         "sections": sections,
+        "chapter_method": sections[0]["method"],
         "glossary": glossary_entries(units, concepts),
     }
     analysis["relations"] = find_relations(analysis["glossary"], units)
     quiz = make_quiz(concepts, [t for t, _ in keywords(units, n=12) if " " in t])
-    return finish_pack(title, analysis, quiz, "offline")
+    return finish_pack(title, analysis, quiz, "offline", segments)
 
 
-def finish_pack(title: str, analysis: dict, quiz: list[dict], engine_label: str) -> dict:
-    """Parts every engine derives the same way: notes, flashcards, graph-based analyze questions."""
+def finish_pack(title: str, analysis: dict, quiz: list[dict], engine_label: str, segments: list[dict] | None = None) -> dict:
+    """Parts every engine derives the same way: notes, flashcards, graph-based analyze questions, and
+    the links from each chapter to its concepts, questions and flashcards."""
+    from .chapters import link
     quiz = quiz + analyze_questions(analysis.get("glossary") or analysis["concepts"], analysis.get("relations", []))
+    flashcards = make_flashcards(analysis)
+    if segments:
+        link(analysis, quiz, flashcards, segments)
     return {"analysis": analysis, "notes_md": render_notes(title, analysis, engine_label),
-            "quiz": quiz, "flashcards": make_flashcards(analysis)}
+            "quiz": quiz, "flashcards": flashcards}
 
 
 def glossary_entries(units: list[dict], concepts: list[dict], limit: int = 40) -> list[dict]:
@@ -430,23 +544,39 @@ def analyze_questions(concepts: list[dict], relations: list[dict], limit: int = 
     return out
 
 
+def _span(sec: dict) -> str:
+    span = sec.get("loc", "")
+    if sec.get("end_loc") and span and sec["end_loc"] != span:
+        span = f"{span} – {sec['end_loc']}"
+    return span
+
+
 def render_notes(title: str, a: dict, engine: str) -> str:
     lines = [f"# {title}", "",
              f"> Study notes · {a['difficulty']} · about {a['study_minutes']} min of study · generated by the {engine} engine",
-             "", "## Summary", "", a["summary"], ""]
+             ""]
+    if a.get("executive_summary"):
+        lines += ["## In brief", "", a["executive_summary"], ""]
+    lines += ["## Summary", "", a["summary"], ""]
     if a.get("prerequisites"):
         lines += ["## Before you start", ""] + [f"- {p}" for p in a["prerequisites"]] + [""]
     lines += ["## Key concepts", ""]
     lines += [f"- **{c['term']}** — {c['definition']} {c.get('loc', '')}".rstrip() for c in a["concepts"]]
-    lines += ["", "## Chapters", ""]
+    lines += [""]
+    if a.get("detailed_summary"):
+        lines += ["## Detailed summary", ""]
+        for d in a["detailed_summary"]:
+            lines += [f"### {d['concept'][:1].upper() + d['concept'][1:]}", "", d["text"], ""]
+    lines += ["## Chapters", ""]
     for n, sec in enumerate(a["sections"], 1):
-        span = sec.get("loc", "")
-        if sec.get("end_loc") and span and sec["end_loc"] != span:
-            span = f"{span} – {sec['end_loc']}"
-        lines += [f"### {n}. {sec['title']} {span}".rstrip(), ""]
+        lines += [f"### {sec.get('no', n)}. {sec['title']} {_span(sec)}".rstrip(), ""]
         if sec.get("summary"):
             lines += [f"> {sec['summary']}", ""]
-        lines += [f"- {p}" for p in sec["points"]] + [""]
+        lines += [f"- {p}" for p in sec["points"]]
+        linked = [*(sec.get("concepts") or []), *(sec.get("terms") or [])]
+        if linked:
+            lines += [f"- *Concepts:* {', '.join(linked)}"]
+        lines += [""]
     lines += ["## Key points", ""] + [f"- {t}" for t in a["key_takeaways"]] + [""]
     if a.get("glossary"):
         lines += ["## Glossary", ""] + [f"- **{g['term']}** — {g['definition']} {g.get('loc', '')}".rstrip()
