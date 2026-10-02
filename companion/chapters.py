@@ -22,6 +22,7 @@ from . import chunking, offline, speech
 from .ingest import locator
 
 READING_PACE = 2.5     # words per second: the position an untimed word is given for TextTiling
+SNAP = 3               # a topic boundary this many segments from a heading moves to the heading
 METHODS = ("headings", "chapters", "lexical", "whole", "model")
 _NUMBERING = re.compile(r"^\s*(?:(?:chapter|part|section|unit|lecture)\s+)?(?:\d+(?:\.\d+)*|[ivxlc]+)[.:)]?\s+(?=\S)", re.I)
 
@@ -43,11 +44,11 @@ def _from_structure(segments: list[dict], outline: list[dict] | None) -> tuple[l
     chapter_id of the search passages inside it."""
     index = {id(s): i for i, s in enumerate(segments)}
     groups: list[dict] = []
-    pending: list[int] = []          # text before the first chapter joins the first chapter
     for section in chunking.sections(segments, outline):
         ids = [index[id(s)] for s in section["segments"]]
-        if section["chapter_no"] is None:
-            (groups[-1]["indices"] if groups else pending).extend(ids)
+        if section["chapter_no"] is None:   # text before the first chapter: _fill gives it to the first
+            if groups:
+                groups[-1]["indices"].extend(ids)
             continue
         if groups and groups[-1]["chunk_chapter"] == section["chapter_no"]:
             groups[-1]["indices"].extend(ids)
@@ -55,7 +56,6 @@ def _from_structure(segments: list[dict], outline: list[dict] | None) -> tuple[l
             groups.append({"title": section["chapter"] or "", "chunk_chapter": section["chapter_no"], "indices": ids})
     if not groups:
         return [], None
-    groups[0]["indices"] = pending + groups[0]["indices"]
     timed = any(s.get("start") is not None for s in segments) and not any(s.get("kind") for s in segments)
     method = ((outline or [{}])[0].get("method") or "lexical") if timed else "headings"
     return groups, method
@@ -77,22 +77,39 @@ def _lexical(segments: list[dict]) -> list[dict]:
     sections = speech.outline(probe)
     if len(sections) < 2:
         return []
-    groups = [{"title": s["title"], "chunk_chapter": None, "indices": []} for s in sections]
-    k = 0
-    for p in probe:
-        while k + 1 < len(sections) and p["start"] >= sections[k + 1]["start"]:
-            k += 1
-        groups[k]["indices"].append(p["i"])
-    # A heading that ends up last in a chapter opens the next one.
-    for a, b in zip(groups, groups[1:]):
-        while len(a["indices"]) > 1 and segments[a["indices"][-1]].get("kind") == "heading":
-            b["indices"].insert(0, a["indices"].pop())
+    cuts, k = [], 0   # positions in probe where a new section starts
+    for j, p in enumerate(probe):
+        if k + 1 < len(sections) and p["start"] >= sections[k + 1]["start"]:
+            while k + 1 < len(sections) and p["start"] >= sections[k + 1]["start"]:
+                k += 1
+            cuts.append(j)
+    # TextTiling cuts at its ~20-word blocks, so a cut can land a line or two from a subheading the
+    # document has right there: the heading is where the topic really changes. A heading never ends
+    # a chapter either way.
+    is_heading = [segments[p["i"]].get("kind") == "heading" for p in probe]
+    for n, cut in enumerate(cuts):
+        low = (cuts[n - 1] if n else 0) + 1
+        high = cuts[n + 1] if n + 1 < len(cuts) else len(probe)
+        near = [h for h in range(max(low, cut - SNAP), min(high, cut + SNAP + 1)) if is_heading[h]]
+        if near:
+            cut = min(near, key=lambda h: (abs(h - cut), h))
+        while cut - 1 >= low and is_heading[cut - 1]:   # headings directly above go with it
+            cut -= 1
+        cuts[n] = cut
+    edges = [0] + cuts + [len(probe)]
+    groups = []
+    for section, a, b in zip(sections, edges, edges[1:]):
+        title, j = section["title"], a
+        while j < b and is_heading[j]:   # a chapter that opens with a heading is named by it (the innermost)
+            title, j = probe[j]["text"], j + 1
+        groups.append({"title": title, "chunk_chapter": None, "indices": [p["i"] for p in probe[a:b]]})
     return [g for g in groups if g["indices"]]
 
 
 def _fill(groups: list[dict], segments: list[dict]) -> None:
-    """Give blank segments (which no detector sees) to the chapter before them, so every segment
-    belongs to exactly one chapter and each chapter is a contiguous range."""
+    """Give the segments no chapter claimed (blank ones, which no detector sees, and text before the
+    first heading) to the chapter before them, or to the first chapter, so every segment belongs to
+    exactly one chapter and each chapter is a contiguous range."""
     owner = {i: n for n, g in enumerate(groups) for i in g["indices"]}
     current = 0
     for i in range(len(segments)):

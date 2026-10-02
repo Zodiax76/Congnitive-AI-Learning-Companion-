@@ -136,6 +136,21 @@ def test_a_document_with_one_heading_is_divided_by_its_topics():
         assert doc[c["segments"][1] - 1]["kind"] != "heading"
 
 
+def test_a_topic_boundary_moves_to_the_subheading_next_to_it():
+    """TextTiling cuts at ~20-word blocks; a document's subheading a line or two away is the real cut,
+    and names the chapter."""
+    doc = [{"text": "Three Topics", "start": None, "page": 1, "kind": "heading", "heading_path": ["Three Topics"]}]
+    heads = []
+    for names, topic in ((["Layers"], NETWORKS), (["Part two", "Plants"], PHOTOSYNTHESIS), (["Stars"], ASTRONOMY)):
+        heads.append(len(doc))   # "Part two" directly above "Plants": both open the chapter, the inner one names it
+        doc += [{"text": name, "start": None, "page": 1, "kind": "heading", "heading_path": ["Three Topics"]} for name in names]
+        doc += [{"text": line, "start": None, "page": 1, "kind": "paragraph", "heading_path": ["Three Topics"]}
+                for line in topic + topic[::-1][1:]]
+    found = chapters.detect(doc)
+    assert [(c["segments"][0], c["title"], c["method"]) for c in found] == [
+        (0, "Layers", "lexical"), (heads[1], "Plants", "lexical"), (heads[2], "Stars", "lexical")]
+
+
 def test_short_material_is_one_chapter():
     segs = untimed(NETWORKS[:3])
     found = chapters.detect(segs)
@@ -186,6 +201,7 @@ def test_chapter_summaries_come_from_their_own_chapter(notes):
         assert all(s.rstrip(".") in text for s in sentences)          # extractive, and from this chapter only
         assert sec["points"] and all(LOC.search(p).group(0) == f"[p. {sec['page']}]" for p in sec["points"])
         assert not any(p.rsplit(" [", 1)[0] in sec["summary"] for p in sec["points"])   # no point repeats the summary
+        assert len(sentences) == len(set(sentences))   # the notes repeat a paragraph; the summary doesn't
 
 
 def test_tables_figures_and_references_are_not_summarised_or_tested(notes):
