@@ -267,12 +267,14 @@ def _clean(text: str) -> str:
 
 # ---------------------------------------------------------------- study pack
 
-CONTENT_EXCLUDED = {"heading", "reference"}   # headings name chapters; reference entries aren't material to learn
+# Not sentences to summarise, define or test: headings name chapters, reference entries cite other
+# work, and a table's cells or a figure's caption read as fragments once run together.
+CONTENT_EXCLUDED = {"heading", "reference", "table", "figure", "caption"}
 
 
 def _chapter_units(segments: list[dict], chapters: list[dict]) -> tuple[list[dict], list[list[dict]]]:
-    """Units of each chapter (a unit never crosses a chapter), numbered across the whole material.
-    Headings and reference entries are left out: they are not sentences to summarise or test."""
+    """Units of each chapter (a unit never crosses a chapter), numbered across the whole material,
+    without the blocks in CONTENT_EXCLUDED."""
     units, per_chapter = [], []
     for ch in chapters:
         a, b = ch["segments"]
@@ -295,7 +297,7 @@ def _summarise_chapter(units: list[dict], weights: dict[str, float], max_words: 
     # A summary states things: the lecturer's questions ("So how does a model learn?") are left out.
     ranked = [u for u in sorted(units, key=lambda u: (-_unit_score(u, scoring), u["i"]))
               if len(u["text"].split()) >= 6 and not u["text"].rstrip().endswith("?")]
-    ranked = ranked or units[:1]
+    ranked = _distinct(ranked or units[:1])
     chosen, n = [], 0
     for u in ranked:
         size = len(u["text"].split())
@@ -306,6 +308,17 @@ def _summarise_chapter(units: list[dict], weights: dict[str, float], max_words: 
     ids = {u["i"] for u in chosen}
     points = [u for u in ranked if u["i"] not in ids and _unit_score(u, scoring) > 0][:3] or chosen
     return sorted(chosen, key=lambda u: u["i"]), sorted(points, key=lambda u: u["i"])
+
+
+def _distinct(units: list[dict]) -> list[dict]:
+    """Drop a unit that repeats one already listed (material often restates a sentence word for word)."""
+    seen, out = set(), []
+    for u in units:
+        key = " ".join(words(u["text"]))
+        if key not in seen:
+            seen.add(key)
+            out.append(u)
+    return out
 
 
 def _join(items: list[str]) -> str:
@@ -336,19 +349,26 @@ def executive_summary(opening: dict | None, sections: list[dict], concepts: list
 def detailed_summary(concepts: list[dict], def_units: dict[str, dict], units: list[dict], weights: dict[str, float],
                      limit: int = 6) -> list[dict]:
     """Concept-oriented explanation (5.1): for each main concept, its definition and what else the
-    material says about it, in reading order, every sentence with its locator."""
+    material says about it, in reading order, every sentence with its locator. No sentence is used
+    twice, so two concepts defined by the same sentence give one entry (the more important one)."""
+    key = lambda u: " ".join(words(u["text"]))   # noqa: E731
     out, used = [], set()
-    main = sorted(concepts, key=lambda c: (-c["importance"], def_units[c["term"]]["i"]))[:limit]
+    ranked = sorted(concepts, key=lambda c: (-c["importance"], def_units[c["term"]]["i"]))
+    main = []
+    for c in ranked:
+        if len(main) < limit and key(def_units[c["term"]]) not in {key(def_units[m["term"]]) for m in main}:
+            main.append(c)
+    homes = {key(def_units[m["term"]]) for m in main}   # each main concept's definition is kept for its own entry
     for c in sorted(main, key=lambda c: def_units[c["term"]]["i"]):
         pat, home = _term_pattern(c["term"]), def_units[c["term"]]
         others = {t: w for t, w in weights.items() if t.lower() != c["term"].lower()}
         # Supporting sentences connect the concept to another one; a passing mention says nothing about it.
-        support = [u for u in units if u["i"] != home["i"] and u["i"] not in used and pat.search(u["text"])
+        support = [u for u in units if key(u) not in used and key(u) not in homes and pat.search(u["text"])
                    and 6 <= len(u["text"].split()) <= 45 and not u["text"].rstrip().endswith("?")
                    and _unit_score(u, others) > 0]
-        support = sorted(support, key=lambda u: (-_unit_score(u, weights), u["i"]))[:2]
+        support = _distinct(sorted(support, key=lambda u: (-_unit_score(u, weights), u["i"])))[:2]
         picked = sorted([home] + support, key=lambda u: u["i"])
-        used.update(u["i"] for u in picked)
+        used.update(key(u) for u in picked)
         out.append({"concept": c["term"],
                     "text": " ".join(f"{_clean(u['text'])} {u['loc']}".strip() for u in picked)})
     return out
@@ -412,7 +432,9 @@ def study_pack(title: str, segments: list[dict], chapters: list[dict] | None = N
                               "words": total_words, "references": False}, units, weights, concepts, def_units)]
 
     # Summary: the opening statement plus the definitions of the three most important concepts.
-    opening = next((u for u in units[1:] + units[:1] if len(u["text"].split()) >= 8 and "?" not in u["text"]), units[0])
+    # A document opens with its subject; a talk often with a greeting, so its first sentence is tried last.
+    order = units if sections[0].get("method") == "headings" else units[1:] + units[:1]
+    opening = next((u for u in order if len(u["text"].split()) >= 8 and "?" not in u["text"]), units[0])
     top_defs = [def_units[c["term"]] for c in sorted(concepts, key=lambda c: -c["importance"])[:3]]
     summary_units = sorted({u["i"]: u for u in [opening] + top_defs}.values(), key=lambda u: u["i"])
     summary_ids = {u["i"] for u in summary_units}
