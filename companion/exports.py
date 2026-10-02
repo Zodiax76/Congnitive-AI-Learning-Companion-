@@ -75,6 +75,9 @@ def report_pdf(report: dict) -> bytes:
         pdf.set_text_color(30, 34, 51)
         pdf.multi_cell(0, 5.5, clean(value), new_x="LMARGIN", new_y="NEXT")
 
+    if a.get("executive_summary"):
+        heading("In brief")
+        text(a["executive_summary"])
     heading("Summary")
     text(a["summary"])
     if a.get("topics"):
@@ -83,12 +86,21 @@ def report_pdf(report: dict) -> bytes:
     heading("Chapters")
     for n, ch in enumerate(a.get("sections", []), 1):
         span = ch.get("loc", "") + (f" – {ch['end_loc']}" if ch.get("end_loc") and ch.get("end_loc") != ch.get("loc") else "")
-        text(f"{n}. {ch['title']}  {span}", size=11, bold=True, gap=0.5)
+        text(f"{ch.get('no', n)}. {ch['title']}  {span}", size=11, bold=True, gap=0.5)
         if ch.get("summary"):
             text(ch["summary"], size=10, color=(70, 76, 96), gap=0.8)
         for p in ch.get("points", []):
             bullet(p)
+        linked = [*(ch.get("concepts") or []), *(ch.get("terms") or [])]
+        if linked:
+            text("Concepts: " + ", ".join(linked), size=9.5, color=(99, 107, 128), gap=0.5)
         pdf.ln(1)
+
+    if a.get("detailed_summary"):
+        heading("Detailed summary")
+        for d in a["detailed_summary"]:
+            text(d["concept"][:1].upper() + d["concept"][1:], size=10.5, bold=True, gap=0.3)
+            text(d["text"], size=10, gap=1.2)
 
     heading("Key points")
     for t in a.get("key_takeaways", []):

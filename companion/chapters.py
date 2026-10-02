@@ -199,7 +199,7 @@ def _where(loc: str, term: str, chapters: list[dict], locs: list[set], texts: li
 def link(analysis: dict, quiz: list[dict], flashcards: list[dict], segments: list[dict]) -> None:
     """Connect each chapter to its concepts, glossary terms, questions and flashcards (in place).
 
-    Each concept gets `chapter` (its chapter's number); each chapter gets `concepts`, `terms`,
+    Each concept and detailed-summary entry gets `chapter` (its chapter's number); each chapter gets `concepts`, `terms`,
     `questions` and `flashcards` (how many of each test a concept introduced in it)."""
     sections = [s for s in analysis.get("sections", []) if s.get("segments")]
     if not sections:
@@ -221,6 +221,11 @@ def link(analysis: dict, quiz: list[dict], flashcards: list[dict], segments: lis
         if n is not None:
             owner[key] = n
             terms.setdefault(n, []).append(g["term"])
+    for d in analysis.get("detailed_summary", []):
+        n = owner.get(d["concept"].lower())
+        if n is None:
+            n = _where("", d["concept"], sections, locs, texts)
+        d["chapter"] = sections[n]["no"] if n is not None else None
     for n, ch in enumerate(sections):
         ch["concepts"] = [c["term"] for c in analysis.get("concepts", []) if owner.get(c["term"].lower()) == n]
         ch["terms"] = terms.get(n, [])

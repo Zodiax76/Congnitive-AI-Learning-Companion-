@@ -131,6 +131,8 @@ audio.player { aspect-ratio: auto; background: transparent; }
 .transcript .seg:hover { background: var(--surface-2); }
 .transcript .topic-head { font-weight: 700; margin: 12px 6px 2px; }
 .transcript .topic-head:first-child { margin-top: 0; }
+.transcript .seg-anchor { display: block; height: 0; }
+.transcript .seg-anchor:first-child + .topic-head { margin-top: 0; }
 .transcript .speaker-head { color: var(--muted); font-size: .8rem; font-weight: 600; margin: 6px 6px 0; }
 .ts { color: var(--accent); font-variant-numeric: tabular-nums; cursor: pointer; font-weight: 600; white-space: nowrap; font-size: .85em; }
 .ts:hover { text-decoration: underline; }

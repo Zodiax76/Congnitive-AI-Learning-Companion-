@@ -17,12 +17,12 @@ from typing import Callable
 
 from platform_core import config, models
 
-from . import chunking, offline
+from . import chapters as chaptering, chunking, offline
 from .ingest import locator
 
 log = logging.getLogger("companion.ai")
 
-PROMPT_VERSION = "2026-10-01.1"
+PROMPT_VERSION = "2026-10-02.1"   # .1: summary levels; chapters given to the model when the structure is known
 FULL_CONTEXT_CHARS = 24_000   # beyond this, chat sends retrieved passages instead of everything
 LONG_MATERIAL_WORDS = 3_000   # beyond this, the study pack summarises part by part first
 
@@ -134,7 +134,9 @@ BLOOM = ["remember", "understand", "apply", "analyze"]
 RELATIONS = ["is a", "part of", "causes", "involves", "example of", "contrasts with", "related to"]
 
 OUTLINE_SCHEMA = _obj({
+    "executive_summary": _STR,
     "summary": _STR,
+    "detailed_summary": {"type": "array", "items": _obj({"concept": _STR, "text": _STR})},
     "topics": _STRS,
     "sections": {"type": "array", "items": _obj({"title": _STR, "loc": _STR, "end_loc": _STR, "summary": _STR, "points": _STRS})},
     "key_takeaways": _STRS,
@@ -164,10 +166,13 @@ locators, use ""."""
 
 OUTLINE_PROMPT = f"""You turn lecture material into study notes. {GROUNDING}
 Return:
+- executive_summary: a short overview in 1-2 sentences (at most 50 words).
 - summary: one paragraph of 4-6 sentences.
+- detailed_summary: a concept-oriented explanation: for each of the 3-6 main concepts, 2-4 sentences \
+saying what it is and how it connects to the rest of the material, each sentence ending with a locator.
 - topics: 3-8 short topic names in order.
 - sections: the chapters of the material in order (3-8). loc is where the chapter starts, end_loc where \
-it ends, summary is one sentence, points are 2-4 short key points each ending with a locator.
+it ends, summary is 2-3 sentences, points are 2-4 short key points each ending with a locator.
 - key_takeaways: 3-6 key points a student must remember.
 - prerequisites: prior knowledge assumed (may be empty).
 - difficulty, difficulty_reason (one sentence), study_minutes (to learn it properly)."""
@@ -187,6 +192,15 @@ exactly 4 options (plain text, without "A)" labels), one correct; answer is the 
 option, where the first option is A. Wrong options must be plausible. concept is the concept tested. \
 explanation says why the correct option is right and ends with a locator."""
 
+CHAPTERS_NOTE = """The chapters of this material are already known from its structure; lines starting with \
+"## Chapter" mark where each begins. Return `sections` for exactly these chapters, in this order, with \
+the loc and end_loc shown here:
+{chapters}
+{titles}"""
+KEEP_TITLES = "Keep each chapter's title exactly as written."
+BETTER_TITLES = ("These titles are only keywords: give each chapter a short descriptive title (at most 8 words) "
+                 "for what it teaches.")
+
 PART_PROMPT = f"""You summarise one part of a longer lecture. {GROUNDING}
 Return a short title, a 2-3 sentence summary, 3-6 key points each ending with a locator, and the \
 technical terms explained in this part with definitions and locators."""
@@ -194,9 +208,22 @@ technical terms explained in this part with definitions and locators."""
 
 # ---------------------------------------------------------------- study pack
 
-def _condense(engine: str, title: str, segments: list[dict]) -> str:
-    """Map step for long material: summarise ~2,500-word parts, return the notes as new "material"."""
-    lines = render_material(segments).splitlines()
+def _material(segments: list[dict], chapters: list[dict]) -> str:
+    """The material as locator lines; when its chapters are known, each opens with a "## Chapter" line."""
+    if len(chapters) < 2:
+        return render_material(segments)
+    out = []
+    for ch in chapters:
+        body = render_material(chaptering.chapter_segments(segments, ch))
+        if body:
+            out += [f"## Chapter {ch['no']}: {ch['title']}", body]
+    return "\n".join(out)
+
+
+def _condense(engine: str, title: str, material: str) -> str:
+    """Map step for long material: summarise ~2,500-word parts, return the notes as new "material".
+    Chapter marker lines are kept, so the model still sees where each chapter begins."""
+    lines = material.splitlines()
     parts, buf, words = [], [], 0
     for line in lines:
         buf.append(line)
@@ -210,7 +237,9 @@ def _condense(engine: str, title: str, segments: list[dict]) -> str:
     for n, part in enumerate(parts, 1):
         p = _complete(engine, PART_PROMPT, f"Lecture: {title} (part {n} of {len(parts)})\n\n<material>\n{part}\n</material>",
                       schema=PART_SCHEMA, max_tokens=2048)
-        first_loc = part.split("]", 1)[0] + "]" if part.startswith("[") else ""
+        notes += [line for line in part.splitlines() if line.startswith("## Chapter")]
+        first = next((line for line in part.splitlines() if line.startswith("[")), "")
+        first_loc = first.split("]", 1)[0] + "]" if first else ""
         notes.append(f"{first_loc} PART {n}: {p['title']}. {p['summary']}")
         notes += [pt for pt in p["points"]]
         notes += [f"{t['loc']} {t['term']}: {t['definition']}".strip() for t in p["terms"]]
@@ -237,13 +266,43 @@ def _check_answer(options: list[str], explanation: str, chosen: int) -> int:
     return chosen
 
 
-def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, quiz: list[dict]) -> tuple[dict, list[dict], dict]:
-    """Make model output safe to use: real locators, consistent terms, valid questions.
+def _same_title(a: str, b: str) -> bool:
+    norm = lambda t: " ".join(offline.words(chaptering.plain_title(t)))   # noqa: E731
+    return bool(norm(a)) and norm(a) == norm(b)
+
+
+def _merge_chapters(chapters: list[dict], proposed: list[dict], fallback: list[dict], repairs: dict) -> list[dict]:
+    """Known chapters keep their structure (title, range, times, pages); the model writes their
+    summaries and points. A model section is matched to a chapter by position when it returned one per
+    chapter, else by title. A chapter the model skipped keeps the extractive summary."""
+    by_position = len(proposed) == len(chapters)
+    sections = []
+    for i, (ch, fb) in enumerate(zip(chapters, fallback)):
+        match = proposed[i] if by_position else next((p for p in proposed if _same_title(p["title"], ch["title"])), None)
+        if ch["references"]:
+            sections.append(fb)
+            continue
+        title = fb["title"]
+        if ch["method"] == "lexical" and match and by_position and 0 < len(match["title"].split()) <= 10:
+            title = match["title"]   # TextTiling titles are keywords; a model's name for the chapter reads better
+        filled = not (match and match["summary"])
+        repairs["chapters_filled"] += filled
+        sections.append({**fb, "title": title,
+                         "summary": fb["summary"] if filled else match["summary"],
+                         "points": (match["points"] if match and match["points"] else fb["points"])})
+    return sections
+
+
+def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, quiz: list[dict],
+            chapters: list[dict] | None = None) -> tuple[dict, list[dict], dict]:
+    """Make model output safe to use: real locators, consistent terms, valid questions, and chapters
+    that follow the material's structure when it is known.
 
     Returns (analysis, quiz, repairs) where repairs counts what had to be corrected.
     """
+    chapters = chapters if chapters is not None else chaptering.detect(segments)
     repairs = {"locators_replaced": 0, "locators_added": 0, "answers_corrected": 0, "questions_dropped": 0,
-               "echoes_removed": 0, "topped_up": []}
+               "echoes_removed": 0, "chapters_filled": 0, "topped_up": []}
 
     def real(text: str) -> bool:
         if not text.strip():
@@ -274,6 +333,11 @@ def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, qui
         loc = fix_loc(m.group(1) if m else "", body)
         return f"{body.strip()} {loc}".strip()
 
+    def fix_text(text: str) -> str:
+        """Every locator inside a paragraph must be real; an invented one becomes the passage it came from."""
+        return re.sub(r"\[[^\]]+\]", lambda m: fix_loc(m.group(0), text[max(0, m.start() - 200):m.start()]) or "",
+                      text).replace("  ", " ").strip()
+
     seen, clean = set(), []
     for c in concepts.get("concepts", []):
         term = c["term"].strip()
@@ -282,7 +346,7 @@ def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, qui
             clean.append({"term": term, "definition": c["definition"].strip(),
                           "loc": fix_loc(c["loc"], f"{term} {c['definition']}"),
                           "importance": max(1, min(5, int(c.get("importance") or 3)))})
-    fallback = offline.study_pack(title, segments)
+    fallback = offline.study_pack(title, segments, chapters)
     if len(clean) < 4:  # a small model can under-deliver; top up with the extractive engine
         repairs["topped_up"].append("concepts")
         clean += [c for c in fallback["analysis"]["concepts"] if c["term"].lower() not in seen][: 8 - len(clean)]
@@ -306,13 +370,23 @@ def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, qui
             if (r["source"].lower(), r["target"].lower()) not in pairs and (r["target"].lower(), r["source"].lower()) not in pairs:
                 relations.append(r)
 
-    sections = [{"title": s["title"].strip(),
+    proposed = [{"title": s["title"].strip(),
                  "loc": fix_loc(s["loc"], s["title"] + " " + s["summary"]),
                  "end_loc": fix_loc(s.get("end_loc", ""), " ".join(s["points"][-1:]) or s["summary"]),
                  "summary": s["summary"].strip() if real(s["summary"]) else "",
                  "points": [fix_point(p) for p in s["points"] if real(p)]}
                 for s in outline.get("sections", []) if real(s["title"])]
-    if len(sections) < 2:
+    sections = []
+    if len(chapters) >= 2:      # the structure is known: it decides the chapters
+        sections = _merge_chapters(chapters, proposed, fallback["analysis"]["sections"], repairs)
+    elif len(proposed) >= 2:    # nothing to go on but the model's own topic boundaries
+        found, kept = chaptering.from_locators(segments, proposed)
+        if len(found) >= 2:
+            sections = [{**{k: f[k] for k in ("no", "method", "segments", "start", "end", "page", "end_page", "words",
+                                               "references")},
+                         "title": k["title"], "loc": f["loc"], "end_loc": f["end_loc"], "summary": k["summary"],
+                         "points": k["points"]} for f, k in zip(found, kept)]
+    if not sections:
         repairs["topped_up"].append("chapters")
         sections = fallback["analysis"]["sections"]
 
@@ -320,15 +394,26 @@ def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, qui
     if not real(summary) or len(summary.split()) < 25:
         repairs["topped_up"].append("summary")
         summary = fallback["analysis"]["summary"]
+    executive = (outline.get("executive_summary") or "").strip()
+    if not real(executive) or not 5 <= len(executive.split()) <= 80:
+        repairs["topped_up"].append("executive_summary")
+        executive = fallback["analysis"]["executive_summary"]
+    detailed = [{"concept": d["concept"].strip(), "text": fix_text(d["text"])} for d in outline.get("detailed_summary") or []
+                if real(d.get("concept", "")) and real(d.get("text", "")) and len(d["text"].split()) >= 6]
+    if not detailed:
+        repairs["topped_up"].append("detailed_summary")
+        detailed = fallback["analysis"]["detailed_summary"]
     points = [fix_point(t) for t in outline["key_takeaways"] if real(t) and len(t.split()) >= 4]
     if not points:
         repairs["topped_up"].append("key_points")
         points = fallback["analysis"]["key_takeaways"]
 
     analysis = {
+        "executive_summary": executive,
         "summary": summary,
+        "detailed_summary": detailed,
         "topics": [t for t in outline["topics"] if real(t)] or [s["title"] for s in sections],
-        "concepts": clean, "sections": sections,
+        "concepts": clean, "sections": sections, "chapter_method": sections[0]["method"],
         "key_takeaways": points,
         "prerequisites": [p for p in outline["prerequisites"] if real(p)],
         "difficulty": outline["difficulty"], "difficulty_reason": outline["difficulty_reason"],
@@ -359,28 +444,43 @@ def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, qui
     return analysis, valid, repairs
 
 
-def study_pack(title: str, segments: list[dict]):
+def _chapters_note(chapters: list[dict]) -> str:
+    listing = "\n".join(f"{c['no']}. {c['title']} {c['loc']}" + (f" – {c['end_loc']}" if c["end_loc"] != c["loc"] else "")
+                        for c in chapters)
+    return CHAPTERS_NOTE.format(chapters=listing.rstrip(),
+                                titles=BETTER_TITLES if chapters[0]["method"] == "lexical" else KEEP_TITLES)
+
+
+def study_pack(title: str, segments: list[dict], outline: list[dict] | None = None):
+    """The study kit. outline: the speech outline of a timed transcript (source_meta.speech.outline),
+    which with a PDF's headings decides the chapters."""
     started = time.time()
+    chapters = chaptering.detect(segments, outline)
 
     def model(engine):
         words = sum(len(s["text"].split()) for s in segments)
-        material = _condense(engine, title, segments) if words > LONG_MATERIAL_WORDS else render_material(segments)
+        material = _material(segments, chapters)
+        if words > LONG_MATERIAL_WORDS:
+            material = _condense(engine, title, material)
         user = f"Title: {title}\n\n<material>\n{material}\n</material>"
-        outline = _complete(engine, OUTLINE_PROMPT, user, schema=OUTLINE_SCHEMA, max_tokens=4096)
+        system = OUTLINE_PROMPT + ("\n" + _chapters_note(chapters) if len(chapters) >= 2 else "")
+        outline_reply = _complete(engine, system, user, schema=OUTLINE_SCHEMA, max_tokens=4096)
         concepts = _complete(engine, CONCEPTS_PROMPT, user, schema=CONCEPTS_SCHEMA, max_tokens=6144)
         terms = ", ".join(c["term"] for c in concepts.get("concepts", []))
         quiz = _complete(engine, QUIZ_PROMPT, f"Concepts to test: {terms}\n\n{user}", schema=QUIZ_SCHEMA,
                          max_tokens=4096)["quiz"]
-        analysis, quiz, repairs = _repair(title, segments, outline, concepts, quiz)
+        analysis, quiz, repairs = _repair(title, segments, outline_reply, concepts, quiz, chapters)
         label = f"local AI ({models.llm().name})"
-        pack = offline.finish_pack(title, analysis, quiz, label)
+        pack = offline.finish_pack(title, analysis, quiz, label, segments)
         pack["repairs"] = repairs
         return pack
 
-    pack, engine = _with_fallback("study_pack", model, lambda: offline.study_pack(title, segments))
+    pack, engine = _with_fallback("study_pack", model, lambda: offline.study_pack(title, segments, chapters))
     input_hash = hashlib.sha256(json.dumps(segments, sort_keys=True).encode()).hexdigest()
     pack["provenance"] = provenance(engine, input_sha256=input_hash, seconds=round(time.time() - started, 1),
                                     words=sum(len(s["text"].split()) for s in segments),
+                                    chapters=len(pack["analysis"]["sections"]),
+                                    chapter_method=pack["analysis"].get("chapter_method"),
                                     repairs=pack.pop("repairs", None))
     return pack, engine
 

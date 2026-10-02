@@ -349,7 +349,7 @@ def detailed_summary(concepts: list[dict], def_units: dict[str, dict], units: li
         support = sorted(support, key=lambda u: (-_unit_score(u, weights), u["i"]))[:2]
         picked = sorted([home] + support, key=lambda u: u["i"])
         used.update(u["i"] for u in picked)
-        out.append({"concept": c["term"], "chapter": home.get("ch"),
+        out.append({"concept": c["term"],
                     "text": " ".join(f"{_clean(u['text'])} {u['loc']}".strip() for u in picked)})
     return out
 

@@ -191,6 +191,12 @@ function seek(seconds) {
 document.addEventListener("error", (e) => { if (e.target.classList?.contains("thumb")) e.target.remove(); }, true);
 
 document.addEventListener("click", (e) => {
+  const link = e.target.closest(".seg-link");
+  if (link) {
+    e.preventDefault();
+    document.getElementById(`seg-${link.dataset.i}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    return;
+  }
   const ts = e.target.closest(".ts");
   if (!ts) return;
   if (ts.dataset.t !== undefined) seek(+ts.dataset.t);
@@ -622,7 +628,15 @@ function blockHtml(s) {
   }
 }
 
+// An anchor where each chapter starts, so the Chapters tab can scroll the transcript to it.
+function chapterAnchors(L) {
+  const starts = new Set(((L.analysis || {}).sections || []).filter((c) => c.segments).map((c) => +c.segments[0]));
+  return (i) => starts.has(i) ? `<span class="seg-anchor" id="seg-${i}"></span>` : "";
+}
+
 function transcriptHtml(L) {
+  const anchor = chapterAnchors(L);
+  const index = new Map(L.segments.map((s, i) => [s, i]));
   if (L.source_type === "pdf") {
     const pages = new Map();
     for (const s of L.segments) { if (!pages.has(s.page)) pages.set(s.page, []); pages.get(s.page).push(s); }
@@ -634,17 +648,17 @@ function transcriptHtml(L) {
         const printed = segs[0].page_label && segs[0].page_label !== String(page) ? `<span class="small muted" title="The page number printed on the page">printed ${esc(segs[0].page_label)}</span>` : "";
         return `<div class="page-group"><div class="page-head"><span class="ts" data-page="${page}">p. ${page}</span>${printed}
             ${ocr.length ? `<span class="badge ocr" title="This page is a scanned image; its text was read with OCR">OCR ${conf}%</span>` : ""}</div>
-          ${segs.map(blockHtml).join("")}</div>`;
+          ${segs.map((s) => anchor(index.get(s)) + blockHtml(s)).join("")}</div>`;
       }).join("");
   }
   const topics = (L.source_meta?.speech?.outline || []).slice();
   let turn = null;
-  return L.segments.map((s) => {
-    if (s.start === null || s.start === undefined) return `<div class="seg"><span>${esc(s.text)}</span></div>`;
+  return L.segments.map((s, i) => {
+    if (s.start === null || s.start === undefined) return `${anchor(i)}<div class="seg"><span>${esc(s.text)}</span></div>`;
     let head = "";
     while (topics.length && +topics[0].start <= s.start + 0.001) head += `<div class="topic-head">${esc(topics.shift().title)}</div>`;
     if (s.turn !== undefined && s.turn !== turn) { head += `<div class="speaker-head">${esc(speakerName(s))}</div>`; turn = s.turn; }
-    return `${head}<div class="seg" data-t="${s.start}"><span class="ts" data-t="${s.start}">${fmtTime(s.start)}</span><span>${esc(s.text)}</span></div>`;
+    return `${anchor(i)}${head}<div class="seg" data-t="${s.start}"><span class="ts" data-t="${s.start}">${fmtTime(s.start)}</span><span>${esc(s.text)}</span></div>`;
   }).join("");
 }
 
@@ -669,6 +683,7 @@ function tabOverview(panel, L) {
       <div><span class="small muted">Key concepts</span><b>${a.concepts.length}</b></div>
       <div><span class="small muted">Your mastery</span><b>${overall ?? "–"}${overall != null ? "%" : ""}</b></div>
     </div>
+    ${a.executive_summary ? `<h3>In brief</h3><p><b>${text(a.executive_summary)}</b></p>` : ""}
     <h3>Summary</h3><p>${text(a.summary)}</p>
     <p class="small muted">${esc(a.difficulty_reason)}</p>
     <h3>Topics</h3><div style="margin-bottom:14px">${a.topics.map((t) => `<span class="chip accent">${esc(t)}</span>`).join("")}</div>
@@ -679,19 +694,53 @@ function tabOverview(panel, L) {
         <span class="dots" title="Importance ${c.importance}/5">${"●".repeat(c.importance)}${"○".repeat(Math.max(0, 5 - c.importance))}</span></div>
         <div class="small">${text(c.definition)} ${text(c.loc || "")}</div>
         <div style="margin-top:6px">${meter(mastery[c.term.toLowerCase()])}</div></div>`).join("")}</div>
+    ${a.detailed_summary?.length ? `<details class="detailed" style="margin-bottom:14px"><summary><b>Detailed summary</b>
+      <span class="small muted">· concept by concept</span></summary>${a.detailed_summary.map((d) => `
+      <div style="margin:8px 0"><b style="text-transform:capitalize">${esc(d.concept)}</b>${d.chapter ? ` <span class="small muted">· chapter ${+d.chapter}</span>` : ""}
+        <div class="small">${text(d.text)}</div></div>`).join("")}</details>` : ""}
     <h3>Key points</h3><ul>${a.key_takeaways.map((t) => `<li>${text(t)}</li>`).join("")}</ul>
     <p class="small muted">${a.sections.length} chapters · ${(a.glossary || []).length} glossary terms · ${(a.relations || []).length} concept links —
       see the Chapters, Glossary and Knowledge graph tabs.</p>`;
 }
 
+const CHAPTER_METHOD = {
+  headings: "Chapters follow the document's headings.",
+  chapters: "Chapters are the video's own chapters.",
+  lexical: "Chapters were found where the lecture's vocabulary changes.",
+  model: "Chapters were proposed by the local AI.",
+  whole: "The material is short, so it is one chapter.",
+};
+
+// Where a chapter is: a time range (clickable), a page range, or its locators for lessons from before Phase 5.
+function chapterSpan(c) {
+  if (c.start !== null && c.start !== undefined) {
+    return `<span class="ts" data-t="${+c.start}">${fmtTime(+c.start)}</span>${c.end > c.start ? `–${fmtTime(+c.end)}` : ""}`;
+  }
+  if (c.page) {
+    const open = `<span class="ts" data-page="${+c.page}">p. ${+c.page}</span>`;
+    return c.end_page && c.end_page !== c.page ? `${open}–${+c.end_page}` : open;
+  }
+  return `${text(c.loc || "")}${c.end_loc && c.end_loc !== c.loc ? ` – ${text(c.end_loc)}` : ""}`;
+}
+
 function tabChapters(panel, L) {
   const chapters = L.analysis.sections;
-  panel.innerHTML = `<p class="muted small">Chapters detected in the material. Click a time to jump there.</p>
-    <div class="stack">${chapters.map((c, i) => `<div class="concept">
-      <div class="row spread"><b>${i + 1}. ${esc(c.title)}</b>
-        <span class="small">${text(c.loc || "")}${c.end_loc && c.end_loc !== c.loc ? ` – ${text(c.end_loc)}` : ""}</span></div>
+  const method = CHAPTER_METHOD[L.analysis.chapter_method || chapters[0]?.method];
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  panel.innerHTML = `<p class="muted small">${method ? esc(method) + " " : "Chapters detected in the material. "}Click a time or page to jump there.</p>
+    <div class="stack">${chapters.map((c, i) => {
+      const linked = [...(c.concepts || []), ...(c.terms || [])];
+      const practice = [c.questions && `<a href="#/lesson/${L.id}/quiz">${count(c.questions, "question", "questions")}</a>`,
+        c.flashcards && `<a href="#/lesson/${L.id}/cards">${count(c.flashcards, "flashcard", "flashcards")}</a>`].filter(Boolean);
+      return `<div class="concept">
+      <div class="row spread"><b>${+(c.no || i + 1)}. ${esc(c.title)}</b><span class="small">${chapterSpan(c)}</span></div>
       ${c.summary ? `<p class="small" style="margin:4px 0">${text(c.summary)}</p>` : ""}
-      <ul class="small" style="margin:4px 0 0">${c.points.map((p) => `<li>${text(p)}</li>`).join("")}</ul></div>`).join("")}</div>`;
+      ${c.points.length ? `<ul class="small" style="margin:4px 0 0">${c.points.map((p) => `<li>${text(p)}</li>`).join("")}</ul>` : ""}
+      ${linked.length ? `<div style="margin-top:6px">${linked.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : ""}
+      ${c.segments || practice.length ? `<div class="row small muted" style="margin-top:6px;gap:12px">
+        ${c.segments ? `<a href="javascript:void 0" class="seg-link" data-i="${+c.segments[0]}">Read it in the ${L.source_type === "pdf" ? "document" : "transcript"}</a>` : ""}
+        ${practice.length ? `<span>Practice: ${practice.join(" · ")}</span>` : ""}</div>` : ""}</div>`;
+    }).join("")}</div>`;
 }
 
 function tabGlossary(panel, L) {
