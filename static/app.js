@@ -727,7 +727,7 @@ function tabChapters(panel, L) {
   const chapters = L.analysis.sections;
   const method = CHAPTER_METHOD[L.analysis.chapter_method || chapters[0]?.method];
   const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  panel.innerHTML = `<p class="muted small">${method ? esc(method) + " " : "Chapters detected in the material. "}Click a time or page to jump there.</p>
+  panel.innerHTML = `<p class="muted small">${method ? esc(method) + " " : "Chapters detected in the material. "}${L.source_type === "pdf" ? "Click a page to open it." : chapters.some((c) => c.start != null) ? "Click a time to jump there." : ""}</p>
     <div class="stack">${chapters.map((c, i) => {
       const linked = [...(c.concepts || []), ...(c.terms || [])];
       const practice = [c.questions && `<a href="#/lesson/${L.id}/quiz">${count(c.questions, "question", "questions")}</a>`,

@@ -15,7 +15,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 2 | Enterprise architecture | ✅ done before this run | [Architecture](phase-2/ARCHITECTURE.md) |
 | 3 | Multi-source ingestion | ✅ done before this run | [Ingestion](phase-3/INGESTION.md) |
 | 4 | Speech & document intelligence | ✅ done on branch `cloud-weekend` (not merged to `main`): speech processing (cloud run 1), document processing (run 2), semantic chunking with metadata (run 3). Deferred: speaker diarisation of Whisper transcripts (needs a large Hugging Face model; speakers come from caption markers) | [Speech & documents](phase-4/SPEECH_AND_DOCUMENTS.md) |
-| 5 | AI learning-material generation | ⏳ planned | |
+| 5 | AI learning-material generation | 🔄 in progress on branch `cloud-weekend`: 5.1 summary levels and 5.2 chapter detection with links done (cloud run 4). Still to do: 5.3 glossary (first mention, related concepts), 5.4 flashcards at Bloom levels, 5.5 quiz types and difficulty | [Learning materials](phase-5/LEARNING_MATERIALS.md) |
 | 6 | RAG lecture intelligence + RAG evaluation | ⏳ planned | |
 | 7 | Bloom's taxonomy & adaptive learning | ⏳ planned | |
 | 8 | Spaced-repetition engine (SM-2) | ⏳ planned | |
@@ -94,6 +94,24 @@ any of them can be reversed.
 - **Metadata filtering in retrieval is left to Phase 6.** The fields are stored and returned, but
   search doesn't filter on them yet.
 
+**Cloud weekend run 4 (2 Oct 2026, Phase 5 summaries and chapters):**
+
+- **Chapters follow the source's structure; the model only summarises them.** When the structure
+  gives two or more chapters (PDF headings, video chapters, the speech outline), the local model is
+  given them and cannot move them. Its titles are used only for lexical chapters, whose own titles
+  are keyword pairs.
+- **Short plain text is one chapter** in the offline engine (it used to be forced into at least three
+  slices). With the local model, its own sections are still used when they start at real locators.
+- **Tables, figures, captions, headings and reference entries are left out of summaries, concepts,
+  quizzes and flashcards** (they are still searchable and shown in the transcript). This also does the
+  "keep references out of flashcards and quizzes" item run 3 left for Phase 5.
+- **Chapters store counts of questions and flashcards, not copies**, so no database change was needed.
+- **The existing `summary` field keeps its meaning** (the overall paragraph); `executive_summary` and
+  `detailed_summary` are new fields, so lessons generated before this phase still display. They get
+  the new fields when regenerated; nothing regenerates them automatically, because that would replace
+  learners' quiz answers and card reviews (`store_pack` deletes them).
+- **Prompt version `2026-10-02.1`**: the outline schema gained two required fields.
+
 ## Couldn't be verified on this PC
 
 **From the cloud weekend runs** (a Linux container: no Whisper model, no Ollama, no GPU, YouTube not
@@ -112,6 +130,11 @@ used):
 - The background rebuild of old indexes on **your existing library** (lessons indexed by Phase 3 on
   your PC): checked on a fresh platform with two lessons made to look old, not on a real Qdrant
   folder from Phase 3.
+- Phase 5 summaries and chapters from the **real local model** (gemma3:4b): tested with a faked
+  model only. Whether it follows the given chapter list, and how often `repairs.chapters_filled` is
+  needed, should be checked on your PC with a real lecture.
+- Phase 5 chapter detection on **real lecture PDFs and real YouTube chapters**: tested on the
+  generated Phase 4 notes, the bundled sample and written transcripts only.
 - The browser check used the offline engine on the real multi-process platform in headless
   Chromium, not your Windows PC, a Mac or Docker.
 

@@ -515,8 +515,8 @@ details, with no horizontal scrolling and no console errors.
   `Note:` as a name. SRT's dash convention (`- Hi. - Hello.`) is not read.
 - Topic segmentation is lexical: two topics that share most of their vocabulary may not be separated.
   Boundaries are accurate to one ~20-word block (about 8 s at a normal speaking pace).
-- The outline does not yet seed the study kit's chapters, which the offline engine still splits by
-  word count. That belongs to Phase 5 (learning-material generation).
+- ~~The outline does not yet seed the study kit's chapters.~~ Done in Phase 5: the study kit's
+  chapters now follow the outline ([Phase 5 §1](../phase-5/LEARNING_MATERIALS.md#1-chapters-52)).
 - **Not run here**: real Whisper on real speech (no Whisper model in the cloud container), real
   YouTube captions (faked boundaries, as in Phase 3), a Mac, Docker.
 
@@ -541,9 +541,10 @@ details, with no horizontal scrolling and no console errors.
 - **References inside text** (`as shown in [3]`) are not linked to their entries yet.
 - **Words hyphenated across a line end** are not rejoined: doing it safely needs a dictionary to
   tell a broken word from a hyphenated one such as `well-known`. Soft hyphens are removed.
-- **Used by search, not yet by generation.** Semantic chunking (§7) uses the kinds and heading
-  paths. The offline study kit still treats every block as text, so a reference entry can in
-  principle become a flashcard; generation that uses the structure belongs to Phase 5.
+- **Used by search and generation.** Semantic chunking (§7) uses the kinds and heading paths, and
+  since Phase 5 so does the study kit: chapters follow the headings, and headings, reference
+  entries, tables, figures and captions are kept out of summaries, concepts, quizzes and flashcards
+  ([Phase 5 §2](../phase-5/LEARNING_MATERIALS.md#2-summaries-51)).
 
 **Semantic chunking**
 

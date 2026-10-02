@@ -127,3 +127,45 @@ document.
 **Couldn't be verified:** chunking with a real embedding model (toy embedder only), the rebuild on
 a real Phase 3 Qdrant folder, and still no real Whisper, real YouTube, real lecture PDFs, Mac,
 Docker or the owner's Windows PC.
+
+## Run 4 — Friday 2 October 2026, 04:51–05:20 UTC
+
+**Slice:** Phase 5, part 1: **5.1 summary generation and 5.2 automatic chapter detection** (with each
+chapter linked to its transcript, timestamps, summary, concepts, questions and flashcards).
+
+**Done:**
+- `companion/chapters.py`, new. Chapters follow Phase 4's structure: PDF headings (the same numbers
+  as the search passages' `chapter_id`), the video's chapters or speech outline, else lexical
+  cohesion on untimed text (cuts snapped to a nearby subheading, which then names the chapter), else
+  one chapter. They partition the segments exactly. `link()` gives every concept, glossary term and
+  detailed-summary entry its chapter, and every chapter its concepts, terms, question and flashcard counts.
+- Offline engine: chapter summaries (1–3 central statements from that chapter) and points, a new
+  `executive_summary` and a concept-by-concept `detailed_summary`. Headings, references, tables,
+  figures and captions are no longer summarised or turned into concepts, questions or cards.
+  Repeated sentences and the lecturer's questions are skipped.
+- Local model: it is given the known chapters (`## Chapter` lines plus a list in the prompt), and
+  repair keeps the structure's titles, ranges and pages, fills skipped chapters, and checks the new
+  summary levels and their inline locators. Prompt version `2026-10-02.1`.
+- The pipeline passes the speech outline to generation. Notes, the PDF report, the Overview tab
+  (*In brief*, *Detailed summary*) and the Chapters tab (method, time range or pages, concepts,
+  *Read it in the transcript*, *Practice: N questions · M flashcards*) show it.
+- `docs/phase-5/LEARNING_MATERIALS.md`, new. Updated: README, PROGRESS, Phase 4 §9.
+
+**Tests:** 240 passed, 0 failed (195 before, plus 45 in `tests/test_generation.py`). No existing test
+changed. Ten mutation checks: six failed tests at once; four didn't, which led to a real fix (cuts
+landing a line from a subheading), two new assertions and one redundant step removed.
+
+**Live check:** the real multi-process platform (offline engine) in headless Chromium at 1280 and
+390 px, with the sample lecture (5 lexical chapters) and the Phase 4 notes PDF (3 heading chapters).
+Chapter links scrolled the transcript; the PDF report downloaded; no horizontal scroll, no console errors.
+
+**Next (run 5):** Phase 5.3, **glossary**: each term with its definition, **first mention**
+(the first locator where the term is used, not where it is defined) and **related concepts** (from
+the knowledge-graph relations and co-occurrence), plus better term choice when a source defines few
+terms (keyword pairs such as "turns part" fill the list today, see Phase 5 §7). The local model's
+`CONCEPTS_SCHEMA` glossary would need `related` too. Then 5.4 (flashcards at Remember to Evaluate,
+with source references) and 5.5 (the seven question types and four difficulty levels). Only then
+mark Phase 5 done.
+
+**Couldn't be verified:** the real local model writing chapter summaries (faked here), real lecture
+PDFs and YouTube chapters, real Whisper, a Mac, Docker, the owner's Windows PC.
