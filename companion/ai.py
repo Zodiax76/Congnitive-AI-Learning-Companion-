@@ -266,6 +266,9 @@ def _check_answer(options: list[str], explanation: str, chosen: int) -> int:
     return chosen
 
 
+LOCATOR_END = re.compile(r"\[[^\]]+\]\s*$")
+
+
 def _same_title(a: str, b: str) -> bool:
     norm = lambda t: " ".join(offline.words(chaptering.plain_title(t)))   # noqa: E731
     return bool(norm(a)) and norm(a) == norm(b)
@@ -287,9 +290,10 @@ def _merge_chapters(chapters: list[dict], proposed: list[dict], fallback: list[d
             title = match["title"]   # TextTiling titles are keywords; a model's name for the chapter reads better
         filled = not (match and match["summary"])
         repairs["chapters_filled"] += filled
-        sections.append({**fb, "title": title,
-                         "summary": fb["summary"] if filled else match["summary"],
-                         "points": (match["points"] if match and match["points"] else fb["points"])})
+        # A point whose locator couldn't be traced still points into its own chapter.
+        points = [p if LOCATOR_END.search(p) or not ch["loc"] else f"{p} {ch['loc']}"
+                  for p in (match["points"] if match and match["points"] else fb["points"])]
+        sections.append({**fb, "title": title, "summary": fb["summary"] if filled else match["summary"], "points": points})
     return sections
 
 
