@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from companion import adaptive, ai, bloom, exports, ingest, learning, offline, practice, youtube
+from companion import adaptive, ai, bloom, exports, ingest, learning, offline, practice, srs, youtube
 from platform_core import audit, auth, crypto, db, http, queue, storage
 from platform_core.service import client_ip, create_app
 
@@ -468,13 +468,61 @@ def review_card(card_id: int, body: ReviewIn, user: auth.User = Depends(auth.req
         state = db.one(conn, "SELECT * FROM card_reviews WHERE user_id=? AND card_id=?", user.id, card_id)
         ease, interval, reps = learning.sm2(state["ease"] if state else 2.5, state["interval_days"] if state else 0,
                                             state["reps"] if state else 0, grade)
-        due = db.now() + interval * learning.DAY
-        conn.execute("""INSERT INTO card_reviews (user_id, card_id, ease, interval_days, reps, last_grade, due_at, reviewed_at)
-                        VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(user_id, card_id) DO UPDATE SET ease=excluded.ease,
+        now = db.now()
+        due = now + interval * learning.DAY
+        remembered = int(grade >= srs.REMEMBERED)
+        conn.execute("""INSERT INTO card_reviews (user_id, card_id, ease, interval_days, reps, last_grade, due_at, reviewed_at,
+                                                  reviews, successes, failures, first_reviewed_at)
+                        VALUES (?,?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(user_id, card_id) DO UPDATE SET ease=excluded.ease,
                         interval_days=excluded.interval_days, reps=excluded.reps, last_grade=excluded.last_grade,
-                        due_at=excluded.due_at, reviewed_at=excluded.reviewed_at""",
-                     (user.id, card_id, ease, interval, reps, grade, due, db.now()))
-    return {"interval_days": interval, "due_at": due}
+                        due_at=excluded.due_at, reviewed_at=excluded.reviewed_at, reviews=reviews + 1,
+                        successes=successes + excluded.successes, failures=failures + excluded.failures""",
+                     (user.id, card_id, ease, interval, reps, grade, due, now, remembered, 1 - remembered, now))
+        db.insert(conn, """INSERT INTO review_log (user_id, card_id, lesson_id, grade, ease_before, ease_after, interval_before,
+                                                interval_after, due_before, reviewed_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                  user.id, card_id, card["lesson_id"], grade, state["ease"] if state else None, ease,
+                  state["interval_days"] if state else None, interval, state["due_at"] if state else None, now)
+    return {"interval_days": interval, "due_at": due, "state": srs.state({"interval_days": interval, "reviewed_at": now})}
+
+
+def _deck(conn, user_id: int, lesson_ids: list[int]) -> tuple[list[dict], dict, list[dict]]:
+    if not lesson_ids:
+        return [], {}, []
+    marks = db.placeholders(lesson_ids)
+    cards = db.all_(conn, f"SELECT id, lesson_id FROM flashcards WHERE lesson_id IN ({marks})", *lesson_ids)
+    reviews = {r["card_id"]: r for r in db.all_(conn, f"""SELECT r.* FROM card_reviews r JOIN flashcards f ON f.id = r.card_id
+                                                       WHERE r.user_id=? AND f.lesson_id IN ({marks})""", user_id, *lesson_ids)}
+    log = db.all_(conn, f"SELECT grade, interval_before, reviewed_at FROM review_log WHERE user_id=? AND lesson_id IN ({marks})",
+                  user_id, *lesson_ids)
+    return cards, reviews, log
+
+
+@app.get("/api/lessons/{lesson_id}/cards/stats")
+def deck_stats(lesson_id: int, user: auth.User = Depends(auth.current_user)):
+    """This lesson's deck: due, new, learning, young, mastered, retention, the week's forecast."""
+    with db.connect(DB) as conn:
+        Access(conn).load(lesson_id, user.id)
+        return srs.stats(*_deck(conn, user.id, [lesson_id]))
+
+
+@app.get("/api/reviews/today")
+def todays_review(limit: int = 50, user: auth.User = Depends(auth.current_user)):
+    """Today's review across every lesson the learner can study: the numbers and the due cards."""
+    with db.connect(DB) as conn:
+        acc = Access(conn)
+        ids = sorted(acc.visible_ids(user.id))
+        ready = [r["id"] for r in db.all_(conn, f"SELECT id FROM lessons WHERE status='ready' AND id IN ({db.placeholders(ids)})", *ids)] if ids else []
+        stats = srs.stats(*_deck(conn, user.id, ready)) if ready else srs.stats([], {}, [])
+        titles = {r["id"]: r["title"] for r in db.all_(conn, f"SELECT id, title FROM lessons WHERE id IN ({db.placeholders(ready)})", *ready)} if ready else {}
+        queue = db.all_(conn, f"""
+            SELECT f.id, f.lesson_id, f.concept, f.front, f.back, f.bloom, f.loc, r.due_at, r.interval_days, r.reps, r.reviewed_at
+            FROM flashcards f LEFT JOIN card_reviews r ON r.card_id = f.id AND r.user_id = ?
+            WHERE f.lesson_id IN ({db.placeholders(ready)}) AND (r.due_at IS NULL OR r.due_at <= ?)
+            ORDER BY (r.due_at IS NULL), r.due_at, f.id LIMIT ?""", user.id, *ready, db.now(), max(1, min(limit, 200))) if ready else []
+    for c in queue:
+        c["lesson_title"] = titles.get(c["lesson_id"], "")
+        c["state"] = srs.state(c)
+    return {**stats, "queue": queue, "lessons": len(ready)}
 
 
 PUBLIC_QUESTION = "id, concept, question, options, bloom, qtype, difficulty, chapter_id, loc"

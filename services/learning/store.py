@@ -72,8 +72,24 @@ CREATE TABLE IF NOT EXISTS card_reviews (
     last_grade INTEGER NOT NULL,
     due_at REAL NOT NULL,
     reviewed_at REAL,
+    reviews INTEGER NOT NULL DEFAULT 0,       -- every review of this card by this learner
+    successes INTEGER NOT NULL DEFAULT 0,     -- rated hard, good or easy (remembered)
+    failures INTEGER NOT NULL DEFAULT 0,      -- rated again (forgotten)
+    first_reviewed_at REAL,
     PRIMARY KEY (user_id, card_id)
 );
+CREATE TABLE IF NOT EXISTS review_log (     -- one row per flashcard review, for retention statistics
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    card_id INTEGER NOT NULL,
+    lesson_id INTEGER NOT NULL,
+    grade INTEGER NOT NULL,
+    ease_before REAL, ease_after REAL NOT NULL,
+    interval_before REAL, interval_after REAL NOT NULL,
+    due_before REAL,
+    reviewed_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_review_log ON review_log(user_id, reviewed_at);
 CREATE TABLE IF NOT EXISTS explanations (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL,
@@ -112,7 +128,11 @@ MIGRATIONS = [("lessons", "source_meta", "TEXT NOT NULL DEFAULT '{}'"),   # Phas
               ("quiz_attempts", "score", "INTEGER"),
               ("flashcards", "bloom", "TEXT NOT NULL DEFAULT 'remember'"),
               ("flashcards", "chapter_id", "TEXT"),
-              ("flashcards", "loc", "TEXT NOT NULL DEFAULT ''")]
+              ("flashcards", "loc", "TEXT NOT NULL DEFAULT ''"),
+              ("card_reviews", "reviews", "INTEGER NOT NULL DEFAULT 0"),      # brief section 8
+              ("card_reviews", "successes", "INTEGER NOT NULL DEFAULT 0"),
+              ("card_reviews", "failures", "INTEGER NOT NULL DEFAULT 0"),
+              ("card_reviews", "first_reviewed_at", "REAL")]
 
 
 def init():

@@ -284,7 +284,7 @@ function route() {
   $$("nav.main a, .me a[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === ({ group: "community", person: "community" }[view] || view || "library")));
   if (view !== "lesson") { state.lesson = null; state.player = null; }
   const views = { lesson: () => renderLesson(+id, tab || "overview"), community: renderCommunity, group: () => renderGroup(+id),
-    messages: () => renderMessages(id ? +id : null), progress: renderProgress, profile: renderProfile, admin: renderAdmin };
+    messages: () => renderMessages(id ? +id : null), progress: renderProgress, review: renderReview, profile: renderProfile, admin: renderAdmin };
   (views[view] || renderLibrary)().catch((err) => { app.innerHTML = `<div class="error">${esc(err.message)}</div>`; });
 }
 
@@ -956,7 +956,8 @@ async function tabCards(panel, L, filter = null) {
   const queue = data.due;
   const chapters = L.analysis.sections.filter((c) => c.id);
   const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`;
-  const filters = () => `<div class="row quiz-filters" style="margin-bottom:10px">
+  const deck = await api(`/api/lessons/${L.id}/cards/stats`).catch(() => null);
+  const filters = () => `${deck ? deckSummary(deck) : ""}<div class="row quiz-filters" style="margin-bottom:10px">
       <select id="c-level">${opt("", "All levels", f.bloom)}${CARD_LEVELS.map((b) => opt(b, b[0].toUpperCase() + b.slice(1), f.bloom)).join("")}</select>
       ${chapters.length > 1 ? `<select id="c-chap">${opt("", "All chapters", f.chapter)}${chapters.map((c, i) => opt(c.id, `${i + 1}. ${c.title}`, f.chapter)).join("")}</select>` : ""}</div>`;
   const wire = () => {
@@ -1130,6 +1131,57 @@ async function tabAdaptive(panel, L, last = null) {
       finish(r);
     } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = "Check"; }
   };
+}
+
+// ------------------------------------------------------------------ spaced repetition: deck and today's review
+
+function deckSummary(d) {
+  const tile = (label, value, hint) => `<div title="${esc(hint)}"><span class="small muted">${label}</span><b>${value ?? "–"}</b></div>`;
+  return `<div class="kv deck">${tile("Due", d.due_reviews, "reviews due now")}${tile("New", d.new, "never reviewed")}
+      ${tile("Learning", d.learning, "in their first steps")}${tile("Young", d.young, "interval under 21 days")}
+      ${tile("Mastered", d.mastered, "interval of 21 days or more")}
+      ${tile("Retention", d.retention != null ? `${d.retention}%` : "–", `scheduled reviews remembered, last ${d.window_days} days`)}</div>`;
+}
+
+function forecastHtml(f) {
+  const max = Math.max(1, ...f);
+  const day = (i) => i === 0 ? "Today" : new Date(Date.now() + i * 864e5).toLocaleDateString(undefined, { weekday: "short" });
+  return `<div class="forecast">${f.map((n, i) => `<div class="bar"><div style="height:${Math.round(60 * n / max)}px" title="${n} due"></div>
+    <span class="small">${n}</span><span class="small muted">${day(i)}</span></div>`).join("")}</div>`;
+}
+
+async function renderReview() {
+  app.innerHTML = `<h1>Today's review</h1><div id="review"><div class="empty"><span class="spinner"></span></div></div>`;
+  const d = await api("/api/reviews/today");
+  const box = $("#review");
+  if (!d.cards) { box.innerHTML = `<div class="empty card">No flashcards yet. Add a lesson and its cards appear here.</div>`; return; }
+  const queue = d.queue;
+  box.innerHTML = `<div class="card">${deckSummary(d)}
+      <p class="small muted">${d.reviews} reviews in the last ${d.window_days} days · ${d.success_rate ?? "–"}% remembered overall ·
+        across ${d.lessons} lesson${d.lessons === 1 ? "" : "s"}. Scheduling is SM-2: each card comes back just before you'd forget it.</p>
+      <h3>Next 7 days</h3>${forecastHtml(d.forecast)}</div>
+    <div class="card" style="margin-top:16px" id="review-card"></div>`;
+  const draw = () => {
+    const panel = $("#review-card");
+    if (!queue.length) { panel.innerHTML = `<div class="empty"><div style="font-size:2rem">🎉</div><b>All caught up for today.</b></div>`; return; }
+    const c = queue[0];
+    panel.innerHTML = `<div class="row spread" style="margin-bottom:10px"><span class="small muted">${queue.length} to go · <a href="#/lesson/${c.lesson_id}/cards">${esc(c.lesson_title)}</a></span>
+        <span><span class="chip accent">${esc(c.bloom || "remember")}</span><span class="chip">${esc(c.state)}</span></span></div>
+      <div class="flash" id="flash" tabindex="0"><div class="inner"><div class="face front">${text(c.front)}</div><div class="face back">${text(c.back)}</div></div></div>
+      <div class="grades hidden" id="grades"><button data-g="again" class="danger">Again</button><button data-g="hard">Hard</button><button data-g="good" class="primary">Good</button><button data-g="easy">Easy</button></div>`;
+    const flash = $("#flash");
+    const flip = () => { flash.classList.toggle("flipped"); $("#grades").classList.remove("hidden"); };
+    flash.onclick = (e) => { if (!e.target.closest(".ts")) flip(); };
+    flash.onkeydown = (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(); } };
+    $$("#grades button").forEach((b) => b.onclick = async () => {
+      const r = await api(`/api/cards/${c.id}/review`, { json: { grade: b.dataset.g } });
+      queue.shift();
+      if (b.dataset.g === "again") queue.push(c);
+      toast(r.interval_days < 1 ? "See it again soon" : `Next review in ${Math.round(r.interval_days)} day${Math.round(r.interval_days) === 1 ? "" : "s"}`);
+      draw();
+    });
+  };
+  draw();
 }
 
 // ------------------------------------------------------------------ community
