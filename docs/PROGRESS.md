@@ -25,7 +25,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 12 | Security & privacy architecture | ✅ every brief data-protection item mapped to a control and a test; lecture transcripts and study kits now encrypted at rest; the six data classes as a checked inventory and a Privacy page; AI hosts must be local (enforced); organisations (tenants) with their own users, courses and content; download all my data; delete my account everywhere | [Security & privacy](phase-12/SECURITY_AND_PRIVACY.md) |
 | 13 | Export & interoperability | ✅ study guide PDF with the brief's sections (title, summary, chapters, key concepts, glossary, questions, references as an index linking each cited moment); Anki deck and Anki-importable text with front, back, tags, source, chapter, difficulty | [Export](phase-13/EXPORT.md) |
 | 14 | AI evaluation & research validation | ✅ ROUGE-1/2/L and a BERTScore-style score vs a lead-3 baseline and the offline engine; RAG context relevance, precision, recall, faithfulness and citation correctness; the brief's four hallucination classes (26 supported, 5 partial, 1 unsupported, 0 hallucinated of 32) with its dataset as CSV; latency of every stage, hardware and model metrics (Whisper RTF 0.07, WER 5.6%; 6 tok/s; TTFT 25 s cold, 0.4 s cached) | [Evaluation](phase-14/EVALUATION.md) |
-| 15 | Enterprise observability | ⏳ planned | |
+| 15 | Enterprise observability | ✅ one correlation ID (REQ-yyyymmdd-…) from the API through the queue, workers, embeddings, vector DB and Ollama; every log line with timestamp, user, request, service, operation, status, latency, error; CPU, RAM, GPU, storage, database and vector-DB metrics in Prometheus; admin Monitoring and Trace (waterfall) pages | [Observability](phase-15/OBSERVABILITY.md) |
 | 16 | Testing & quality assurance | ⏳ planned | |
 
 ## Decisions taken without being able to ask
@@ -64,6 +64,8 @@ any of them can be reversed.
 - **§10 Blocking withdraws what the blocker shared directly** with the blocked person, but not what the blocked person
   shared with them (the blocker can revoke it if they want). Withdrawal is a best-effort call from the users service
   to the learning service; if learning is down at that moment, the share stays until revoked.
+- **§15 The Monitoring page aggregates the structured logs**, not Prometheus: each process has its own registry, so only the
+  logs see the whole platform at once. Prometheus (in docker-compose) scrapes every process for dashboards.
 - **§14 BERTScore is replaced by the same greedy matching over the local embedding model's sentence vectors**: BERTScore needs
   a BERT model from Hugging Face, which is blocked, and the local-only rule forbids it. Values aren't comparable with published
   BERTScore numbers; system comparisons are.
