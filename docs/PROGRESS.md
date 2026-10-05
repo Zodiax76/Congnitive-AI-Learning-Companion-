@@ -21,7 +21,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 8 | Spaced-repetition engine (SM-2) | ✅ review counts, successes, failures and a review log; card states; retention over scheduled reviews; Today's Review page with forecast | [Spaced repetition](phase-8/SPACED_REPETITION.md) |
 | 9 | Knowledge graph | ✅ the brief's node kinds and six edge types; library graph across lessons; related concepts in chat. Graph-aided retrieval measured and left off (it hurt precision) | [Knowledge graph](phase-9/KNOWLEDGE_GRAPH.md) |
 | 10 | User & collaboration system | ✅ shares name their items (lecture, summaries, notes, report, flashcards, quiz, graph) and permissions (view, interact, copy, download, reshare, edit), enforced per endpoint and bounded on reshare; copy to your own library; pending / accepted / rejected / blocked connections; profiles with institution, course, interests and visibility; lesson references (lecture + timestamp or page + concept) in private messages | [Collaboration](phase-10/COLLABORATION.md) |
-| 11 | Personal learning dashboard | ⏳ planned | |
+| 11 | Personal learning dashboard | ✅ the brief's six tiles (lectures, study hours, quiz accuracy, flashcard retention, topics completed, reviews due), recent lectures and quizzes, upcoming reviews, learning progress, weak concepts, recommended revision; analytics for all nine tracked measures; study time now measured | [Dashboard](phase-11/DASHBOARD.md) |
 | 12 | Security & privacy architecture | ⏳ planned | |
 | 13 | Export & interoperability | ⏳ planned | |
 | 14 | AI evaluation & research validation | ⏳ planned | |
@@ -64,6 +64,13 @@ any of them can be reversed.
 - **§10 Blocking withdraws what the blocker shared directly** with the blocked person, but not what the blocked person
   shared with them (the blocker can revoke it if they want). Withdrawal is a best-effort call from the users service
   to the learning service; if learning is down at that moment, the share stays until revoked.
+- **§11 Study time is measured from now on** by a browser heartbeat (lesson or review page open, visible and in use),
+  capped server-side to elapsed time. Earlier study has no time recorded.
+- **§11 A topic is a chapter, and it is complete when all its key concepts reach 80% mastery.** The brief doesn't
+  define "topics completed"; this uses the chapters §5 detects and the mastery the platform already computes.
+- **§11 Difficulty and Bloom-level accuracy use each question's latest answer**, so corrected mistakes count as
+  learnt; the headline quiz accuracy and its weekly trend use every answer.
+- **§11 The Progress page became the Dashboard**; `#/progress` still opens it.
 - **§10 "Download" covers every file export** (PDF report, notes, Anki deck, transcript); each also needs its item.
 
 - **§6 Every chat question goes through retrieval**, even when a lecture would fit whole in the prompt, so answers rest
