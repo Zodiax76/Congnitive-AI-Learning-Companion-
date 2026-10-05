@@ -514,7 +514,7 @@ def attempt(question_id: int, body: AttemptIn, user: auth.User = Depends(auth.re
         chosen, response = body.chosen, ""
         ok = body.chosen == q["answer_index"]
         score = 100 if ok else 0
-    with db.connect(DB) as conn:
+    with db.connect(DB, immediate=True) as conn:
         db.insert(conn, """INSERT INTO quiz_attempts (user_id, question_id, chosen, correct, created_at, response, score)
                            VALUES (?,?,?,?,?,?,?)""", user.id, question_id, chosen, int(ok), db.now(), response, score)
     return {**result, "correct": bool(ok), "score": score}
@@ -547,11 +547,12 @@ class ReviewIn(BaseModel):
 @app.post("/api/cards/{card_id}/review")
 def review_card(card_id: int, body: ReviewIn, user: auth.User = Depends(auth.require("lesson:study"))):
     grade = learning.GRADES[body.grade]
-    with db.connect(DB) as conn:
+    with db.connect(DB) as conn:          # the checks, which call the users service, outside the write
         card = db.one(conn, "SELECT * FROM flashcards WHERE id=?", card_id)
         if not card:
             raise HTTPException(404, "Card not found")
         Access(conn).load(card["lesson_id"], user.id, need="interact", item="flashcards")
+    with db.connect(DB, immediate=True) as conn:
         state = db.one(conn, "SELECT * FROM card_reviews WHERE user_id=? AND card_id=?", user.id, card_id)
         ease, interval, reps = learning.sm2(state["ease"] if state else 2.5, state["interval_days"] if state else 0,
                                             state["reps"] if state else 0, grade)
@@ -679,7 +680,7 @@ def explain_back(lesson_id: int, body: ExplainIn, user: auth.User = Depends(auth
     context = " ".join(u["text"] for u in units[anchor["i"]: anchor["i"] + 3]) if anchor else ""
     result, engine = ai.evaluate_explanation(concept["term"], concept["definition"], context, body.text)
     result["score"] = max(0, min(100, int(result["score"])))
-    with db.connect(DB) as conn:
+    with db.connect(DB, immediate=True) as conn:
         db.insert(conn, """INSERT INTO explanations (user_id, lesson_id, concept, text, score, feedback, created_at)
                            VALUES (?,?,?,?,?,?,?)""", user.id, lesson_id, concept["term"], crypto.encrypt_text(body.text),
                   result["score"], json.dumps(result), db.now())
@@ -969,9 +970,10 @@ def study_time(body: StudyTimeIn, user: auth.User = Depends(auth.current_user)):
     """The browser reports time spent on a lesson (or the review page) while it's open and in use.
     A beat credits at most the time since the previous one, so two open tabs don't double-count."""
     now = time.time()
-    with db.connect(DB) as conn:
-        if body.lesson_id:
+    if body.lesson_id:
+        with db.connect(DB) as conn:
             Access(conn).load(body.lesson_id, user.id)
+    with db.connect(DB, immediate=True) as conn:
         lesson_id, day = body.lesson_id or 0, analytics.day_of(now)
         last = db.one(conn, "SELECT MAX(last_at) AS t FROM study_time WHERE user_id=?", user.id)["t"]
         credit = min(body.seconds, BEAT_CAP, max(0.0, now - last)) if last else min(body.seconds, BEAT_CAP)

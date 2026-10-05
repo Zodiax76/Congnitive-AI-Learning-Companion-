@@ -182,6 +182,7 @@ def _start_session(conn, user: dict, request: Request, response: Response) -> di
 
 @app.post("/api/auth/register")
 def register(body: Credentials, request: Request, response: Response):
+    password_hash = security.hash_password(body.password)   # ~0.5 s of CPU: not inside the write transaction
     with db.connect(DB, immediate=True) as conn:
         if db.one(conn, "SELECT id FROM users WHERE username = ?", body.username):
             raise HTTPException(409, "That username is taken")
@@ -196,7 +197,7 @@ def register(body: Credentials, request: Request, response: Response):
         roles = ["admin"] if first else ["learner"]
         uid = db.insert(conn, """INSERT INTO users (username, display_name, password_hash, roles, created_at, tenant_id)
                                  VALUES (?,?,?,?,?,?)""", body.username, body.display_name.strip() or body.username,
-                        security.hash_password(body.password), json.dumps(roles), db.now(), tenant)
+                        password_hash, json.dumps(roles), db.now(), tenant)
         user = db.one(conn, "SELECT * FROM users WHERE id=?", uid)
         result = _start_session(conn, user, request, response)
     record(request, "user.register", user, target_type="user", target_id=uid, details={"roles": roles, "tenant": tenant})

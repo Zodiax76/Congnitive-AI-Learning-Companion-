@@ -213,7 +213,7 @@ def post_chat(lesson_id: int, body: ChatIn, user: auth.User = Depends(auth.requi
     meta = {"sources": result["sources"], "covered": result["covered"], "engine": result["engine"],
             "retrieved": len(result["retrieved"]), "seconds": result["seconds"], "graph_terms": result["graph_terms"],
             "related": result["related"]}
-    with db.connect(DB) as conn:
+    with db.connect(DB, immediate=True) as conn:
         for role, content, extra in (("user", body.message, {}), ("assistant", reply, meta)):
             db.insert(conn, "INSERT INTO lesson_chat (lesson_id, user_id, role, content, created_at, meta) VALUES (?,?,?,?,?,?)",
                       lesson_id, user.id, role, crypto.encrypt_text(content), db.now(), json.dumps(extra))
@@ -322,7 +322,7 @@ def _conversation(conn, a: int, b: int, create: bool = False) -> int | None:
 
 
 def send_direct(sender: int, recipient: int, body: str, attachment: dict | None = None) -> int:
-    with db.connect(DB) as conn:
+    with db.connect(DB, immediate=True) as conn:
         conv = _conversation(conn, sender, recipient, create=True)
         mid = db.insert(conn, """INSERT INTO direct_messages (conversation_id, sender_id, body, created_at, attachment)
                                  VALUES (?,?,?,?,?)""", conv, sender, crypto.encrypt_text(body), db.now(),
