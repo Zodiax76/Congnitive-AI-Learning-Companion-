@@ -85,11 +85,15 @@ def run(args) -> dict:
                 t = time.time()
                 hits, _ = retrieval.rank(q["question"], passages, vectors, qv, k=args.k, mode=m)
                 row = ev.retrieval_metrics(hits, q["evidence"], args.k)
+                for cut in (1, 3):   # small documents have few passages: precision at k=6 mostly measures k
+                    m1 = ev.retrieval_metrics(hits, q["evidence"], cut)
+                    row[f"precision@{cut}"], row[f"recall@{cut}"] = m1["precision"], m1["recall"]
                 row.update(id=q["id"], kind=q["kind"], seconds=time.time() - t,
                            context_relevance=ev.context_relevance(q["question"], hits, sim))
                 retrieval_rows[m].append(row)
         summary_retrieval = {m: {k: ev.mean(r[k] for r in rows) for k in
-                                 ("precision", "recall", "hit", "mrr", "context_precision", "context_relevance")}
+                                 ("precision@1", "precision@3", "precision", "recall@1", "recall@3", "recall", "hit", "mrr",
+                                  "context_precision", "context_relevance")}
                              | {"paraphrase_recall": ev.mean(r["recall"] for r in rows if r["kind"] == "paraphrase")}
                              for m, rows in retrieval_rows.items()}
 
@@ -150,11 +154,11 @@ def markdown(report: dict) -> str:
         lines += [f"## {d['name']} — {d['title']}", "",
                   f"{d['passages']} passages ({d['segmentation']} segmentation), {d['in_scope']} questions with evidence, "
                   f"{d['out_of_scope']} out of scope.", "", "### Retrieval (independent of generation)", "",
-                  "| Mode | Precision@k | Recall@k | Hit@k | MRR | Context precision | Context relevance | Paraphrase recall |",
-                  "|---|---|---|---|---|---|---|---|"]
+                  "| Mode | P@1 | P@3 | P@k | R@1 | R@3 | R@k | MRR | Context precision | Context relevance | Paraphrase recall |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|"]
         for m, r in d["retrieval"].items():
-            lines.append(f"| {m} | {r['precision']} | {r['recall']} | {r['hit']} | {r['mrr']} | {r['context_precision']} | "
-                         f"{r['context_relevance']} | {r['paraphrase_recall']} |")
+            lines.append(f"| {m} | {r['precision@1']} | {r['precision@3']} | {r['precision']} | {r['recall@1']} | {r['recall@3']} | "
+                         f"{r['recall']} | {r['mrr']} | {r['context_precision']} | {r['context_relevance']} | {r['paraphrase_recall']} |")
         a = d["answers"]
         lines += ["", f"### Answers (full pipeline, {d['pipeline_mode']} retrieval)", "", "| Metric | Value |", "|---|---|"]
         for k, v in a.items():

@@ -102,7 +102,7 @@ single owner also keeps the data boundary clean.
 
 - `index`: chunk a lecture into ~120-word passages that keep their locators, embed them with the
   local model, and store them.
-- `search`: a blended score, 0.6 × cosine similarity + 0.4 × BM25. Lessons without vectors, or with
+- `search`: a blended score, 0.8 × cosine similarity + 0.2 × BM25 (0.6 / 0.4 until the §6 evaluation). Lessons without vectors, or with
   the embedding model down, are searched by keywords only.
 
 ### 2.6 Processing pipeline (`platform_core/queue.py`, `services/worker/`, `services/learning/pipeline.py`)

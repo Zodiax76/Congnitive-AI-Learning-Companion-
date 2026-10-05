@@ -5,7 +5,7 @@
 Each hit keeps the passage's metadata and adds three scores:
     cosine  similarity of meaning, -1..1 (None when the passage has no vector)
     bm25    the raw BM25 score for the question's words
-    score   what the hits are ordered by: for "hybrid", 0.6 × normalised cosine + 0.4 × normalised BM25
+    score   what the hits are ordered by: for "hybrid", 0.8 × normalised cosine + 0.2 × normalised BM25
 
 The RAG service uses this for every search; the evaluation (tools/evaluate_rag.py) uses the same
 function to compare the three modes, so the numbers describe the code that answers students.
@@ -14,7 +14,7 @@ import numpy as np
 
 from . import offline
 
-SEMANTIC_WEIGHT = 0.6
+SEMANTIC_WEIGHT = 0.8   # chosen by the weight sweep in docs/phase-6/RAG.md (was 0.6 in Phase 2)
 MODES = ("hybrid", "dense", "bm25")
 
 

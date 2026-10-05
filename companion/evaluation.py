@@ -149,11 +149,13 @@ def answer_metrics(result: dict, question: dict, sim: Similarity) -> dict:
     evidence = question["evidence"]
     cited_ok = [any(contains(c, e) for e in evidence) for c in cited]
     cited_sentences = []
-    by_loc = {c["loc"]: c for c in result["retrieved"] if c.get("loc")}
     for c in claims:
         for loc in re.findall(r"\[[^\]]+\]", c):
-            if loc in by_loc:   # the claim against the best-matching sentence of the passage it cites
-                own = [s for s in re.split(r"(?<=[.!?])\s+", by_loc[loc]["text"]) if len(s.split()) >= 3]
+            # The claim against the best-matching sentence of the passage(s) the locator points into (a page
+            # can hold several passages).
+            cited_passages = [p for p in result["retrieved"] if contains(p, loc) or p.get("loc") == loc]
+            if cited_passages:
+                own = [s for p in cited_passages for s in re.split(r"(?<=[.!?])\s+", p["text"]) if len(s.split()) >= 3]
                 best = float(sim.matrix([_plain(c)], own).max()) if own else 0.0
                 cited_sentences.append(best >= sim.threshold)
     expected = question.get("expected", "")
