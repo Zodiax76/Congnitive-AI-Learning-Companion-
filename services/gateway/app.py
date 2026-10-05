@@ -161,6 +161,83 @@ def admin_logs(service: str | None = None, request_id: str | None = None, level:
     return logs.read_logs(service=service, request_id=request_id, level=level, limit=min(limit, 1000))
 
 
+# ---------------------------------------------------------------- observability (brief section 15)
+
+def _pct(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    values = sorted(values)
+    return round(values[min(len(values) - 1, int(q * len(values)))], 1)
+
+
+@app.get("/api/admin/trace/{request_id}")
+def admin_trace(request_id: str, user: auth.User = Depends(auth.require("admin:system"))):
+    """One request's path through the platform: every log line with its ID, from every service, in order,
+    with the operations (HTTP calls, jobs, model calls, vector searches) and their latencies."""
+    entries = logs.trace(request_id)
+    if not entries:
+        raise HTTPException(404, "No log lines with that request ID (logs rotate at 5 MB per service)")
+    t0 = entries[0]["ts"]
+    steps = []
+    for e in entries:
+        latency = e.get("latency_ms") if e.get("latency_ms") is not None else e.get("duration_ms")
+        steps.append({"t_ms": round((e["ts"] - t0) * 1000, 1), "service": e.get("service"), "level": e.get("level"),
+                      "operation": e.get("operation") or e.get("msg", "")[:80],
+                      "status": e["status"] if isinstance(e.get("status"), str) else e.get("outcome"),   # ok | error
+                      "http_status": e["status"] if isinstance(e.get("status"), int) else None,
+                      "latency_ms": latency, "error": e.get("error"), "user_id": e.get("user_id"),
+                      "detail": {k: v for k, v in e.items() if k in ("model", "prompt_tokens", "output_tokens", "ttft_s", "tokens_per_s",
+                                                                       "job_type", "job_id", "outcome", "mode", "hits", "passages",
+                                                                       "texts", "audio_s", "path")}})
+    services = sorted({s["service"] for s in steps if s["service"]})
+    return {"request_id": request_id, "started": t0, "duration_ms": round((entries[-1]["ts"] - t0) * 1000, 1),
+            "services": services, "steps": steps}
+
+
+@app.get("/api/admin/requests")
+def admin_requests(limit: int = 30, user: auth.User = Depends(auth.require("admin:system"))):
+    return logs.recent_requests(min(limit, 200))
+
+
+@app.get("/api/admin/monitoring")
+def admin_monitoring(minutes: int = 60, user: auth.User = Depends(auth.require("admin:system"))):
+    """The brief's monitored items over the last hour, from every service's structured logs (each process
+    has its own Prometheus registry; the logs see them all), plus the machine right now."""
+    from platform_core import sysmetrics
+
+    since = time.time() - minutes * 60
+    entries = [e for e in logs.read_logs(limit=20000) if e.get("ts", 0) >= since]
+    reqs = [e for e in entries if e.get("service") == "gateway" and e.get("path") and e.get("duration_ms") is not None]
+    ops = lambda name: [e for e in entries if e.get("operation") == name]  # noqa: E731
+    chats, jobs = ops("model.chat"), ops("job.finish")
+    ok_chats = [c for c in chats if c.get("status") == "ok"]
+    learning = _get("learning", "/internal/stats")[1]
+    return {
+        "window_minutes": minutes,
+        "api_requests": {"count": len(reqs), "errors_5xx": sum(1 for e in reqs if (e.get("status") or 0) >= 500),
+                         "refused_4xx": sum(1 for e in reqs if 400 <= (e.get("status") or 0) < 500),
+                         "p50_ms": _pct([e["duration_ms"] for e in reqs], 0.5), "p95_ms": _pct([e["duration_ms"] for e in reqs], 0.95)},
+        "jobs": {"finished": len(jobs), "failed": sum(1 for j in jobs if j.get("status") != "ok"),
+                 "by_type": {t: sum(1 for j in jobs if j.get("job_type") == t) for t in sorted({j.get("job_type") for j in jobs} - {None})},
+                 "p50_s": _pct([j["latency_ms"] / 1000 for j in jobs if j.get("latency_ms")], 0.5)},
+        "queue": learning.get("queue", {}),
+        "rag_queries": {"count": len(ops("rag.search")), "p50_ms": _pct([e["latency_ms"] for e in ops("rag.search") if e.get("latency_ms")], 0.5)},
+        "llm": {"requests": len(chats), "errors": len(chats) - len(ok_chats),
+                "p50_s": _pct([c["latency_ms"] / 1000 for c in ok_chats if c.get("latency_ms")], 0.5),
+                "p95_s": _pct([c["latency_ms"] / 1000 for c in ok_chats if c.get("latency_ms")], 0.95),
+                "tokens_per_s": _pct([c["tokens_per_s"] for c in ok_chats if c.get("tokens_per_s")], 0.5),
+                "ttft_p50_s": _pct([c["ttft_s"] for c in ok_chats if c.get("ttft_s") is not None], 0.5),
+                "output_tokens": sum(c.get("output_tokens") or 0 for c in ok_chats)},
+        "embeddings": {"requests": len(ops("model.embed")),
+                       "p50_ms": _pct([e["latency_ms"] for e in ops("model.embed") if e.get("latency_ms")], 0.5)},
+        "vector_db": {"upserts": len(ops("vector.upsert")), "searches": len(ops("rag.search")),
+                      "passages": _get("rag", "/internal/stats")[1].get("passages")},
+        "errors": [{"ts": e["ts"], "service": e.get("service"), "msg": e.get("msg", "")[:200], "request_id": e.get("request_id")}
+                   for e in entries if e.get("level") in ("WARNING", "ERROR")][:20],
+        "system": sysmetrics.snapshot(),
+    }
+
+
 # ---------------------------------------------------------------- WebSocket proxy
 
 @app.websocket("/ws")

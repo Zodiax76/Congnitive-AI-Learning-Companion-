@@ -1657,16 +1657,17 @@ const ago = (t) => { if (!t) return "never"; const s = Math.round(Date.now() / 1
 
 async function renderAdmin(section = "status") {
   if (!state.me.permissions.includes("admin:system")) { app.innerHTML = `<div class="error">Administrators only.</div>`; return; }
-  const tabs = [["status", "System status"], ["queue", "Job queue"], ["users", "Users & roles"], ["tenants", "Organisations"],
-    ["audit", "Audit log"], ["logs", "Logs"]];
+  const tabs = [["status", "System status"], ["monitoring", "Monitoring"], ["queue", "Job queue"], ["users", "Users & roles"],
+    ["tenants", "Organisations"], ["audit", "Audit log"], ["logs", "Logs"], ["trace", "Trace"]];
   app.innerHTML = `<h1>Administration</h1>
     <div class="tabs">${tabs.map(([k, l]) => `<a href="#" data-admin="${k}" class="${k === section ? "active" : ""}">${l}</a>`).join("")}</div>
     <div id="admin-panel"><span class="spinner"></span></div>`;
   $$("[data-admin]").forEach((a) => a.onclick = (e) => { e.preventDefault(); clearTimers(); renderAdmin(a.dataset.admin); });
   const panel = $("#admin-panel");
-  const draw = { status: adminStatus, queue: adminQueue, users: adminUsers, tenants: adminTenants, audit: adminAudit, logs: adminLogs }[section];
-  await draw(panel);
-  if (section === "status" || section === "queue") every(10000, () => draw(panel).catch(() => {}));
+  const draw = { status: adminStatus, monitoring: adminMonitoring, queue: adminQueue, users: adminUsers, tenants: adminTenants,
+    audit: adminAudit, logs: adminLogs, trace: adminTrace }[section];
+  await draw(panel, ...(section === "trace" && state.traceId ? [state.traceId] : []));
+  if (["status", "queue", "monitoring"].includes(section)) every(10000, () => draw(panel).catch(() => {}));
 }
 
 async function adminStatus(panel) {
@@ -1768,9 +1769,87 @@ async function adminLogs(panel, q = {}) {
       <input name="request_id" value="${esc(q.request_id || "")}" placeholder="Request ID (follows one action across services)" style="flex:1"><button>Show</button></form>
     <div class="card" style="font-family:ui-monospace,Consolas,monospace;font-size:.8rem">${entries.map((e) => `<div class="list-row" style="display:block;padding:4px 0">
       <span class="muted">${new Date(e.ts * 1000).toLocaleTimeString()}</span> <b style="color:var(--${e.level === "ERROR" ? "bad" : e.level === "WARNING" ? "warn" : "accent"})">${esc(e.level)}</b>
-      [${esc(e.service)}] ${esc(e.msg)} ${e.request_id && e.request_id !== "-" ? `<a href="#" data-rid="${esc(e.request_id)}" class="muted">req ${esc(e.request_id.slice(0, 8))}</a>` : ""}</div>`).join("") || "No log lines."}</div>`;
+      [${esc(e.service)}] ${esc(e.msg)} ${e.request_id && e.request_id !== "-" ? `<a href="#" data-rid="${esc(e.request_id)}" class="muted">${esc(e.request_id)}</a>
+        <a href="#" data-trace="${esc(e.request_id)}" class="small">trace →</a>` : ""}</div>`).join("") || "No log lines."}</div>`;
   $("#log-filter").onsubmit = (e) => { e.preventDefault(); adminLogs(panel, Object.fromEntries(new FormData(e.target))); };
   $$("[data-rid]", panel).forEach((a) => a.onclick = (e) => { e.preventDefault(); adminLogs(panel, { request_id: a.dataset.rid }); });
+  wireTraceLinks(panel);
+}
+
+function wireTraceLinks(root) {
+  $$("[data-trace]", root).forEach((a) => a.onclick = (e) => { e.preventDefault(); state.traceId = a.dataset.trace; clearTimers(); renderAdmin("trace"); });
+}
+
+// ------------------------------------------------------------------ monitoring and tracing (brief section 15)
+
+const mb = (v) => (v == null ? "–" : v >= 1024 ? `${(v / 1024).toFixed(1)} GB` : v >= 10 ? `${Math.round(v)} MB` : `${v.toFixed(1)} MB`);
+const num = (v, unit = "") => (v == null ? "–" : `${v}${unit}`);
+
+async function adminMonitoring(panel) {
+  const m = await api("/api/admin/monitoring");
+  const s = m.system, q = m.queue.counts || {};
+  const tile = (v, l, sub = "") => `<div class="card tile"><div class="v">${v}</div><div class="l">${l}</div>${sub ? `<div class="small muted">${sub}</div>` : ""}</div>`;
+  panel.innerHTML = `<p class="small muted">The last ${m.window_minutes} minutes, from every service's structured logs, and the machine right now.
+      The same numbers are exported to Prometheus at <code>/metrics</code>.</p>
+    <h3>Platform</h3><div class="tiles">
+      ${tile(m.api_requests.count, "API requests", `${m.api_requests.errors_5xx} errors · ${m.api_requests.refused_4xx} refused · p50 ${num(m.api_requests.p50_ms, " ms")} · p95 ${num(m.api_requests.p95_ms, " ms")}`)}
+      ${tile(m.jobs.finished, "AI processing jobs", `${Object.entries(m.jobs.by_type).map(([k, v]) => `${v} ${k.replace("lesson.", "")}`).join(" · ") || "none"} · p50 ${num(m.jobs.p50_s, " s")}`)}
+      ${tile(m.jobs.failed, "Failed jobs", `${q.dead ?? 0} dead in the queue`)}
+      ${tile(`${q.queued ?? 0} · ${q.running ?? 0}`, "Queue: waiting · running")}
+      ${tile(m.rag_queries.count, "RAG queries", `p50 ${num(m.rag_queries.p50_ms, " ms")}`)}
+      ${tile(num(m.llm.p50_s, " s"), "LLM latency (p50)", `${m.llm.requests} requests · ${m.llm.errors} failed · p95 ${num(m.llm.p95_s, " s")} · ${num(m.llm.tokens_per_s, " tok/s")} · first token ${num(m.llm.ttft_p50_s, " s")}`)}
+      ${tile(m.embeddings.requests, "Embedding requests", `p50 ${num(m.embeddings.p50_ms, " ms")}`)}
+      ${tile(num(m.vector_db.passages), "Vector DB passages", `${m.vector_db.upserts} indexed · ${m.vector_db.searches} searches · ${mb(s.vector_db_mb)}`)}
+    </div>
+    <h3>Machine</h3><div class="tiles">
+      ${tile(`${Math.round(s.cpu_percent)}%`, "CPU", `${s.cpu_count} threads`)}
+      ${tile(mb(s.ram_used_mb), "RAM in use", `of ${mb(s.ram_total_mb)} · Ollama ${mb(s.ollama_mb)} · this service ${mb(s.process_mb)}`)}
+      ${tile(s.gpu ? (s.gpu.util_percent == null ? "n/a" : `${s.gpu.util_percent}%`) : "none", "GPU", s.gpu ? `${esc(s.gpu.name)} · VRAM ${mb(s.gpu.vram_used_mb)} of ${mb(s.gpu.vram_total_mb)}` : "no NVIDIA GPU")}
+      ${tile(`${s.disk_free_gb} GB`, "Storage free", `of ${s.disk_total_gb} GB · uploads ${mb(s.uploads_mb)} · logs ${mb(s.logs_mb)}`)}
+      ${tile(mb(Object.values(s.databases_mb).reduce((a, b) => a + b, 0)), "Databases", Object.entries(s.databases_mb).map(([k, v]) => `${k} ${mb(v)}`).join(" · "))}
+    </div>
+    <div class="card"><h3>Recent warnings and errors</h3>${m.errors.length ? m.errors.map((e) => `<div class="list-row"><span class="small">
+        <span class="muted">${new Date(e.ts * 1000).toLocaleTimeString()}</span> [${esc(e.service)}] ${esc(e.msg)}</span>
+        ${e.request_id && e.request_id !== "-" ? `<a href="#" data-trace="${esc(e.request_id)}" class="small">trace →</a>` : ""}</div>`).join("")
+      : `<p class="small muted">None in this window.</p>`}</div>`;
+  wireTraceLinks(panel);
+}
+
+const SERVICE_HUE = { gateway: 250, users: 200, learning: 150, chat: 30, rag: 320, worker: 0 };
+
+async function adminTrace(panel, requestId = null) {
+  if (!requestId) {
+    const recent = await api("/api/admin/requests?limit=40");
+    panel.innerHTML = `<form id="trace-form" class="row" style="margin-bottom:12px"><input name="rid" placeholder="Request ID, e.g. REQ-20261005-3f9a1c0b2e" style="flex:1" required>
+        <button class="primary">Trace</button></form>
+      <div class="card"><h3>Recent requests</h3><p class="small muted">Pick one to see its path through the services, the queue, the models and the vector database.</p>
+      <table class="prov small">${recent.map((r) => `<tr><td class="muted">${new Date(r.ts * 1000).toLocaleTimeString()}</td>
+        <td>${esc(r.method)} ${esc(r.path)}</td><td>${r.status}</td><td>${Math.round(r.latency_ms)} ms</td>
+        <td><a href="#" data-trace="${esc(r.request_id)}">${esc(r.request_id)}</a></td></tr>`).join("")}</table></div>`;
+    $("#trace-form").onsubmit = (e) => { e.preventDefault(); state.traceId = e.target.rid.value.trim(); adminTrace(panel, state.traceId); };
+    wireTraceLinks(panel);
+    return;
+  }
+  let t;
+  try { t = await api(`/api/admin/trace/${encodeURIComponent(requestId)}`); }
+  catch (err) { panel.innerHTML = `<div class="error">${esc(err.message)}</div><p><a href="#" id="trace-back">← Recent requests</a></p>`;
+    $("#trace-back").onclick = (e) => { e.preventDefault(); state.traceId = null; adminTrace(panel); }; return; }
+  const total = Math.max(1, t.duration_ms);
+  panel.innerHTML = `<p><a href="#" id="trace-back">← Recent requests</a></p>
+    <div class="card"><h3 style="margin-bottom:2px">${esc(t.request_id)}</h3>
+      <p class="small muted">${new Date(t.started * 1000).toLocaleString()} · ${(t.duration_ms / 1000).toFixed(1)} s from first to last line ·
+        ${t.services.map((s) => `<span class="chip" style="background:hsl(${SERVICE_HUE[s] ?? 90} 60% 92%)">${esc(s)}</span>`).join("")}</p>
+      <div class="trace">${t.steps.map((s) => {
+        const left = (100 * s.t_ms) / total, dur = s.latency_ms ? (100 * s.latency_ms) / total : 0;
+        const start = Math.max(0, left - dur);       // a line is written when the operation ends
+        return `<div class="trace-row ${s.status === "error" || s.level === "ERROR" ? "bad" : ""}">
+          <div class="trace-label"><span class="small muted">+${(s.t_ms / 1000).toFixed(2)} s</span> <b>${esc(s.service || "")}</b> ${esc(s.operation)}
+            ${s.latency_ms != null ? `<span class="small muted">${s.latency_ms >= 1000 ? (s.latency_ms / 1000).toFixed(1) + " s" : Math.round(s.latency_ms) + " ms"}</span>` : ""}
+            ${s.error ? `<span class="small" style="color:var(--bad)">${esc(s.error)}</span>` : ""}
+            ${Object.keys(s.detail).length ? `<span class="small muted">${esc(Object.entries(s.detail).filter(([k]) => k !== "path").map(([k, v]) => `${k} ${v}`).join(" · "))}</span>` : ""}</div>
+          <div class="trace-bar"><div style="left:${start}%;width:${Math.max(dur, 0.6)}%;background:hsl(${SERVICE_HUE[s.service] ?? 90} 65% 55%)"></div></div></div>`;
+      }).join("")}</div></div>`;
+  $("#trace-back").onclick = (e) => { e.preventDefault(); state.traceId = null; adminTrace(panel); };
 }
 
 const CLASS_ICON = { user: "👤", lecture: "🎓", generated: "✨", shared: "🤝", system: "⚙️", audit: "🧾" };

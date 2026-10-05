@@ -303,3 +303,13 @@ legend { font-size: .85rem; font-weight: 600; padding: 0 4px; }
 table.privacy td:first-child { white-space: nowrap; }
 table.privacy { width: 100%; margin-bottom: 8px; }
 @media (max-width: 720px) { table.privacy td:first-child { white-space: normal; word-break: break-word; } .chain .arrow { display: none; } }
+
+/* Section 15: the trace waterfall */
+.trace { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.trace-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(120px, 2fr); gap: 10px; align-items: center;
+  padding: 3px 0; border-bottom: 1px solid var(--border); font-size: .88rem; }
+.trace-row.bad .trace-label b { color: var(--bad); }
+.trace-label { overflow-wrap: anywhere; }
+.trace-bar { position: relative; height: 12px; background: var(--surface-2); border-radius: 6px; }
+.trace-bar > div { position: absolute; top: 0; bottom: 0; border-radius: 6px; min-width: 3px; }
+@media (max-width: 720px) { .trace-row { grid-template-columns: minmax(0, 1fr); } }
