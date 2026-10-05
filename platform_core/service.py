@@ -87,8 +87,35 @@ def create_app(name: str, title: str, checks: dict[str, tuple[Check, bool]] | No
     return app
 
 
+def _trusted_proxies() -> set[str]:
+    from . import config
+    return {p.strip() for p in (config.env("COMPANION_TRUSTED_PROXIES", "") or "").split(",") if p.strip()}
+
+
+def _vouched_for(request: Request) -> bool:
+    """The gateway signs the requests it forwards (X-Gateway-Token), so a service can believe the client
+    IP the gateway passes on."""
+    import jwt
+
+    from . import security
+    token = request.headers.get("x-gateway-token")
+    if not token:
+        return False
+    try:
+        return security.verify_service_token(token) == "gateway"
+    except jwt.InvalidTokenError:
+        return False
+
+
 def client_ip(request: Request) -> str:
+    """The caller's IP, for rate limiting and the audit log.
+
+    X-Forwarded-For is believed only from a proxy listed in COMPANION_TRUSTED_PROXIES (none by
+    default) or from the gateway, which signs what it forwards. Brief section 16's security tests
+    found that it used to be believed from anyone: a client could send a new address with every
+    request, sign-in attempts included, and slip past the rate limit and into the audit log falsely."""
+    peer = request.client.host if request.client else "-"
     forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
+    if forwarded and (peer in _trusted_proxies() or _vouched_for(request)):
         return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "-"
+    return peer

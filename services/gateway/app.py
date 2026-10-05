@@ -18,7 +18,7 @@ from fastapi import Depends, HTTPException, Request, WebSocket
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from platform_core import auth, config, http, logs, metrics
+from platform_core import auth, config, http, logs, metrics, security
 from platform_core.models import ollama
 from platform_core.service import client_ip, create_app
 
@@ -42,6 +42,8 @@ COMPILED = [(re.compile(p), s) for p, s in ROUTES]
 LEGACY = {"/api/login": "/api/auth/login", "/api/register": "/api/auth/register", "/api/logout": "/api/auth/logout"}
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers",
               "transfer-encoding", "upgrade", "host", "content-length"}
+# Headers only the platform itself may set: a client's copies are dropped before forwarding.
+CLIENT_MAY_NOT_SET = {"x-gateway-token", "x-service-token", "x-forwarded-for", "x-forwarded-proto"}
 SERVICES = ["users", "learning", "chat", "rag"]
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com; "
@@ -291,9 +293,10 @@ async def proxy(path: str, request: Request):
     service = route_for(upstream_path)
     if not service:
         raise HTTPException(404, "Unknown API path")
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_BY_HOP}
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_BY_HOP | CLIENT_MAY_NOT_SET}
     headers["x-request-id"] = logs.request_id_var.get()
     headers["x-forwarded-for"] = client_ip(request)
+    headers["x-gateway-token"] = security.issue_service_token("gateway")   # vouches for the client IP above
     headers["x-forwarded-proto"] = request.url.scheme
     upstream = http.async_client(service)
     target = httpx.URL(path=upstream_path, query=request.url.query.encode())
