@@ -26,7 +26,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 13 | Export & interoperability | ✅ study guide PDF with the brief's sections (title, summary, chapters, key concepts, glossary, questions, references as an index linking each cited moment); Anki deck and Anki-importable text with front, back, tags, source, chapter, difficulty | [Export](phase-13/EXPORT.md) |
 | 14 | AI evaluation & research validation | ✅ ROUGE-1/2/L and a BERTScore-style score vs a lead-3 baseline and the offline engine; RAG context relevance, precision, recall, faithfulness and citation correctness; the brief's four hallucination classes (26 supported, 5 partial, 1 unsupported, 0 hallucinated of 32) with its dataset as CSV; latency of every stage, hardware and model metrics (Whisper RTF 0.07, WER 5.6%; 6 tok/s; TTFT 25 s cold, 0.4 s cached) | [Evaluation](phase-14/EVALUATION.md) |
 | 15 | Enterprise observability | ✅ one correlation ID (REQ-yyyymmdd-…) from the API through the queue, workers, embeddings, vector DB and Ollama; every log line with timestamp, user, request, service, operation, status, latency, error; CPU, RAM, GPU, storage, database and vector-DB metrics in Prometheus; admin Monitoring and Trace (waterfall) pages | [Observability](phase-15/OBSERVABILITY.md) |
-| 16 | Testing & quality assurance | ⏳ planned | |
+| 16 | Testing & quality assurance | ✅ 257 tests mapped to the brief's layers; a systematic security suite (every route, IDOR, uploads, injection, sessions, permission bypass) that found spoofable client IPs; load tests at 1/10/50/100 users that found SQLite lock starvation (fixed: 0 errors, write p95 19-24 s → 2-3 s, ~40 req/s); the local model's concurrency; the browser walkthroughs in tests/e2e | [Testing](phase-16/TESTING.md) |
 
 ## Decisions taken without being able to ask
 
@@ -64,6 +64,10 @@ any of them can be reversed.
 - **§10 Blocking withdraws what the blocker shared directly** with the blocked person, but not what the blocked person
   shared with them (the blocker can revoke it if they want). Withdrawal is a best-effort call from the users service
   to the learning service; if learning is down at that moment, the share stays until revoked.
+- **§16 The load test leaves the language model out** (the offline engine answers) and measures it separately: on this CPU
+  Ollama answers one question at a time, so 100 concurrent learners would only measure its queue.
+- **§16 X-Forwarded-For is no longer believed from clients**: only from proxies in `COMPANION_TRUSTED_PROXIES` (none by
+  default) or from the gateway, which signs what it forwards. A deployment behind a reverse proxy must list it.
 - **§15 The Monitoring page aggregates the structured logs**, not Prometheus: each process has its own registry, so only the
   logs see the whole platform at once. Prometheus (in docker-compose) scrapes every process for dashboards.
 - **§14 BERTScore is replaced by the same greedy matching over the local embedding model's sentence vectors**: BERTScore needs

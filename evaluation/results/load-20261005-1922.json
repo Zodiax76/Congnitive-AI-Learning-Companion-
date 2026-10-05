@@ -1,0 +1,273 @@
+{
+ "started": "2026-10-05 19:17:49",
+ "base": "http://127.0.0.1:8200",
+ "seconds_per_level": 45.0,
+ "machine": {
+  "cpu": 4,
+  "threads": 8,
+  "ram_gb": 47.9
+ },
+ "levels": [
+  {
+   "users": 1,
+   "seconds": 45.3,
+   "requests": 362,
+   "requests_per_s": 8.0,
+   "errors": 0,
+   "error_rate": 0.0,
+   "sessions_per_min": 62.2,
+   "latency_ms": {
+    "p50": 29.2,
+    "p95": 543.2,
+    "p99": 781.1
+   },
+   "by_action": {
+    "library": {
+     "n": 47,
+     "p50": 23.6,
+     "p95": 40.9
+    },
+    "lesson": {
+     "n": 47,
+     "p50": 27.7,
+     "p95": 58.4
+    },
+    "dashboard": {
+     "n": 47,
+     "p50": 20.3,
+     "p95": 30.5
+    },
+    "quiz": {
+     "n": 47,
+     "p50": 122.5,
+     "p95": 270.3
+    },
+    "cards": {
+     "n": 47,
+     "p50": 35.0,
+     "p95": 47.9
+    },
+    "review": {
+     "n": 33,
+     "p50": 143.9,
+     "p95": 368.3
+    },
+    "chat": {
+     "n": 47,
+     "p50": 532.5,
+     "p95": 843.3
+    },
+    "messages": {
+     "n": 47,
+     "p50": 7.3,
+     "p95": 9.4
+    }
+   },
+   "resources": {
+    "cpu_mean": 22.8,
+    "cpu_max": 34.5,
+    "platform_cpu_mean": 7.0,
+    "platform_cpu_max": 10.3,
+    "platform_mb_max": 717.1,
+    "ram_used_max_mb": 21125.7,
+    "processes": 12
+   }
+  },
+  {
+   "users": 10,
+   "seconds": 46.8,
+   "requests": 1570,
+   "requests_per_s": 33.5,
+   "errors": 0,
+   "error_rate": 0.0,
+   "sessions_per_min": 254.9,
+   "latency_ms": {
+    "p50": 102.8,
+    "p95": 1310.4,
+    "p99": 1972.2
+   },
+   "by_action": {
+    "library": {
+     "n": 199,
+     "p50": 129.4,
+     "p95": 388.0
+    },
+    "lesson": {
+     "n": 199,
+     "p50": 92.6,
+     "p95": 333.0
+    },
+    "dashboard": {
+     "n": 199,
+     "p50": 81.7,
+     "p95": 394.7
+    },
+    "quiz": {
+     "n": 199,
+     "p50": 79.7,
+     "p95": 498.3
+    },
+    "cards": {
+     "n": 199,
+     "p50": 62.3,
+     "p95": 363.8
+    },
+    "review": {
+     "n": 177,
+     "p50": 77.8,
+     "p95": 613.3
+    },
+    "chat": {
+     "n": 199,
+     "p50": 1231.2,
+     "p95": 2018.9
+    },
+    "messages": {
+     "n": 199,
+     "p50": 185.5,
+     "p95": 578.0
+    }
+   },
+   "resources": {
+    "cpu_mean": 73.1,
+    "cpu_max": 100.0,
+    "platform_cpu_mean": 39.4,
+    "platform_cpu_max": 93.1,
+    "platform_mb_max": 854.3,
+    "ram_used_max_mb": 21275.3,
+    "processes": 12
+   }
+  },
+  {
+   "users": 50,
+   "seconds": 51.8,
+   "requests": 2153,
+   "requests_per_s": 41.5,
+   "errors": 0,
+   "error_rate": 0.0,
+   "sessions_per_min": 312.5,
+   "latency_ms": {
+    "p50": 787.4,
+    "p95": 3565.7,
+    "p99": 6479.5
+   },
+   "by_action": {
+    "library": {
+     "n": 270,
+     "p50": 887.7,
+     "p95": 1786.0
+    },
+    "lesson": {
+     "n": 270,
+     "p50": 932.1,
+     "p95": 1636.4
+    },
+    "dashboard": {
+     "n": 270,
+     "p50": 725.9,
+     "p95": 1336.4
+    },
+    "quiz": {
+     "n": 270,
+     "p50": 748.6,
+     "p95": 1436.0
+    },
+    "cards": {
+     "n": 270,
+     "p50": 711.4,
+     "p95": 1339.9
+    },
+    "review": {
+     "n": 263,
+     "p50": 791.4,
+     "p95": 1380.5
+    },
+    "chat": {
+     "n": 270,
+     "p50": 3220.4,
+     "p95": 6783.0
+    },
+    "messages": {
+     "n": 270,
+     "p50": 362.5,
+     "p95": 857.4
+    }
+   },
+   "resources": {
+    "cpu_mean": 91.9,
+    "cpu_max": 100.0,
+    "platform_cpu_mean": 56.7,
+    "platform_cpu_max": 86.0,
+    "platform_mb_max": 1222.2,
+    "ram_used_max_mb": 21711.1,
+    "processes": 12
+   }
+  },
+  {
+   "users": 100,
+   "seconds": 55.9,
+   "requests": 2149,
+   "requests_per_s": 38.5,
+   "errors": 0,
+   "error_rate": 0.0,
+   "sessions_per_min": 288.8,
+   "latency_ms": {
+    "p50": 1388.4,
+    "p95": 10386.0,
+    "p99": 12554.9
+   },
+   "by_action": {
+    "library": {
+     "n": 269,
+     "p50": 1116.9,
+     "p95": 2668.6
+    },
+    "lesson": {
+     "n": 269,
+     "p50": 1519.9,
+     "p95": 2307.2
+    },
+    "dashboard": {
+     "n": 269,
+     "p50": 1308.0,
+     "p95": 1838.6
+    },
+    "quiz": {
+     "n": 269,
+     "p50": 1176.8,
+     "p95": 1785.3
+    },
+    "cards": {
+     "n": 269,
+     "p50": 1149.5,
+     "p95": 2053.2
+    },
+    "review": {
+     "n": 266,
+     "p50": 1590.1,
+     "p95": 2658.3
+    },
+    "chat": {
+     "n": 269,
+     "p50": 9310.4,
+     "p95": 12758.6
+    },
+    "messages": {
+     "n": 269,
+     "p50": 1375.4,
+     "p95": 6192.7
+    }
+   },
+   "resources": {
+    "cpu_mean": 87.2,
+    "cpu_max": 100.0,
+    "platform_cpu_mean": 52.6,
+    "platform_cpu_max": 91.3,
+    "platform_mb_max": 1310.1,
+    "ram_used_max_mb": 22107.8,
+    "processes": 12
+   }
+  }
+ ],
+ "finished": "2026-10-05 19:22:28"
+}

@@ -1,0 +1,45 @@
+{
+ "started": "2026-10-05 19:22:41",
+ "base": "http://127.0.0.1:8200",
+ "seconds_per_level": 45,
+ "machine": {
+  "cpu": 4,
+  "threads": 8,
+  "ram_gb": 47.9
+ },
+ "levels": [],
+ "llm_concurrency": [
+  {
+   "concurrent": 1,
+   "wall_s": 34.3,
+   "each_s": [
+    34.3
+   ],
+   "prompt_tokens": 1046,
+   "errors": 0
+  },
+  {
+   "concurrent": 2,
+   "wall_s": 56.9,
+   "each_s": [
+    28.2,
+    56.9
+   ],
+   "prompt_tokens": 1047,
+   "errors": 0
+  },
+  {
+   "concurrent": 4,
+   "wall_s": 116.7,
+   "each_s": [
+    29.3,
+    58.8,
+    87.3,
+    116.7
+   ],
+   "prompt_tokens": 1047,
+   "errors": 0
+  }
+ ],
+ "finished": "2026-10-05 19:26:10"
+}
