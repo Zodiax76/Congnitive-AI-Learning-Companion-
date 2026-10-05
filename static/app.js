@@ -59,6 +59,19 @@ function toast(msg) {
 }
 
 function every(ms, fn) { state.timers.push(setInterval(fn, ms)); }
+
+// Study time (brief section 11): while a lesson or the review page is open, visible and in use (some input in the
+// last two minutes, or its media playing), report the time every 30 s. The server never credits more than elapsed.
+const STUDY_BEAT = 30;
+let lastInput = Date.now();
+["pointerdown", "keydown", "scroll", "pointermove"].forEach((e) => addEventListener(e, () => { lastInput = Date.now(); }, { passive: true, capture: true }));
+function studyBeat() {
+  const [view, id] = location.hash.replace(/^#\/?/, "").split("/");
+  if (!state.me || document.visibilityState !== "visible" || !(view === "lesson" || view === "review")) return;
+  const playing = state.player?.kind === "media" && !state.player.el.paused;
+  if (!playing && Date.now() - lastInput > 120000) return;
+  api("/api/study-time", { json: { lesson_id: view === "lesson" ? +id : null, seconds: STUDY_BEAT } }).catch(() => {});
+}
 function clearTimers() { state.timers.forEach(clearInterval); state.timers = []; state.listeners = []; }
 /** Run fn for live events while the current view is open (cleared on navigation). */
 function onLive(fn) { state.listeners.push(fn); }
@@ -254,6 +267,7 @@ async function boot() {
   showEngine();
   pollBadges();
   if (!state.badgeTimer) state.badgeTimer = setInterval(pollBadges, 60000);       // live events do the fast path
+  if (!state.studyTimer) state.studyTimer = setInterval(studyBeat, STUDY_BEAT * 1000);
   if (!state.refreshTimer) state.refreshTimer = setInterval(refreshSession, 12 * 60 * 1000);  // keep the session warm
   if (!location.hash || location.hash === "#/") location.hash = "#/library";
   else route();
@@ -289,10 +303,10 @@ function route() {
   clearTimers();
   pollBadges();
   const [view, id, tab] = location.hash.replace(/^#\/?/, "").split("/");
-  $$("nav.main a, .me a[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === ({ group: "community", person: "community" }[view] || view || "library")));
+  $$("nav.main a, .me a[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === ({ group: "community", person: "community", progress: "dashboard" }[view] || view || "library")));
   if (view !== "lesson") { state.lesson = null; state.player = null; }
   const views = { lesson: () => renderLesson(+id, tab || "overview"), community: renderCommunity, group: () => renderGroup(+id), person: () => renderPerson(+id),
-    messages: () => renderMessages(id ? +id : null), progress: renderProgress, review: renderReview, graph: renderGraph, profile: renderProfile, admin: renderAdmin };
+    messages: () => renderMessages(id ? +id : null), progress: renderDashboard, dashboard: renderDashboard, review: renderReview, graph: renderGraph, profile: renderProfile, admin: renderAdmin };
   (views[view] || renderLibrary)().catch((err) => { app.innerHTML = `<div class="error">${esc(err.message)}</div>`; });
 }
 
@@ -1525,29 +1539,86 @@ async function renderGroup(id) {
 
 // ------------------------------------------------------------------ evaluate
 
-const PROFILE_LABELS = { remember: "Remember (recall facts)", understand: "Understand (meaning)", apply: "Apply", analyze: "Analyze",
-  explain: "Explain (Feynman)", recall: "Flashcard recall" };
 
-async function renderProgress() {
-  const p = await api("/api/progress");
-  const maxAct = Math.max(1, ...p.activity.map((a) => a.count));
-  const profile = Object.entries(p.cognitive_profile);
+const LEVEL_NAME = { remember: "Remember", understand: "Understand", apply: "Apply", analyze: "Analyze", evaluate: "Evaluate", create: "Create" };
+const pct = (v) => (v === null || v === undefined ? "–" : `${v}%`);
+const dayLabel = (d) => new Date(d + "T12:00:00").toLocaleDateString([], { weekday: "short", day: "numeric" });
+
+function barChart(rows, value, label, { unit = "", max = null } = {}) {
+  const top = max ?? Math.max(1, ...rows.map((r) => value(r) || 0));
+  return `<div class="spark labelled">${rows.map((r) => `<div class="col" title="${esc(label(r))}: ${value(r) ?? "–"}${unit}">
+    <div style="height:${(100 * (value(r) || 0)) / top}%"></div></div>`).join("")}</div>`;
+}
+
+async function renderDashboard() {
+  const [d, p] = await Promise.all([api("/api/dashboard"), api("/api/progress")]);
+  const t = d.tiles, a = d.analytics, c = a.consistency;
+  const tile = (v, l, sub = "") => `<div class="card tile"><div class="v">${v}</div><div class="l">${l}</div>${sub ? `<div class="small muted">${sub}</div>` : ""}</div>`;
+  const list = (rows, row, none) => rows.length ? rows.map(row).join("") : `<div class="empty small">${none}</div>`;
+  const levelRows = (rows, key, names) => rows.length ? `<div class="bars">${rows.map((r) => `<div class="bar"><span>${esc(names[r[key]] || r[key])}
+      <span class="small muted">· ${r.answered}</span></span>${meter(r.accuracy)}<b>${r.accuracy}%</b></div>`).join("")}</div>`
+    : `<div class="empty small">Answer some quiz questions to see this.</div>`;
   app.innerHTML = `${flow("Evaluate")}
-    <h1>Your progress</h1>
+    <h1>Dashboard</h1>
     <div class="tiles">
-      <div class="card tile"><div class="v">${p.lessons.length}</div><div class="l">Lessons</div></div>
-      <div class="card tile"><div class="v">${p.quiz_accuracy ?? "–"}${p.quiz_accuracy != null ? "%" : ""}</div><div class="l">Quiz accuracy (${p.quiz_attempts} answers)</div></div>
-      <div class="card tile"><div class="v">${p.streak} 🔥</div><div class="l">Day streak</div></div>
-      <div class="card tile"><div class="v">${p.due_cards}</div><div class="l">Flashcards due</div></div>
-      <div class="card tile"><div class="v">${p.explanations}</div><div class="l">Explanations graded</div></div>
+      ${tile(t.lectures, "Lectures")}
+      ${tile(t.study_hours, "Study hours", `${a.learning_time.reduce((s, x) => s + x.minutes, 0).toFixed(0)} min in 30 days`)}
+      ${tile(pct(t.quiz_accuracy), "Quiz accuracy", `${t.quiz_answers} answers`)}
+      ${tile(pct(t.flashcard_retention), "Flashcard retention", `${a.retention.scheduled_reviews} scheduled reviews`)}
+      ${tile(`${t.topics_completed}<span class="small muted"> / ${t.topics_total}</span>`, "Topics completed")}
+      ${tile(t.reviews_due, "Reviews due", `<a href="#/review">Review now →</a>`)}
     </div>
     <div class="two" style="margin-bottom:16px">
-      <div class="card"><h3>Cognitive profile</h3><p class="small muted">How well you do at each level of understanding (Bloom's taxonomy).</p>
-        <div class="bars">${profile.length ? profile.map(([k, v]) => `<div class="bar"><span>${esc(PROFILE_LABELS[k] || k)}</span>${meter(v)}<b>${v}%</b></div>`).join("")
-          : `<div class="empty">Take a quiz, review flashcards or explain a concept to build your profile.</div>`}</div></div>
-      <div class="card"><h3>Activity · last 14 days</h3>
-        <div class="spark">${p.activity.map((a) => `<div style="height:${(100 * a.count) / maxAct}%" title="${esc(a.day)}: ${a.count}"></div>`).join("")}</div>
-        <div class="row spread small muted"><span>${esc(p.activity[0].day)}</span><span>today</span></div></div>
+      <div class="card"><h3>Recommended revision</h3>
+        ${list(d.recommended, (r) => `<div class="list-row rec ${r.kind}">${r.href ? `<a href="${r.href}">${esc(r.text)}</a>` : `<span>${esc(r.text)}</span>`}</div>`,
+          "Nothing to revise right now. Add a lesson or take a quiz.")}</div>
+      <div class="card"><h3>Weak concepts</h3><p class="small muted">Under 60% mastery, weakest first.</p>
+        ${list(d.weak_concepts, (w) => `<div class="list-row"><div><b>${esc(w.term)}</b>
+            <div class="small muted"><a href="#/lesson/${w.lesson_id}">${esc(w.lesson)}</a>${w.weakest ? ` · weakest in ${esc(w.weakest)}` : ""}${w.days_since != null ? ` · ${w.days_since ? `${w.days_since} d ago` : "today"}` : ""}</div></div>
+            <div style="width:40%">${meter(w.mastery)}<div class="small muted" style="text-align:right">${w.mastery}%</div></div></div>`, "No weak concepts.")}</div>
+    </div>
+    <div class="three" style="margin-bottom:16px">
+      <div class="card"><h3>Recent lectures</h3>${list(d.recent_lectures, (l) => `<div class="list-row"><div><a href="#/lesson/${l.id}">${esc(l.title)}</a>
+          <div class="small muted">${l.last_active ? `studied ${ago(l.last_active)}` : "not studied yet"}</div></div><div style="width:30%">${meter(l.mastery)}</div></div>`, "No lectures yet.")}</div>
+      <div class="card"><h3>Recent quizzes</h3>${list(d.recent_quizzes, (q) => `<div class="list-row"><div><a href="#/lesson/${q.lesson_id}/quiz">${esc(q.title)}</a>
+          <div class="small muted">${dayLabel(q.day)} · ${q.correct}/${q.answered} right</div></div><b>${q.accuracy}%</b></div>`, "No quizzes taken yet.")}</div>
+      <div class="card"><h3>Upcoming reviews</h3><p class="small muted">${d.upcoming_reviews.due_now} due now (new cards included); reviewed cards coming due:</p>
+        <div class="forecast">${d.upcoming_reviews.forecast.map((f, i) => `<div class="bar"><span class="small">${f.count}</span>
+          <div style="height:${(60 * f.count) / Math.max(1, ...d.upcoming_reviews.forecast.map((x) => x.count))}px"></div>
+          <span class="small muted">${i ? `+${i + 1} d` : "24 h"}</span></div>`).join("")}</div></div>
+    </div>
+    <div class="card" style="margin-bottom:16px"><h3>Learning progress</h3>
+      ${list(d.learning_progress, (l) => `<div class="list-row"><a href="#/lesson/${l.id}">${esc(l.title)}</a>
+        <div class="row" style="width:50%;flex-wrap:nowrap"><span class="small muted" style="white-space:nowrap">${l.topics_completed}/${l.topics} topics</span><div style="flex:1">${meter(l.mastery)}</div></div></div>`, "No lessons yet.")}</div>
+
+    <h2>Analytics</h2>
+    <div class="two" style="margin-bottom:16px">
+      <div class="card"><h3>Learning time · 30 days</h3>${barChart(a.learning_time, (x) => x.minutes, (x) => x.day, { unit: " min" })}
+        <div class="row spread small muted"><span>${dayLabel(a.learning_time[0].day)}</span><span>today</span></div></div>
+      <div class="card"><h3>Learning consistency</h3>
+        <div class="kv"><div><span class="small muted">Active days</span><b>${c.active_days}/${c.window_days}</b></div>
+          <div><span class="small muted">Streak</span><b>${c.streak} 🔥</b></div><div><span class="small muted">Longest</span><b>${c.longest_streak}</b></div>
+          <div><span class="small muted">Consistency</span><b>${c.score}%</b></div></div>
+        <div class="days">${c.days.map((x) => `<span class="${x.active ? "on" : ""}" title="${esc(x.day)}"></span>`).join("")}</div></div>
+    </div>
+    <div class="three" style="margin-bottom:16px">
+      <div class="card"><h3>Quiz accuracy · by week</h3>${barChart(a.quiz_accuracy, (x) => x.accuracy, (x) => `${x.week} (${x.answered})`, { unit: "%", max: 100 })}
+        <div class="row spread small muted"><span>${esc(a.quiz_accuracy[0].week)}</span><span>this week</span></div></div>
+      <div class="card"><h3>Question difficulty</h3><p class="small muted">Your latest answer to each question.</p>
+        ${levelRows(a.difficulty, "difficulty", { easy: "Easy", medium: "Medium", hard: "Hard", expert: "Expert" })}</div>
+      <div class="card"><h3>Cognitive level</h3><p class="small muted">Bloom's taxonomy, latest answers.</p>${levelRows(a.cognitive, "bloom", LEVEL_NAME)}</div>
+    </div>
+    <div class="three" style="margin-bottom:16px">
+      <div class="card"><h3>Flashcard retention</h3>
+        <div class="kv"><div><span class="small muted">Retention</span><b>${pct(a.retention.retention)}</b></div><div><span class="small muted">All reviews</span><b>${pct(a.retention.success_rate)}</b></div></div>
+        ${barChart(a.retention.weekly, (x) => x.retention, (x) => `${x.week} (${x.reviews})`, { unit: "%", max: 100 })}
+        <p class="small muted">${Object.entries(a.retention.states).map(([k, v]) => `${v} ${k}`).join(" · ")}</p></div>
+      <div class="card"><h3>Revision frequency</h3>
+        <div class="kv"><div><span class="small muted">Reviews · 30 d</span><b>${a.revision.reviews}</b></div><div><span class="small muted">Review days</span><b>${a.revision.review_days}</b></div>
+          <div><span class="small muted">Per review day</span><b>${a.revision.per_review_day}</b></div><div><span class="small muted">Per card</span><b>${a.revision.reviews_per_card}</b></div></div></div>
+      <div class="card"><h3>Topic completion</h3><p class="small muted">A topic (chapter) is complete when all its key concepts are at 80%.</p>
+        <div class="big-meter">${meter(a.topic_completion.total ? Math.round((100 * a.topic_completion.completed) / a.topic_completion.total) : null)}</div>
+        <p><b>${a.topic_completion.completed}</b> of ${a.topic_completion.total} topics</p></div>
     </div>
     <div class="two">
       <div class="card"><h3>Concept mastery</h3><p class="small muted">Weakest first. Combines quiz answers (40%), explanations (40%) and flashcard recall (20%).</p>
@@ -1555,12 +1626,8 @@ async function renderProgress() {
           <div class="small muted"><a href="#/lesson/${c.lesson_id}">${esc(c.lesson)}</a></div></div>
           <div style="width:45%">${meter(c.mastery)}<div class="small muted" style="text-align:right">${c.mastery}%</div></div></div>`).join("")
         : `<div class="empty">No practice yet.</div>`}</div>
-      <div class="stack">
-        <div class="card"><div class="row spread"><h3 style="margin:0">AI learning report</h3><button class="primary" id="report-btn">Generate</button></div>
-          <div id="report" style="margin-top:10px" class="muted small">A coach's summary of your strengths, gaps and what to study next.</div></div>
-        <div class="card"><h3>Lessons</h3>${p.lessons.length ? p.lessons.map((l) => `<div class="list-row"><a href="#/lesson/${l.id}">${esc(l.title)}</a>
-          <div style="width:40%">${meter(l.mastery)}</div></div>`).join("") : `<div class="empty">No lessons yet.</div>`}</div>
-      </div>
+      <div class="card"><div class="row spread"><h3 style="margin:0">AI learning report</h3><button class="primary" id="report-btn">Generate</button></div>
+        <div id="report" style="margin-top:10px" class="muted small">A coach's summary of your strengths, gaps and what to study next.</div></div>
     </div>`;
   $("#report-btn").onclick = async (e) => {
     e.target.disabled = true;
