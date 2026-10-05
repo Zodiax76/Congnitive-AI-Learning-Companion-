@@ -1,0 +1,15 @@
+{
+  "description": "Reference summaries for the text-generation evaluation (brief §14: ROUGE and a BERTScore-style semantic score). Written by the developer from the full material, before any generated summary was scored, in the abstractive style a student would write. For the dissertation they should be complemented by summaries written independently, ideally two per material so inter-annotator agreement can be reported.",
+  "materials": [
+    {
+      "name": "ml_intro",
+      "source": "sample:intro_to_ml",
+      "reference": "Machine learning lets programs learn patterns from data instead of following hand-written rules, and the learned rules are stored in a model: a function with adjustable parameters that maps inputs (features) to outputs (labels). The lecture focuses on supervised learning, where training data has labels, and distinguishes regression, which predicts numbers, from classification, which predicts categories; unsupervised learning such as clustering and reinforcement learning by trial and error are introduced briefly. A model learns by minimising a loss function, such as mean squared error, with gradient descent, whose step size is the learning rate, a hyperparameter. The central warning is overfitting, where a model memorises its training data and fails to generalise, as opposed to underfitting, where it is too simple; this is the bias-variance trade-off. Generalisation is measured honestly by splitting data into training, validation and test sets, using the test set only once, or by cross-validation when data is scarce, and regularisation, more data or early stopping reduce overfitting. Classifiers are evaluated with accuracy, which misleads on imbalanced classes, so precision, recall and the F1 score are used as well."
+    },
+    {
+      "name": "transport_notes",
+      "source": "pdf:tests/sample_docs.py:lecture_notes_pdf",
+      "reference": "The transport layer provides end-to-end communication between processes on different hosts, sitting between the network and application layers, and offers multiplexing, reliable delivery and flow control. Its two main protocols are TCP, which is connection-oriented and reliable, and UDP, which is connectionless and best effort. TCP sets up a connection with a three-way handshake of SYN, SYN-ACK and ACK that synchronises sequence numbers, and it acknowledges, retransmits and orders segments, at the cost of a 20-byte header against UDP's 8 bytes. UDP suits applications such as video calls and DNS lookups, where low delay matters more than perfect delivery. Flow control protects the receiver through the receive window, while congestion control protects the network: TCP starts slowly, grows its congestion window as acknowledgements arrive and halves it when it detects loss."
+    }
+  ]
+}

@@ -14,6 +14,8 @@ qdrant-client==1.19.1
 numpy==2.5.3
 boto3==1.43.106
 prometheus_client==0.26.0
+# CPU, memory and disk readings for the benchmark (brief section 14) and system metrics (section 15).
+psutil==7.2.2
 
 # ---- content ingestion
 pypdf==6.19.0

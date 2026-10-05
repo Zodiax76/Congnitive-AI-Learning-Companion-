@@ -21,6 +21,20 @@ log = logging.getLogger("companion.models")
 _warned: set[str] = set()
 
 
+def stats(data: dict) -> dict:
+    """Model performance from Ollama's own counters (brief section 14): prompt and output tokens, time to
+    first token (loading plus reading the prompt), generation speed and total time, in seconds."""
+    ns = 1e9
+    out_tokens, out_ns = data.get("eval_count") or 0, data.get("eval_duration") or 0
+    return {"prompt_tokens": data.get("prompt_eval_count") or 0, "output_tokens": out_tokens,
+            "load_s": round((data.get("load_duration") or 0) / ns, 3),
+            "prompt_s": round((data.get("prompt_eval_duration") or 0) / ns, 3),
+            "ttft_s": round(((data.get("load_duration") or 0) + (data.get("prompt_eval_duration") or 0)) / ns, 3),
+            "generation_s": round(out_ns / ns, 3), "total_s": round((data.get("total_duration") or 0) / ns, 3),
+            "tokens_per_s": round(out_tokens / (out_ns / ns), 2) if out_ns else None,
+            "prompt_tokens_per_s": round((data.get("prompt_eval_count") or 0) / ((data.get("prompt_eval_duration") or 1) / ns), 1)}
+
+
 def permitted(host: str) -> bool:
     if privacy.is_local(host) or privacy.remote_allowed():
         return True
@@ -57,6 +71,7 @@ class OllamaLLM(LanguageModel):
 
     def __init__(self, host: str, name: str):
         self.host, self.name = host, name
+        self.last_stats: dict = {}
 
     @classmethod
     def from_config(cls):
@@ -88,6 +103,7 @@ class OllamaLLM(LanguageModel):
         except httpx.HTTPError as exc:
             raise ModelError(f"Ollama request failed: {exc}") from exc
         data = r.json()
+        self.last_stats = stats(data)
         if data.get("done_reason") == "length":
             raise ModelError("the local model's answer was cut off (num_predict)")
         text = data.get("message", {}).get("content", "").strip()
