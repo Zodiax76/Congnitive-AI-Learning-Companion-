@@ -17,9 +17,9 @@ platform (ports 8200–8205) went through it in a browser.
 | 4 | Speech & document intelligence | ✅ transcript normalisation, segment detection, speakers from the source; PDF headings/lists/tables/figures/page numbers/references; topic segmentation; semantic chunking with the brief's metadata | [Speech & documents](phase-4/SPEECH_AND_DOCUMENTS.md) |
 | 5 | AI learning-material generation | ✅ executive/detailed/chapter summaries and key points; chapters on the detected topic boundaries, linked to concepts, questions and cards; glossary first mention and related terms; flashcards at five Bloom levels with sources; seven question types × four difficulties, typed answers graded; hardened on the real model | [Generation](phase-5/GENERATION.md) |
 | 6 | RAG lecture intelligence + RAG evaluation | ⏳ planned | |
-| 7 | Bloom's taxonomy & adaptive learning | ⏳ planned | |
-| 8 | Spaced-repetition engine (SM-2) | ⏳ planned | |
-| 9 | Knowledge graph | ⏳ planned | |
+| 7 | Bloom's taxonomy & adaptive learning | ✅ six-level classifier (exact on the brief's OSPF examples); questions at all six levels incl. evaluate and create; adaptive practice up each concept's Bloom ladder | [Bloom](phase-7/BLOOM.md) |
+| 8 | Spaced-repetition engine (SM-2) | ✅ review counts, successes, failures and a review log; card states; retention over scheduled reviews; Today's Review page with forecast | [Spaced repetition](phase-8/SPACED_REPETITION.md) |
+| 9 | Knowledge graph | ✅ the brief's node kinds and six edge types; library graph across lessons; related concepts in chat. Graph-aided retrieval measured and left off (it hurt precision) | [Knowledge graph](phase-9/KNOWLEDGE_GRAPH.md) |
 | 10 | User & collaboration system | ⏳ planned | |
 | 11 | Personal learning dashboard | ⏳ planned | |
 | 12 | Security & privacy architecture | ⏳ planned | |
@@ -48,6 +48,14 @@ any of them can be reversed.
   embedding model.
 - **§5 Questions the repair can't make sound are dropped, not shown.** A fill-in-the-blank whose answer isn't in the
   material, options cut off mid-output, a blank that doubles a word. Missing types are topped up offline.
+
+- **§7 The Bloom classifier is rule-based** (the revised taxonomy's verb tables), not a trained model: transparent and
+  exact on the brief's examples, but limited to wording its tables cover.
+- **§8 SM-2 relearns a forgotten card in 10 minutes**, not the next day (Anki's refinement); "hard" and "easy" scale
+  the interval by 0.8 and 1.3.
+- **§9 Graph-aided retrieval is off by default.** It was built and measured, and lowered top-rank precision on the
+  lecture (P@1 0.96 → 0.87), so the graph serves related-concept suggestions instead. `COMPANION_GRAPH_RETRIEVAL=1`
+  turns it on.
 
 ## Couldn't be verified on this PC
 

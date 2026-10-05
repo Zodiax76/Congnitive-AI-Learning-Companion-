@@ -17,6 +17,10 @@ Paste YouTube URL → Extract/Transcribe → Analyze → Generate Reports & Note
 | 3 — Multi-source ingestion | [Ingestion](docs/phase-3/INGESTION.md) |
 | 4 — Speech & document intelligence | [Speech & documents](docs/phase-4/SPEECH_AND_DOCUMENTS.md) |
 | 5 — AI learning-material generation | [Generation](docs/phase-5/GENERATION.md) |
+| 6 — RAG lecture intelligence | [RAG](docs/phase-6/RAG.md) |
+| 7 — Bloom's taxonomy & adaptive learning | [Bloom](docs/phase-7/BLOOM.md) |
+| 8 — Spaced repetition | [Spaced repetition](docs/phase-8/SPACED_REPETITION.md) |
+| 9 — Knowledge graph | [Knowledge graph](docs/phase-9/KNOWLEDGE_GRAPH.md) |
 | **Progress through the whole brief** | [PROGRESS](docs/PROGRESS.md) |
 
 ## Run it
@@ -47,7 +51,7 @@ administrator** and sees the **Admin** console. Then click **Try a sample lectur
 Prometheus. See [ARCHITECTURE §7](docs/phase-2/ARCHITECTURE.md#7-deployment).
 
 **Tests:** `.venv\Scripts\python -m pip install -r requirements-dev.txt`, then
-`.venv\Scripts\python -m pytest`. That's 127 tests, with no network or language models needed.
+`.venv\Scripts\python -m pytest`. That's 177 tests, with no network or language models needed.
 
 ## Architecture
 
