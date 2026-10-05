@@ -29,7 +29,8 @@ def test_connection_requests(new_user):
     assert alice.post(f"/api/connections/{incoming[0]['request_id']}/accept").status_code == 404  # only bob may answer
     bob.post(f"/api/connections/{incoming[0]['request_id']}/decline")
     assert alice.get("/api/connections").json()["outgoing"] == []
-    assert next(p for p in alice.get("/api/people").json() if p["id"] == b_id)["status"] == "none"
+    # Brief section 10: the requester sees the rejection (it was hidden as "none" until then).
+    assert next(p for p in alice.get("/api/people").json() if p["id"] == b_id)["status"] == "rejected"
 
     # Asking someone who already asked you connects you both at once.
     carol.post(f"/api/people/{a_id}/connect")

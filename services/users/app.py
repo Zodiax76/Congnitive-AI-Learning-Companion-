@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS connection_requests (
     id INTEGER PRIMARY KEY,
     requester_id INTEGER NOT NULL REFERENCES users(id),
     addressee_id INTEGER NOT NULL REFERENCES users(id),
-    status TEXT NOT NULL,               -- pending | accepted | declined
+    status TEXT NOT NULL,               -- pending | accepted | rejected
     created_at REAL NOT NULL,
     responded_at REAL,
     UNIQUE (requester_id, addressee_id)
@@ -75,7 +75,18 @@ def _check_db():
     return True, f"{n} users"
 
 
-db.init(DB, SCHEMA)
+db.init(DB, SCHEMA + """
+CREATE TABLE IF NOT EXISTS user_blocks (
+    blocker_id INTEGER NOT NULL REFERENCES users(id),
+    blocked_id INTEGER NOT NULL REFERENCES users(id),
+    created_at REAL NOT NULL,
+    PRIMARY KEY (blocker_id, blocked_id)
+);""", [("users", "institution", "TEXT NOT NULL DEFAULT ''"),          # brief section 10: the profile
+        ("users", "course", "TEXT NOT NULL DEFAULT ''"),
+        ("users", "interests", "TEXT NOT NULL DEFAULT '[]'"),
+        ("users", "profile_visibility", "TEXT NOT NULL DEFAULT 'everyone'")])   # everyone | connections
+with db.connect(DB) as _conn:   # the brief's states are pending / accepted / rejected / blocked
+    _conn.execute("UPDATE connection_requests SET status='rejected' WHERE status='declined'")
 security.private_key()  # create the token keys before anyone needs them
 app = create_app("users", "Cognitive Companion — user service", {"database": (_check_db, True)})
 
@@ -93,8 +104,26 @@ def roles_of(row: dict) -> list[str]:
     return db.loads(row["roles"], ["learner"])
 
 
-def public(row: dict) -> dict:
-    return {"id": row["id"], "username": row["username"], "display_name": row["display_name"], "bio": row["bio"]}
+def public(row: dict, full: bool = True) -> dict:
+    """What anyone may see of a user. The profile fields only when the user shows them to this viewer."""
+    out = {"id": row["id"], "username": row["username"], "display_name": row["display_name"]}
+    if full:
+        out.update(bio=row["bio"], institution=row.get("institution") or "", course=row.get("course") or "",
+                   interests=db.loads(row.get("interests"), []))
+    return out
+
+
+def blocked_between(conn, a: int, b: int) -> bool:
+    return bool(db.one(conn, "SELECT 1 FROM user_blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)",
+                       a, b, b, a))
+
+
+def blocked_by_me(conn, me: int) -> set[int]:
+    return {r["blocked_id"] for r in db.all_(conn, "SELECT blocked_id FROM user_blocks WHERE blocker_id=?", me)}
+
+
+def blocking_me(conn, me: int) -> set[int]:
+    return {r["blocker_id"] for r in db.all_(conn, "SELECT blocker_id FROM user_blocks WHERE blocked_id=?", me)}
 
 
 # ================================================================ auth
@@ -219,31 +248,52 @@ def me(user: auth.User = Depends(auth.current_user)):
         row = db.one(conn, "SELECT * FROM users WHERE id=?", user.id)
     if not row or row["disabled"]:
         raise HTTPException(401, "Please sign in")
-    return {**public(row), "roles": roles_of(row), "permissions": sorted(auth.permissions_for(roles_of(row)))}
+    return {**public(row), "profile_visibility": row["profile_visibility"], "roles": roles_of(row),
+            "permissions": sorted(auth.permissions_for(roles_of(row)))}
 
 
 class Profile(BaseModel):
     display_name: str = Field(min_length=1, max_length=60)
     bio: str = Field(default="", max_length=300)
+    institution: str = Field(default="", max_length=120)
+    course: str = Field(default="", max_length=120)
+    interests: list[str] = Field(default_factory=list, max_length=12)
+    profile_visibility: str = Field(default="everyone", pattern="^(everyone|connections)$")
 
 
 @app.put("/api/me")
 def update_me(body: Profile, user: auth.User = Depends(auth.require("profile:edit"))):
+    interests = [i.strip()[:40] for i in body.interests if i.strip()]
     with db.connect(DB) as conn:
-        conn.execute("UPDATE users SET display_name=?, bio=? WHERE id=?", (body.display_name, body.bio, user.id))
+        conn.execute("""UPDATE users SET display_name=?, bio=?, institution=?, course=?, interests=?, profile_visibility=?
+                        WHERE id=?""", (body.display_name, body.bio, body.institution.strip(), body.course.strip(),
+                                        json.dumps(interests), body.profile_visibility, user.id))
     return {"ok": True}
 
 
 def connection_status(conn, me: int, other: int) -> str:
-    """none | outgoing | incoming | connected"""
+    """The brief's connection states, as seen by `me`:
+    none | outgoing (my request is pending) | incoming (theirs is pending) | connected (accepted) |
+    rejected (they rejected my request) | blocked (I blocked them).
+    Someone who blocked me shows as "none", so nothing gives the block away; they just can't be found."""
+    if db.one(conn, "SELECT 1 FROM user_blocks WHERE blocker_id=? AND blocked_id=?", me, other):
+        return "blocked"
+    if db.one(conn, "SELECT 1 FROM user_blocks WHERE blocker_id=? AND blocked_id=?", other, me):
+        return "none"
     row = db.one(conn, """SELECT requester_id, status FROM connection_requests
                           WHERE (requester_id=? AND addressee_id=?) OR (requester_id=? AND addressee_id=?)
-                          ORDER BY status = 'accepted' DESC LIMIT 1""", me, other, other, me)
-    if not row or row["status"] == "declined":
+                          ORDER BY status = 'accepted' DESC, created_at DESC LIMIT 1""", me, other, other, me)
+    if not row:
         return "none"
     if row["status"] == "accepted":
         return "connected"
+    if row["status"] == "rejected":
+        return "rejected" if row["requester_id"] == me else "none"   # I rejected them: I may still connect
     return "outgoing" if row["requester_id"] == me else "incoming"
+
+
+def visible_to(row: dict, status: str) -> bool:
+    return row.get("profile_visibility", "everyone") == "everyone" or status == "connected"
 
 
 def _topics(user_ids: list[int]) -> dict[int, dict]:
@@ -265,16 +315,38 @@ def _people(conn, me: int, rows: list[dict]) -> list[dict]:
         theirs = set(topics.get(r["id"], {}).get("terms", []))
         shared, union = sorted(mine & theirs), mine | theirs
         status = connection_status(conn, me, r["id"])
-        out.append({**public(r), "shared_topics": shared[:8], "match": round(100 * len(shared) / len(union)) if union else 0,
+        out.append({**public(r, visible_to(r, status)), "shared_topics": shared[:8],
+                    "match": round(100 * len(shared) / len(union)) if union else 0,
                     "status": status, "connected": status == "connected",
                     "lessons": topics.get(r["id"], {}).get("lessons", 0)})
     return out
 
 
+@app.get("/api/people/{peer_id}")
+def person(peer_id: int, user: auth.User = Depends(auth.current_user)):
+    """A person's profile, as this viewer may see it, with the connection state and what you have in common."""
+    with db.connect(DB) as conn:
+        row = db.one(conn, "SELECT * FROM users WHERE id=? AND disabled=0", peer_id)
+        if not row or peer_id in blocking_me(conn, user.id):
+            raise HTTPException(404, "User not found")
+        out = _people(conn, user.id, [row])[0]
+        mine = _connected_ids(conn, user.id)
+        out["mutual_connections"] = len(mine & _connected_ids(conn, peer_id))
+        out["profile_hidden"] = not visible_to(row, out["status"])
+    return out
+
+
+def _connected_ids(conn, uid: int) -> set[int]:
+    rows = db.all_(conn, """SELECT CASE WHEN requester_id=? THEN addressee_id ELSE requester_id END AS peer
+                            FROM connection_requests WHERE status='accepted' AND (requester_id=? OR addressee_id=?)""", uid, uid, uid)
+    return {r["peer"] for r in rows}
+
+
 @app.get("/api/people")
 def people(user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
-        rows = db.all_(conn, "SELECT * FROM users WHERE id != ? AND disabled = 0", user.id)
+        hidden = blocking_me(conn, user.id) | blocked_by_me(conn, user.id)
+        rows = [r for r in db.all_(conn, "SELECT * FROM users WHERE id != ? AND disabled = 0", user.id) if r["id"] not in hidden]
         out = _people(conn, user.id, rows)
     return sorted(out, key=lambda p: (-p["match"], p["display_name"].lower()))
 
@@ -290,14 +362,15 @@ def search_users(q: str, user: auth.User = Depends(auth.current_user)):
                                 (username LIKE ? ESCAPE '\' OR display_name LIKE ? ESCAPE '\')
                                 ORDER BY username = ? COLLATE NOCASE DESC, username LIMIT 20""",
                        user.id, like, like, term)
-        return _people(conn, user.id, rows)
+        hidden = blocking_me(conn, user.id)          # whoever blocked me can't be found by me
+        return _people(conn, user.id, [r for r in rows if r["id"] not in hidden])
 
 
 @app.get("/api/users/by-username/{username}")
 def user_by_username(username: str, user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
         row = db.one(conn, "SELECT * FROM users WHERE username = ? AND disabled = 0", username.lstrip("@"))
-        if not row:
+        if not row or row["id"] in blocking_me(conn, user.id):
             raise HTTPException(404, f"No user called @{username.lstrip('@')}")
         return _people(conn, user.id, [row])[0]
 
@@ -309,9 +382,13 @@ def request_connection(peer_id: int, request: Request, user: auth.User = Depends
     if peer_id == user.id:
         raise HTTPException(400, "You can't connect with yourself")
     with db.connect(DB) as conn:
-        if not db.one(conn, "SELECT id FROM users WHERE id=? AND disabled=0", peer_id):
+        if not db.one(conn, "SELECT id FROM users WHERE id=? AND disabled=0", peer_id) or peer_id in blocking_me(conn, user.id):
             raise HTTPException(404, "User not found")
         status = connection_status(conn, user.id, peer_id)
+        if status == "blocked":
+            raise HTTPException(409, "Unblock this person first")
+        if status == "rejected":
+            raise HTTPException(409, "They declined your request; they can still connect with you")
         if status == "incoming":
             conn.execute("UPDATE connection_requests SET status='accepted', responded_at=? WHERE requester_id=? AND addressee_id=?",
                          (db.now(), peer_id, user.id))
@@ -344,26 +421,59 @@ def my_connections(user: auth.User = Depends(auth.current_user)):
             SELECT r.id, r.status, r.requester_id, r.created_at, u.id AS peer_id, u.username, u.display_name
             FROM connection_requests r JOIN users u
               ON u.id = CASE WHEN r.requester_id = ? THEN r.addressee_id ELSE r.requester_id END
-            WHERE (r.requester_id = ? OR r.addressee_id = ?) AND r.status != 'declined'
+            WHERE (r.requester_id = ? OR r.addressee_id = ?) AND r.status != 'rejected'
             ORDER BY r.created_at DESC""", user.id, user.id, user.id)
-    out = {"connected": [], "incoming": [], "outgoing": []}
+        hidden = blocking_me(conn, user.id) | blocked_by_me(conn, user.id)
+        blocked = db.all_(conn, """SELECT u.id, u.username, u.display_name, b.created_at FROM user_blocks b
+                                   JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ? ORDER BY b.created_at DESC""", user.id)
+    out = {"connected": [], "incoming": [], "outgoing": [],
+           "blocked": [{"id": b["id"], "username": b["username"], "display_name": b["display_name"], "since": b["created_at"]}
+                       for b in blocked]}
     for r in rows:
+        if r["peer_id"] in hidden:
+            continue
         kind = "connected" if r["status"] == "accepted" else "outgoing" if r["requester_id"] == user.id else "incoming"
         out[kind].append({"request_id": r["id"], "id": r["peer_id"], "username": r["username"],
                           "display_name": r["display_name"], "since": r["created_at"]})
     return out
 
 
+@app.post("/api/people/{peer_id}/block")
+def block(peer_id: int, request: Request, user: auth.User = Depends(auth.current_user)):
+    """Blocked: they can't find you, request a connection, message you or share with you. Any connection ends."""
+    if peer_id == user.id:
+        raise HTTPException(400, "You can't block yourself")
+    with db.connect(DB) as conn:
+        if not db.one(conn, "SELECT id FROM users WHERE id=?", peer_id):
+            raise HTTPException(404, "User not found")
+        conn.execute("INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?,?,?)",
+                     (user.id, peer_id, db.now()))
+        conn.execute("""DELETE FROM connection_requests WHERE (requester_id=? AND addressee_id=?)
+                        OR (requester_id=? AND addressee_id=?)""", (user.id, peer_id, peer_id, user.id))
+    record(request, "connection.blocked", user, target_type="user", target_id=peer_id)
+    http.notify("learning", "/internal/blocked", {"blocker_id": user.id, "blocked_id": peer_id})   # withdraw direct shares
+    return {"status": "blocked"}
+
+
+@app.delete("/api/people/{peer_id}/block")
+def unblock(peer_id: int, request: Request, user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        conn.execute("DELETE FROM user_blocks WHERE blocker_id=? AND blocked_id=?", (user.id, peer_id))
+    record(request, "connection.unblocked", user, target_type="user", target_id=peer_id)
+    return {"status": "none"}
+
+
 @app.post("/api/connections/{request_id}/{decision}")
 def answer_request(request_id: int, decision: str, request: Request, user: auth.User = Depends(auth.current_user)):
-    if decision not in ("accept", "decline"):
-        raise HTTPException(404, "Use accept or decline")
+    decision = {"decline": "reject"}.get(decision, decision)   # "decline" kept for older clients
+    if decision not in ("accept", "reject"):
+        raise HTTPException(404, "Use accept or reject")
     with db.connect(DB) as conn:
         req = db.one(conn, "SELECT * FROM connection_requests WHERE id=?", request_id)
         if not req or req["addressee_id"] != user.id or req["status"] != "pending":
             raise HTTPException(404, "No pending request")
         conn.execute("UPDATE connection_requests SET status=?, responded_at=? WHERE id=?",
-                     ("accepted" if decision == "accept" else "declined", db.now(), request_id))
+                     ("accepted" if decision == "accept" else "rejected", db.now(), request_id))
     record(request, f"connection.{decision}ed", user, target_type="user", target_id=req["requester_id"])
     http.notify("chat", "/internal/events", {"user_ids": [req["requester_id"]], "event": {"type": "connection", "status": decision}})
     return {"ok": True}
@@ -518,7 +628,8 @@ def internal_users(ids: str):
 @app.get("/internal/connected", dependencies=[internal])
 def internal_connected(a: int, b: int):
     with db.connect(DB) as conn:
-        return {"connected": connection_status(conn, a, b) == "connected"}
+        return {"connected": connection_status(conn, a, b) == "connected" and not blocked_between(conn, a, b),
+                "blocked": blocked_between(conn, a, b)}
 
 
 @app.get("/internal/users/{user_id}/groups", dependencies=[internal])
