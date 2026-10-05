@@ -5,6 +5,11 @@ was handed over on Thursday 1 October 2026 with the instruction to work through 
 Monday 5 October. This file is the place to start reviewing: one row per brief section, what was
 built, the branch and commits, and what couldn't be verified.
 
+**Status (Monday 5 October 2026, evening): all sixteen sections are done and merged**, with 257 tests
+passing. The brief's dissertation structure is mapped to the evidence in
+[DISSERTATION_OUTLINE.md](DISSERTATION_OUTLINE.md), which also lists what only you can supply: the
+literature review, a user study, and independent evaluation sets.
+
 Every section was developed on its own branch with checkpoint commits. Each was merged to `main` only
 after the full test suite passed on a clean export *and* a live run of the real multi-process
 platform (ports 8200–8205) went through it in a browser.

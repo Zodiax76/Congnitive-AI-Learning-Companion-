@@ -28,6 +28,7 @@ Paste YouTube URL → Extract/Transcribe → Analyze → Generate Reports & Note
 | 14 — AI evaluation | [Evaluation](docs/phase-14/EVALUATION.md) |
 | 15 — Observability | [Observability](docs/phase-15/OBSERVABILITY.md) |
 | 16 — Testing & QA | [Testing](docs/phase-16/TESTING.md) |
+| Dissertation | [Outline and evidence map](docs/DISSERTATION_OUTLINE.md) |
 | **Progress through the whole brief** | [PROGRESS](docs/PROGRESS.md) |
 
 ## Run it
