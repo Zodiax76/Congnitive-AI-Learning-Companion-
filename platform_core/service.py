@@ -51,9 +51,12 @@ def create_app(name: str, title: str, checks: dict[str, tuple[Check, bool]] | No
             if route not in ("/health", "/metrics"):
                 metrics.HTTP_REQUESTS.labels(name, request.method, route, str(status)).inc()
                 metrics.HTTP_LATENCY.labels(name, route).observe(elapsed)
-                log.info("%s %s -> %s in %.0f ms", request.method, request.url.path, status, elapsed * 1000,
-                         extra={"http_method": request.method, "path": request.url.path, "status": status,
-                                "duration_ms": round(elapsed * 1000, 1)})
+                log.log(logging.WARNING if status >= 500 else logging.INFO, "%s %s -> %s in %.0f ms",
+                        request.method, request.url.path, status, elapsed * 1000,
+                        extra={"http_method": request.method, "path": request.url.path, "status": status,
+                               "duration_ms": round(elapsed * 1000, 1), "latency_ms": round(elapsed * 1000, 1),
+                               "operation": f"{request.method} {route}", "outcome": "error" if status >= 500 else "ok",
+                               "error": "internal error" if status >= 500 else None})
             logs.request_id_var.reset(token)
             logs.service_var.reset(service_token)
         response.headers["X-Request-ID"] = rid

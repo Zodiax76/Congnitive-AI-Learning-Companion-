@@ -14,7 +14,7 @@ import os
 import time
 from pathlib import Path
 
-from . import config, db
+from . import config, db, logs
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -40,15 +40,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_dedupe ON jobs(dedupe_key) WHERE dedu
 BACKOFF_BASE = 15  # seconds; attempt n waits 15 * 2^(n-1)
 
 
+MIGRATIONS = [("jobs", "request_id", "TEXT")]   # brief section 15: the request that queued the job
+_migrated: set[str] = set()
+
+
 def path() -> Path:
     p = config.db_path("queue")
-    if not p.exists() or p.stat().st_size == 0:
-        db.init(p, SCHEMA)
+    if str(p) not in _migrated or not p.exists() or p.stat().st_size == 0:
+        db.init(p, SCHEMA, MIGRATIONS)
+        _migrated.add(str(p))
     return p
 
 
 def init() -> None:
-    db.init(config.db_path("queue"), SCHEMA)
+    db.init(config.db_path("queue"), SCHEMA, MIGRATIONS)
+    _migrated.add(str(config.db_path("queue")))
 
 
 def worker_id() -> str:
@@ -61,9 +67,11 @@ def enqueue(job_type: str, payload: dict, *, max_attempts: int = 3, delay: float
     with db.connect(path()) as conn:
         if dedupe_key and db.one(conn, "SELECT id FROM jobs WHERE dedupe_key=? AND status IN ('queued','running')", dedupe_key):
             return None
-        return db.insert(conn, """INSERT INTO jobs (type, payload, status, max_attempts, run_after, dedupe_key, created_at, updated_at)
-                                  VALUES (?, ?, 'queued', ?, ?, ?, ?, ?)""",
-                         job_type, json.dumps(payload), max_attempts, now + delay, dedupe_key, now, now)
+        rid = logs.request_id_var.get()
+        return db.insert(conn, """INSERT INTO jobs (type, payload, status, max_attempts, run_after, dedupe_key, created_at, updated_at,
+                                  request_id) VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?)""",
+                         job_type, json.dumps(payload), max_attempts, now + delay, dedupe_key, now, now,
+                         rid if rid != "-" else None)
 
 
 def claim(types: list[str], lease: float = 900, owner: str | None = None) -> dict | None:

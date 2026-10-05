@@ -34,7 +34,11 @@ def run_job(job: dict) -> str:
     pulse = threading.Thread(target=beat, daemon=True)
     pulse.start()
     started = time.time()
-    rid = logs.request_id_var.set(f"job-{job['id']}")
+    # Brief section 15: the job continues the request that queued it, so one ID covers the whole upload.
+    rid = logs.request_id_var.set(job.get("request_id") or f"job-{job['id']}")
+    service = logs.service_var.set("worker")
+    logs.event("job.start", job_id=job["id"], job_type=job["type"], attempt=job["attempts"],
+               waited_s=round(time.time() - job["created_at"], 1))
     try:
         handler(job["payload"], progress)
         queue.complete(job["id"])
@@ -52,9 +56,16 @@ def run_job(job: dict) -> str:
     finally:
         beat_stop.set()
         logs.request_id_var.reset(rid)
+        logs.service_var.reset(service)
     metrics.JOBS.labels(job["type"], outcome).inc()
     metrics.JOB_SECONDS.labels(job["type"]).observe(time.time() - started)
-    log.info("job %s %s %s in %.1fs", job["id"], job["type"], outcome, time.time() - started)
+    rid = logs.request_id_var.set(job.get("request_id") or f"job-{job['id']}")
+    service = logs.service_var.set("worker")
+    logs.event("job.finish", "ok" if outcome == "succeeded" else "error", (time.time() - started) * 1000,
+               None if outcome == "succeeded" else (job.get("last_error") or outcome), job_id=job["id"], job_type=job["type"],
+               outcome=outcome, attempt=job["attempts"])
+    logs.request_id_var.reset(rid)
+    logs.service_var.reset(service)
     return outcome
 
 
