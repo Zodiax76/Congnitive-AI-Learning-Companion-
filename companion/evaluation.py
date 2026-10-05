@@ -34,8 +34,10 @@ from . import chapters, offline
 
 SUPPORT_F1 = 0.45
 SUPPORT_COSINE = 0.75
-ABSTAIN = re.compile(r"doesn't (?:seem to )?cover|does not cover|couldn't find|could not find|not covered|isn't covered|"
-                     r"no information|not mentioned|not in the material", re.I)
+# Apostrophes may be typographic: the local model writes "doesn’t".
+ABSTAIN = re.compile(r"doesn['’]t (?:seem to )?(?:cover|contain|mention)|does not (?:cover|contain|mention)|couldn['’]t find|"
+                     r"could not find|not covered|isn['’]t covered|no information|not mentioned|not in the material", re.I)
+GENERAL = re.compile(r"^(?:generally|in general|outside the material|beyond the material)\b", re.I)
 BOILERPLATE = re.compile(r"^(here is what the material says|offline mode quotes|\*offline mode)", re.I)
 
 
@@ -118,15 +120,17 @@ class Similarity:
 # ---------------------------------------------------------------- answers
 
 def sentences(text: str) -> list[str]:
-    """Claims in an answer: sentences and bullet points, without markdown and boilerplate."""
+    """Claims in an answer: sentences and bullet points, without markdown, boilerplate, the tutor's
+    follow-up questions ("Do you want me to explain…?") or statements that the material doesn't cover
+    something, which are not claims about the material."""
     out = []
     for line in text.splitlines():
         line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).replace("**", "").strip()
-        if not line or BOILERPLATE.match(line) or line.endswith("?"):
+        if not line or BOILERPLATE.match(line):
             continue
-        for s in re.split(r"(?<=[.!])\s+(?=[A-Z])", line):
+        for s in re.split(r"(?<=[.!?])\s+(?=[A-Z\"“])", line):
             s = s.strip()
-            if len(s.split()) >= 4:
+            if len(s.split()) >= 4 and not s.endswith("?") and not ABSTAIN.search(s):
                 out.append(s)
     return out
 
@@ -140,7 +144,12 @@ def answer_metrics(result: dict, question: dict, sim: Similarity) -> dict:
     reply = result["reply"]
     abstained = bool(ABSTAIN.search(reply)) or result.get("covered") is False
     if question["kind"] == "out_of_scope":
-        return {"abstained": abstained, "correct_abstention": abstained}
+        # Declining is right; going on to a clearly labelled general answer is allowed, but citing the
+        # material for it is not.
+        general = [s for s in sentences(reply) if GENERAL.match(s)]
+        cited_general = any(re.search(r"\[[^\]]+\]", s) for s in general)
+        return {"abstained": abstained, "correct_abstention": abstained, "general_answer": bool(general),
+                "general_answer_cited": cited_general}
     context = [s for p in result["retrieved"] for s in re.split(r"(?<=[.!?])\s+", p["text"]) if len(s.split()) >= 3]
     claims = sentences(reply)
     support = sim.matrix([_plain(c) for c in claims], context).max(axis=1) if claims and context else np.zeros(len(claims))

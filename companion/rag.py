@@ -86,6 +86,27 @@ def resolve(reply: str, sources: list[dict]) -> tuple[str, list[dict], int]:
     return reply, used, invalid
 
 
+_DECLINED = re.compile(r"(?:doesn['’]t|does not) (?:seem to )?(?:cover|contain|mention)|not covered", re.I)
+_GENERAL = re.compile(r"(?:^|(?<=[.!?]\s))\s*((?:Generally|In general|Outside the material|Beyond the material)\b[^\n]*?)(?=(?<=[.!?])\s|\n|$)")
+
+
+def strip_general_citations(reply: str) -> tuple[str, int]:
+    """After saying the material doesn't cover a question, the model may add a general answer, which
+    the prompt allows, clearly labelled. It must not carry a citation: the material can't support it.
+    (The section 6 evaluation caught "Generally, a CNN is … [0:00]".) Returns (reply, citations removed)."""
+    if not _DECLINED.search(reply):
+        return reply, 0
+    removed = 0
+
+    def clean(match):
+        nonlocal removed
+        text, n = re.subn(r"\s*\[[^\]]+\]", "", match.group(1))
+        removed += n
+        return match.group(0).replace(match.group(1), text)
+
+    return _GENERAL.sub(clean, reply), removed
+
+
 def covered(hits: list[dict]) -> bool:
     """Did retrieval find something about the question? With embeddings, the best passage must be at
     least somewhat similar in meaning; without them, some words must match."""

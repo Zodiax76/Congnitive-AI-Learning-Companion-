@@ -137,7 +137,10 @@ def test_answer_metrics_catch_unsupported_claims():
     assert bad["faithfulness"] == 0.5 and bad["hallucinated"]
     declined = ev.answer_metrics({"reply": rag_not_covered(), "retrieved": [], "sources": [], "covered": False},
                                  {"kind": "out_of_scope", "evidence": []}, sim)
-    assert declined == {"abstained": True, "correct_abstention": True}
+    assert declined["abstained"] and declined["correct_abstention"] and not declined["general_answer_cited"]
+    labelled = ev.answer_metrics({"reply": "The material doesn’t cover CNNs. Generally, a CNN processes images [0:00].",
+                                  "retrieved": [], "sources": [], "covered": True}, {"kind": "out_of_scope", "evidence": []}, sim)
+    assert labelled["abstained"] and labelled["general_answer"] and labelled["general_answer_cited"]   # typographic ’ too
 
 
 def rag_not_covered():
@@ -159,3 +162,12 @@ def test_retrieval_regression_on_the_evaluation_datasets(name, floor):
                                  q["evidence"], 6) for q in data["questions"] if q["kind"] != "out_of_scope"]
     assert ev.mean(r["recall"] for r in rows) >= floor
     assert ev.mean(r["mrr"] for r in rows) >= 0.75
+
+
+def test_general_answers_after_declining_carry_no_citation():
+    reply = ("The material doesn’t cover what a convolutional neural network is. Generally, a CNN is a deep learning "
+             "model for images [0:00]. Do you want to know more?")
+    clean, removed = rag.strip_general_citations(reply)
+    assert removed == 1 and "[0:00]" not in clean and clean.startswith("The material doesn’t cover")
+    kept = "Overfitting is memorising the data [3:51]. Generally, more data helps [5:27]."
+    assert rag.strip_general_citations(kept) == (kept, 0)              # nothing was declined: citations stand

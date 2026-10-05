@@ -152,6 +152,48 @@ def run(args) -> dict:
     return report
 
 
+def rescore(args) -> dict:
+    """Recompute the answer metrics of a saved run with the current metric code. Retrieval is
+    deterministic, so each answer's context is rebuilt exactly; the saved replies are reused."""
+    from companion import chunking, evaluation as ev, rag, retrieval
+    from platform_core import models
+
+    old = json.loads(Path(args.rescore).read_text(encoding="utf-8"))
+    embedder = models.embedder()
+    embed = embedder.embed if (old.get("embedding_model") and embedder.available()) else None
+    sim = ev.Similarity(embed)
+    for d in old["datasets"]:
+        data = json.loads((ROOT / "evaluation" / "datasets" / f"{d['name']}.json").read_text(encoding="utf-8"))
+        questions = {q["id"]: q for q in data["questions"]}
+        title, source_type, segs = load_material(data["source"])
+        chunks, _ = chunking.analyse(segs, source_type, 1, f"doc-{d['name']}", embed=embed)
+        passages = [{"title": title, "lesson_id": 1, **chunking.public(c)} for c in chunks]
+        vectors = list(embed([chunking.embedding_text(c) for c in chunks])) if embed else [None] * len(chunks)
+        for row in d["answer_rows"]:
+            q = questions[row["id"]]
+            qv = embed([q["question"]])[0] if embed else None
+            hits = retrieval.rank(q["question"], passages, vectors, qv, k=old["k"], mode=d["pipeline_mode"])[0]
+            _context, numbered = rag.build_context(hits)
+            result = {"reply": row["reply"], "retrieved": numbered, "covered": not ev.ABSTAIN.search(row["reply"]) or None,
+                      "sources": [n for n in numbered if n["loc"] in row.get("cited", [])]}
+            row.update(ev.answer_metrics(result, q, sim))
+        scoped = [a for a in d["answer_rows"] if a["kind"] != "out_of_scope"]
+        oos = [a for a in d["answer_rows"] if a["kind"] == "out_of_scope"]
+        d["answers"].update({
+            "faithfulness": ev.mean(a["faithfulness"] for a in scoped),
+            "hallucination_rate": ev.mean(float(a["hallucinated"]) for a in scoped),
+            "correctness": ev.mean(a["correctness"] for a in scoped),
+            "key_term_recall": ev.mean(a["key_term_recall"] for a in scoped),
+            "citation_precision": ev.mean(a["citation_precision"] for a in scoped),
+            "citation_support": ev.mean(a["citation_support"] for a in scoped),
+            "false_abstention_rate": ev.mean(float(a["false_abstention"]) for a in scoped),
+            "abstention_accuracy": ev.mean(float(a["correct_abstention"]) for a in oos),
+            "general_answer_cited_rate": ev.mean(float(a["general_answer_cited"]) for a in oos),
+        })
+    old["rescored"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    return old
+
+
 def markdown(report: dict) -> str:
     lines = [f"# RAG evaluation — {report['engine']} ({report['model']})", "",
              f"{report['started']} · embedding model: {report['embedding_model'] or 'none (BM25 only)'} · k = {report['k']} · "
@@ -179,11 +221,12 @@ if __name__ == "__main__":
     parser.add_argument("--no-embed", action="store_true")
     parser.add_argument("--judge", action="store_true")
     parser.add_argument("--graph", action="store_true", help="graph-aided retrieval in the full pipeline")
+    parser.add_argument("--rescore", help="re-measure the answers of a previous results JSON (no generation)")
     parser.add_argument("--k", type=int, default=6)
     parser.add_argument("--only", nargs="*")
     parser.add_argument("--out", default=str(ROOT / "evaluation" / "results"))
     args = parser.parse_args()
-    report = run(args)
+    report = rescore(args) if args.rescore else run(args)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     stem = f"rag-{report['engine']}-{'embed' if report['embedding_model'] else 'bm25'}-{time.strftime('%Y%m%d-%H%M')}"

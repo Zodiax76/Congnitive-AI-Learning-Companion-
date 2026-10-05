@@ -16,7 +16,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 3 | Multi-source ingestion | ✅ done before this run | [Ingestion](phase-3/INGESTION.md) |
 | 4 | Speech & document intelligence | ✅ transcript normalisation, segment detection, speakers from the source; PDF headings/lists/tables/figures/page numbers/references; topic segmentation; semantic chunking with the brief's metadata | [Speech & documents](phase-4/SPEECH_AND_DOCUMENTS.md) |
 | 5 | AI learning-material generation | ✅ executive/detailed/chapter summaries and key points; chapters on the detected topic boundaries, linked to concepts, questions and cards; glossary first mention and related terms; flashcards at five Bloom levels with sources; seven question types × four difficulties, typed answers graded; hardened on the real model | [Generation](phase-5/GENERATION.md) |
-| 6 | RAG lecture intelligence + RAG evaluation | ⏳ planned | |
+| 6 | RAG lecture intelligence + RAG evaluation | ✅ every answer from retrieved passages with clickable sources; out-of-scope questions declined; evaluation of retrieval (BM25 / dense / hybrid) and answers on two datasets with the real models: P@1 0.96–1.0, faithfulness 0.96 (judge 0.97–1.0), 5/5 out-of-scope declined; hybrid weight tuned to 0.8 | [RAG](phase-6/RAG.md) |
 | 7 | Bloom's taxonomy & adaptive learning | ✅ six-level classifier (exact on the brief's OSPF examples); questions at all six levels incl. evaluate and create; adaptive practice up each concept's Bloom ladder | [Bloom](phase-7/BLOOM.md) |
 | 8 | Spaced-repetition engine (SM-2) | ✅ review counts, successes, failures and a review log; card states; retention over scheduled reviews; Today's Review page with forecast | [Spaced repetition](phase-8/SPACED_REPETITION.md) |
 | 9 | Knowledge graph | ✅ the brief's node kinds and six edge types; library graph across lessons; related concepts in chat. Graph-aided retrieval measured and left off (it hurt precision) | [Knowledge graph](phase-9/KNOWLEDGE_GRAPH.md) |
@@ -56,6 +56,13 @@ any of them can be reversed.
 - **§9 Graph-aided retrieval is off by default.** It was built and measured, and lowered top-rank precision on the
   lecture (P@1 0.96 → 0.87), so the graph serves related-concept suggestions instead. `COMPANION_GRAPH_RETRIEVAL=1`
   turns it on.
+
+- **§6 Every chat question goes through retrieval**, even when a lecture would fit whole in the prompt, so answers rest
+  on the evidence passages and the pipeline is the one the evaluation measures.
+- **§6 The hybrid weight moved from 0.6 to 0.8** after measuring it. It was tuned on the evaluation questions themselves,
+  so a held-out set should confirm it.
+- **§6 The evaluation questions were written by me** against the material. For the dissertation they should be extended
+  with questions written independently.
 
 ## Couldn't be verified on this PC
 

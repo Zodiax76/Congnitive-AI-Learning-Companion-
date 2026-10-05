@@ -547,6 +547,9 @@ def answer_question(question: str, sources: list[dict], history: list[dict], ret
     else:
         reply, engine = _with_fallback("chat", model, fallback)
     reply, used, invalid = rag.resolve(reply, numbered)
+    reply, uncited = rag.strip_general_citations(reply)
+    if uncited:   # a general answer beyond the material keeps no source either
+        used = [u for u in used if u["loc"] in reply]
     if not used and engine == "offline" and covered:   # the offline engine cites lines, not numbers
         from . import evaluation
 
