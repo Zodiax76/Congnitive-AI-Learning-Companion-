@@ -34,6 +34,7 @@ ROUTES = [
     (r"^/api/lessons", "learning"), (r"^/api/quiz/", "learning"), (r"^/api/cards/", "learning"),
     (r"^/api/shares/", "learning"), (r"^/api/progress", "learning"), (r"^/api/system/", "learning"),
     (r"^/api/reviews/", "learning"), (r"^/api/graph$", "learning"),
+    (r"^/api/dashboard$", "learning"), (r"^/api/study-time$", "learning"),   # brief section 11
     (r"^/api/admin/queue", "learning"),
 ]
 COMPILED = [(re.compile(p), s) for p, s in ROUTES]

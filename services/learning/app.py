@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from companion import adaptive, ai, bloom, exports, graph as kg, ingest, learning, offline, practice, srs, youtube
+from companion import adaptive, ai, analytics, bloom, exports, graph as kg, ingest, learning, offline, practice, srs, youtube
 from platform_core import audit, auth, crypto, db, http, queue, storage
 from platform_core.service import client_ip, create_app
 
@@ -253,6 +253,7 @@ def delete_lesson(lesson_id: int, request: Request, user: auth.User = Depends(au
                     "DELETE FROM quiz_questions WHERE lesson_id=?",
                     "DELETE FROM card_reviews WHERE card_id IN (SELECT id FROM flashcards WHERE lesson_id=?)",
                     "DELETE FROM flashcards WHERE lesson_id=?", "DELETE FROM explanations WHERE lesson_id=?",
+                    "DELETE FROM review_log WHERE lesson_id=?", "DELETE FROM study_time WHERE lesson_id=?",
                     "DELETE FROM shares WHERE lesson_id=?", "DELETE FROM lessons WHERE id=?"):
             conn.execute(sql, (lesson_id,))
     if lesson["source_type"] not in ("youtube", "sample") and lesson["source_ref"]:
@@ -883,6 +884,152 @@ def progress_stats(conn, user: auth.User) -> dict:
             "quiz_accuracy": round(100 * attempts["c"] / attempts["n"], 1) if attempts["n"] else None,
             "explanations": expl["n"], "cognitive_profile": profile, "due_cards": due,
             "activity": [{"day": d, "count": counts[d]} for d in days], "streak": streak}
+
+
+class StudyTimeIn(BaseModel):
+    lesson_id: int | None = None          # None: the review page
+    seconds: int = Field(ge=1, le=120)
+
+
+BEAT_CAP = 120   # one heartbeat never credits more than two minutes
+
+
+@app.post("/api/study-time")
+def study_time(body: StudyTimeIn, user: auth.User = Depends(auth.current_user)):
+    """The browser reports time spent on a lesson (or the review page) while it's open and in use.
+    A beat credits at most the time since the previous one, so two open tabs don't double-count."""
+    now = time.time()
+    with db.connect(DB) as conn:
+        if body.lesson_id:
+            Access(conn).load(body.lesson_id, user.id)
+        lesson_id, day = body.lesson_id or 0, analytics.day_of(now)
+        last = db.one(conn, "SELECT MAX(last_at) AS t FROM study_time WHERE user_id=?", user.id)["t"]
+        credit = min(body.seconds, BEAT_CAP, max(0.0, now - last)) if last else min(body.seconds, BEAT_CAP)
+        conn.execute("""INSERT INTO study_time (user_id, lesson_id, day, seconds, last_at) VALUES (?,?,?,?,?)
+                        ON CONFLICT (user_id, lesson_id, day) DO UPDATE SET seconds = seconds + excluded.seconds,
+                        last_at = excluded.last_at""", (user.id, lesson_id, day, credit, now))
+    return {"credited": round(credit, 1)}
+
+
+def dashboard_stats(conn, user: auth.User, now: float | None = None) -> dict:
+    """Brief section 11: the personal dashboard and its analytics, over every lesson the learner can open."""
+    now = now or time.time()
+    acc = Access(conn)
+    visible = sorted(acc.visible_ids(user.id))
+    lessons = db.all_(conn, f"SELECT id, title, analysis, created_at, owner_id FROM lessons WHERE status='ready' "
+                            f"AND id IN ({db.placeholders(visible)}) ORDER BY created_at DESC", *visible) if visible else []
+    ids = [l["id"] for l in lessons]
+    marks = db.placeholders(ids) if ids else "NULL"
+
+    # Mastery and topic completion per lesson
+    concepts, progress, topics_done, topics_total = [], [], 0, 0
+    for l in lessons:
+        cm = learning.concept_mastery(conn, user.id, l["id"])
+        tc = analytics.topic_completion(db.loads(l["analysis"], {}).get("sections", []), cm)
+        topics_done, topics_total = topics_done + tc["completed"], topics_total + tc["total"]
+        progress.append({"id": l["id"], "title": l["title"], "mastery": learning.lesson_mastery(cm),
+                         "topics_completed": tc["completed"], "topics": tc["total"]})
+        concepts += [{"term": c["term"], "lesson": l["title"], "lesson_id": l["id"], "mastery": c["mastery"],
+                      "quiz": c["quiz"], "explain": c["explain"], "cards": c["cards"]} for c in cm.values()]
+
+    # Answers: all of them for accuracy and its trend; the latest per question for difficulty and level
+    answers = db.all_(conn, f"""SELECT a.id, a.correct, a.created_at, q.lesson_id, q.difficulty, q.bloom, q.concept
+                               FROM quiz_attempts a JOIN quiz_questions q ON q.id = a.question_id
+                               WHERE a.user_id=? AND q.lesson_id IN ({marks}) ORDER BY a.id""", user.id, *ids)
+    by_question = {}
+    for a in db.all_(conn, f"""SELECT q.id AS qid, a.correct, q.difficulty, q.bloom FROM quiz_attempts a
+                              JOIN quiz_questions q ON q.id = a.question_id WHERE a.user_id=? AND q.lesson_id IN ({marks})
+                              ORDER BY a.id""", user.id, *ids):
+        by_question[a["qid"]] = a
+    latest = list(by_question.values())
+    levels = analytics.accuracy_by(latest, "bloom", bloom.LEVELS)
+
+    # Flashcards
+    cards, reviews, log = _deck(conn, user.id, ids)
+    log = db.all_(conn, f"SELECT card_id, grade, interval_before, reviewed_at FROM review_log WHERE user_id=? AND lesson_id IN ({marks})",
+                  user.id, *ids) if ids else []
+    deck = srs.stats(cards, reviews, log, now)
+
+    # Time and consistency
+    days30 = analytics.last_days(30, now)
+    times = db.all_(conn, "SELECT lesson_id, day, seconds, last_at FROM study_time WHERE user_id=?", user.id)
+    active = {analytics.day_of(t) for t in [a["created_at"] for a in answers] + [e["reviewed_at"] for e in log]}
+    active |= {r["day"] for r in times if r["seconds"] >= 60}
+    active |= {analytics.day_of(r["created_at"]) for r in db.all_(
+        conn, "SELECT created_at FROM explanations WHERE user_id=?", user.id)}
+
+    # When each concept was last practised: answers, explanations and reviews
+    last_practised: dict[tuple[int, str], float] = {}
+    def seen(lesson_id, concept, t):
+        key = (lesson_id, concept.lower())
+        last_practised[key] = max(last_practised.get(key, 0), t)
+    for a in answers:
+        seen(a["lesson_id"], a["concept"], a["created_at"])
+    for e in db.all_(conn, f"SELECT lesson_id, concept, created_at FROM explanations WHERE user_id=? AND lesson_id IN ({marks})",
+                     user.id, *ids):
+        seen(e["lesson_id"], e["concept"], e["created_at"])
+    for e in db.all_(conn, f"""SELECT f.lesson_id, f.concept, r.reviewed_at FROM review_log r JOIN flashcards f ON f.id = r.card_id
+                              WHERE r.user_id=? AND f.lesson_id IN ({marks})""", user.id, *ids):
+        seen(e["lesson_id"], e["concept"], e["reviewed_at"])
+
+    rated = [c for c in concepts if c["mastery"] is not None]
+    weak = analytics.weak_concepts(rated, last_practised, now)
+    stale = [{**c, "days_since": int((now - last_practised[(c["lesson_id"], c["term"].lower())]) // analytics.DAY)}
+             for c in rated if analytics.WEAK <= c["mastery"] < analytics.COMPLETE
+             and now - last_practised.get((c["lesson_id"], c["term"].lower()), now) >= 7 * analytics.DAY]
+    untouched = [p for p in progress if p["mastery"] is None]
+
+    # Recent activity per lesson
+    last_active = {}
+    for lesson_id, t in [(a["lesson_id"], a["created_at"]) for a in answers] + [(k[0], v) for k, v in last_practised.items()] \
+            + [(r["lesson_id"], r["last_at"]) for r in times if r["lesson_id"]]:
+        last_active[lesson_id] = max(last_active.get(lesson_id, 0), t)
+    titles = {l["id"]: l["title"] for l in lessons}
+    mastery_of = {p["id"]: p["mastery"] for p in progress}
+    recent_lectures = [{"id": l["id"], "title": l["title"], "last_active": last_active.get(l["id"]), "mastery": mastery_of[l["id"]]}
+                       for l in sorted(lessons, key=lambda l: -last_active.get(l["id"], l["created_at"]))[:5]]
+    quiz_sessions: dict[tuple[int, str], dict] = {}
+    for a in answers:
+        key = (a["lesson_id"], analytics.day_of(a["created_at"]))
+        s = quiz_sessions.setdefault(key, {"lesson_id": a["lesson_id"], "title": titles.get(a["lesson_id"], ""), "day": key[1],
+                                           "answered": 0, "correct": 0, "at": 0})
+        s["answered"] += 1
+        s["correct"] += a["correct"]
+        s["at"] = max(s["at"], a["created_at"])
+    recent_quizzes = [{**s, "accuracy": round(100 * s["correct"] / s["answered"])}
+                      for s in sorted(quiz_sessions.values(), key=lambda s: -s["at"])[:5]]
+
+    seconds = sum(r["seconds"] for r in times)
+    right = sum(a["correct"] for a in answers)
+    return {
+        "tiles": {"lectures": len(lessons), "study_hours": round(seconds / 3600, 1),
+                  "quiz_accuracy": round(100 * right / len(answers)) if answers else None, "quiz_answers": len(answers),
+                  "flashcard_retention": deck["retention"], "topics_completed": topics_done, "topics_total": topics_total,
+                  "reviews_due": deck["due"]},
+        "recent_lectures": recent_lectures, "recent_quizzes": recent_quizzes,
+        "upcoming_reviews": {"due_now": deck["due"], "forecast": [{"day": analytics.day_of(now + i * analytics.DAY), "count": n}
+                                                                 for i, n in enumerate(deck["forecast"])]},
+        "learning_progress": progress, "weak_concepts": weak,
+        "recommended": analytics.recommendations(deck["due"], weak, stale, untouched, levels),
+        "analytics": {
+            "learning_time": analytics.learning_time(times, days30),
+            "topic_completion": {"completed": topics_done, "total": topics_total},
+            "quiz_accuracy": analytics.weekly_accuracy(answers, now=now),
+            "difficulty": analytics.accuracy_by(latest, "difficulty", practice.DIFFICULTY),
+            "retention": {"retention": deck["retention"], "success_rate": deck["success_rate"],
+                          "scheduled_reviews": deck["scheduled_reviews"], "weekly": analytics.weekly_retention(log, now=now),
+                          "states": {k: deck[k] for k in ("new", "learning", "young", "mastered")}},
+            "revision": analytics.revision_frequency(log, days30),
+            "cognitive": levels,
+            "consistency": analytics.consistency(active, days30),
+        },
+    }
+
+
+@app.get("/api/dashboard")
+def dashboard(user: auth.User = Depends(auth.current_user)):
+    with db.connect(DB) as conn:
+        return dashboard_stats(conn, user)
 
 
 @app.get("/api/progress")

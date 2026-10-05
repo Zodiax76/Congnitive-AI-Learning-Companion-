@@ -115,6 +115,14 @@ CREATE TABLE IF NOT EXISTS shares (
 CREATE INDEX IF NOT EXISTS idx_shares_lesson ON shares(lesson_id);
 CREATE INDEX IF NOT EXISTS idx_shares_user ON shares(to_user_id);
 CREATE INDEX IF NOT EXISTS idx_shares_group ON shares(group_id);
+CREATE TABLE IF NOT EXISTS study_time (     -- brief section 11: time spent studying, per lesson and day
+    user_id INTEGER NOT NULL,
+    lesson_id INTEGER NOT NULL,             -- 0: the Today's Review page, across lessons
+    day TEXT NOT NULL,                      -- local date, YYYY-MM-DD
+    seconds REAL NOT NULL DEFAULT 0,
+    last_at REAL NOT NULL,                  -- the last heartbeat, so a beat never credits more than elapsed
+    PRIMARY KEY (user_id, lesson_id, day)
+);
 """
 
 
