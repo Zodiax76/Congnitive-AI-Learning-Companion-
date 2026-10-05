@@ -121,6 +121,12 @@ def test_evidence_and_retrieval_metrics():
     assert ev.contains({"page_number": 2, "page_end": 3}, "[p. 3]") and not ev.contains({"page_number": 2}, "[p. 3]")
 
 
+def test_plain_text_sources_leave_no_empty_citation():
+    from companion import rag
+    reply, used, invalid = rag.resolve("Chlorophyll absorbs red and blue light [S1].", [{"n": 1, "loc": "", "span": "", "title": "Notes"}])
+    assert reply == "Chlorophyll absorbs red and blue light." and len(used) == 1 and invalid == 0
+
+
 def test_answer_metrics_catch_unsupported_claims():
     q = {"kind": "factual", "evidence": ["[0:10]"], "expected": "Overfitting is memorising the training data.",
          "key_terms": ["memorising"]}

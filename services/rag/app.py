@@ -8,17 +8,18 @@ search  rank passages for a question by a blend of meaning (cosine similarity of
         vectors (or with the embedding model down) are searched by wording alone.
 """
 import logging
+import time
 
 from fastapi import Depends
-from prometheus_client import Counter
 from pydantic import BaseModel, Field
 
 from companion import chunking, offline, retrieval
-from platform_core import auth, models, vectors
+from platform_core import auth, logs, metrics, models, vectors
 from platform_core.service import create_app
 
 log = logging.getLogger("companion.rag")
-RAG_QUERIES = Counter("companion_rag_queries_total", "Searches answered by the RAG engine", ["mode"])
+# On the platform's registry, so /metrics exports it (before section 15 it sat on the default one and wasn't).
+RAG_QUERIES = metrics.RAG_QUERIES
 
 
 def _check_store():
@@ -80,7 +81,9 @@ def index(body: IndexIn):
     except models.ModelError as exc:
         log.warning("lesson %s: embedding failed: %s", body.lesson_id, exc)
         return {"indexed": 0, "structure": structure, "reason": str(exc)}
-    store.upsert(body.lesson_id, [{**c, "vector": v} for c, v in zip(chunks, matrix)])
+    with metrics.Timer(metrics.VECTOR_SECONDS, operation="upsert"), \
+            logs.span("vector.upsert", lesson_id=body.lesson_id, passages=len(chunks)):
+        store.upsert(body.lesson_id, [{**c, "vector": v} for c, v in zip(chunks, matrix)])
     return {"indexed": len(chunks), "structure": structure, "model": embedder.name, "dimensions": int(matrix.shape[1])}
 
 
@@ -114,8 +117,10 @@ def search(body: SearchIn):
     """Query embedding → vector search (blended with BM25) → the most relevant passages."""
     store = vectors.store()
     candidates, vecs = [], []
+    started = time.perf_counter()
     for src in body.sources:
-        stored = store.passages(src.lesson_id) if src.lesson_id is not None else []
+        with metrics.Timer(metrics.VECTOR_SECONDS, operation="read"):
+            stored = store.passages(src.lesson_id) if src.lesson_id is not None else []
         if stored:
             for p in stored:
                 candidates.append(_hit(src, p))
@@ -134,6 +139,8 @@ def search(body: SearchIn):
             log.warning("query embedding failed, keyword search only: %s", exc)
     hits, mode = retrieval.rank(body.question, candidates, vecs, query, k=body.k, mode=body.mode, lexical_query=body.lexical_query)
     RAG_QUERIES.labels(mode=mode).inc()
+    logs.event("rag.search", "ok", (time.perf_counter() - started) * 1000, mode=mode, candidates=len(candidates),
+               hits=len(hits), lessons=len(body.sources), query_embedded=query is not None)
     return {"hits": hits, "mode": "keywords" if mode == "bm25" and body.mode != "bm25" else mode}
 
 

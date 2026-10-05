@@ -10,7 +10,7 @@ import time
 import httpx
 import numpy as np
 
-from .. import config, metrics, privacy
+from .. import config, logs, metrics, privacy
 from .base import Embedder, LanguageModel, ModelError
 
 SEED = 42           # fixed seed + low temperature: the same input gives the same output
@@ -101,9 +101,16 @@ class OllamaLLM(LanguageModel):
                 r = httpx.post(f"{self.host}/api/chat", json=body, timeout=httpx.Timeout(1800, connect=5))
                 r.raise_for_status()
         except httpx.HTTPError as exc:
+            metrics.MODEL_ERRORS.labels("llm", self.name).inc()
+            logs.event("model.chat", "error", None, str(exc)[:300], model=self.name)
             raise ModelError(f"Ollama request failed: {exc}") from exc
         data = r.json()
         self.last_stats = stats(data)
+        metrics.MODEL_TOKENS.labels(self.name, "prompt").inc(self.last_stats["prompt_tokens"])
+        metrics.MODEL_TOKENS.labels(self.name, "output").inc(self.last_stats["output_tokens"])
+        metrics.MODEL_TTFT.labels(self.name).observe(self.last_stats["ttft_s"])
+        logs.event("model.chat", "ok", self.last_stats["total_s"] * 1000, model=self.name, **{
+            k: self.last_stats[k] for k in ("prompt_tokens", "output_tokens", "ttft_s", "tokens_per_s")}, json_schema=bool(schema))
         if data.get("done_reason") == "length":
             raise ModelError("the local model's answer was cut off (num_predict)")
         text = data.get("message", {}).get("content", "").strip()
@@ -129,7 +136,8 @@ class OllamaEmbedder(Embedder):
         _guard(self.host)
         vectors = []
         try:
-            with metrics.Timer(metrics.MODEL_SECONDS, kind="embed", model=self.name):
+            with metrics.Timer(metrics.MODEL_SECONDS, kind="embed", model=self.name), \
+                    logs.span("model.embed", model=self.name, texts=len(texts)):
                 for start in range(0, len(texts), 32):
                     r = httpx.post(f"{self.host}/api/embed", json={"model": self.name, "input": texts[start:start + 32],
                                                                    "keep_alive": "30m"},

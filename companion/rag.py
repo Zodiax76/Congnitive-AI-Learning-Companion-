@@ -78,7 +78,8 @@ def resolve(reply: str, sources: list[dict]) -> tuple[str, list[dict], int]:
             return ""
         if n not in cited:
             cited.append(n)
-        return by_n[n]["loc"] or f"[{by_n[n]['span']}]"
+        # Plain text has no moment or page to point to: the marker goes, the source stays in the list.
+        return by_n[n]["loc"] or (f"[{by_n[n]['span']}]" if by_n[n]["span"] else "")
 
     reply = CITE.sub(swap, reply)
     reply = re.sub(r"[ \t]+([.,;:])", r"\1", re.sub(r"[ \t]{2,}", " ", reply)).strip()

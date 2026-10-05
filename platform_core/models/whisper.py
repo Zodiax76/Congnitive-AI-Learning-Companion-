@@ -10,7 +10,7 @@ import threading
 import urllib.request
 from pathlib import Path
 
-from .. import config, metrics
+from .. import config, logs, metrics
 from .base import ModelError, SpeechToText
 
 MODELS_DIR = config.ROOT / "models"
@@ -91,8 +91,10 @@ class FasterWhisper(SpeechToText):
             if self._model is None:
                 self._model = self._load()
         try:
-            with metrics.Timer(metrics.MODEL_SECONDS, kind="speech", model=self.name):
+            with metrics.Timer(metrics.MODEL_SECONDS, kind="speech", model=self.name), \
+                    logs.span("model.transcribe", model=self.name) as span:
                 segments, info = self._model.transcribe(str(path), vad_filter=True)
+                span["audio_s"] = round(info.duration or 0, 1)
                 out = []
                 for s in segments:  # a generator: transcription happens as we iterate
                     out.append({"text": s.text.strip(), "start": float(s.start), "end": float(s.end), "page": None})

@@ -20,6 +20,23 @@ QUEUE_DEPTH = Gauge("companion_queue_jobs", "Jobs in the queue by status", ["sta
 WS_CONNECTIONS = Gauge("companion_websocket_connections", "Open WebSocket connections", registry=REGISTRY)
 RATE_LIMITED = Counter("companion_rate_limited_total", "Requests refused by the rate limiter", ["bucket"],
                        registry=REGISTRY)
+# Brief section 15
+MODEL_TOKENS = Counter("companion_model_tokens_total", "Tokens read and written by the local language model",
+                       ["model", "direction"], registry=REGISTRY)
+MODEL_TTFT = Histogram("companion_model_time_to_first_token_seconds", "Time until the model's first output token", ["model"],
+                       registry=REGISTRY, buckets=(0.25, 0.5, 1, 2.5, 5, 10, 20, 40, 80))
+MODEL_ERRORS = Counter("companion_model_errors_total", "Failed local-model requests", ["kind", "model"], registry=REGISTRY)
+RAG_QUERIES = Counter("companion_rag_queries_total", "Searches answered by the RAG engine", ["mode"], registry=REGISTRY)
+VECTOR_SECONDS = Histogram("companion_vector_db_seconds", "Vector database operation duration", ["operation"],
+                           registry=REGISTRY, buckets=(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5))
+
+
+def _register_system_collector():
+    from .sysmetrics import Collector
+    REGISTRY.register(Collector())
+
+
+_register_system_collector()
 
 
 def render() -> tuple[bytes, str]:
