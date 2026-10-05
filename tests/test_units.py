@@ -320,7 +320,9 @@ def test_exports():
     srt = exports.transcript_srt(SEGS)
     assert srt.startswith("1\n00:00:00,000 --> 00:00:06,000\nRecursion")
     assert exports.transcript_txt(SEGS).splitlines()[1] == "[0:06] A base case is the condition that stops the recursion."
-    deck = exports.anki_deck(7, "Recursion", [{"id": 1, "concept": "recursion", "front": "What is <recursion>?", "back": "Self-call"}])
+    notes = exports.anki_notes("Recursion", [{"id": 1, "concept": "recursion", "front": "What is <recursion>?", "back": "Self-call"}],
+                               {}, {"title": "Recursion", "url": ""})
+    deck = exports.anki_deck(7, "Recursion", notes)
     assert "collection.anki2" in zipfile.ZipFile(io.BytesIO(deck)).namelist()
     pack, _ = ai.study_pack("Recursion 101", SEGS)
     report = {"meta": {"title": "Recursion 101 — naïve café", "source_type": "text", "source": "x", "length": "3 lines",

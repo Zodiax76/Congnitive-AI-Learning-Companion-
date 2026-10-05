@@ -368,13 +368,61 @@ def lesson_report_pdf(lesson_id: int, user: auth.User = Depends(auth.current_use
                     headers={"Content-Disposition": f'attachment; filename="{_safe_name(lesson["title"])}_report.pdf"'})
 
 
+def _source_info(lesson: dict) -> dict:
+    """How exports cite the lecture: title, author, link, and a one-line citation."""
+    meta = db.loads(lesson["source_meta"], {})
+    url = f"https://www.youtube.com/watch?v={lesson['source_ref']}" if lesson["source_type"] == "youtube" else ""
+    author = meta.get("channel") or (meta.get("tags") or {}).get("artist") or meta.get("author") or ""
+    kind = {"youtube": "YouTube video", "pdf": "PDF document", "audio": "audio recording", "video": "video recording",
+            "sample": "sample lecture", "text": "text"}.get(lesson["source_type"], lesson["source_type"])
+    added = time.strftime("%Y-%m-%d", time.localtime(lesson["created_at"]))
+    parts = [f"“{lesson['title']}”", author, kind, url or meta.get("filename") or "", f"added {added}"]
+    return {"title": lesson["title"], "author": author, "url": url, "source_label": f"{kind}{' · ' + author if author else ''}",
+            "source_citation": ". ".join(p for p in parts if p) + "."}
+
+
+def _anki_notes(conn, lesson: dict) -> list[dict]:
+    cards = db.all_(conn, "SELECT id, concept, front, back, bloom, chapter_id, loc FROM flashcards WHERE lesson_id=? ORDER BY id",
+                    lesson["id"])
+    chapters = {s.get("id"): s.get("title", "") for s in db.loads(lesson["analysis"], {}).get("sections", []) if s.get("id")}
+    return exports.anki_notes(lesson["title"], cards, chapters, _source_info(lesson))
+
+
 @app.get("/api/lessons/{lesson_id}/flashcards.apkg")
 def lesson_anki(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
         lesson = _ready(conn, lesson_id, user, need="download", item="flashcards")
-        cards = db.all_(conn, "SELECT id, concept, front, back FROM flashcards WHERE lesson_id=? ORDER BY id", lesson_id)
-    return Response(exports.anki_deck(lesson_id, lesson["title"], cards), media_type="application/octet-stream",
+        notes = _anki_notes(conn, lesson)
+    return Response(exports.anki_deck(lesson_id, lesson["title"], notes), media_type="application/octet-stream",
                     headers={"Content-Disposition": f'attachment; filename="{_safe_name(lesson["title"])}.apkg"'})
+
+
+@app.get("/api/lessons/{lesson_id}/flashcards.txt")
+def lesson_anki_text(lesson_id: int, user: auth.User = Depends(auth.current_user)):
+    """The deck as text Anki imports (and a spreadsheet opens): Front, Back, Source, Chapter, Difficulty, Tags."""
+    with db.connect(DB) as conn:
+        lesson = _ready(conn, lesson_id, user, need="download", item="flashcards")
+        notes = _anki_notes(conn, lesson)
+    return PlainTextResponse(exports.anki_text(lesson["title"], notes), media_type="text/plain; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{_safe_name(lesson["title"])}_anki.txt"'})
+
+
+@app.get("/api/lessons/{lesson_id}/study-guide.pdf")
+def lesson_study_guide(lesson_id: int, user: auth.User = Depends(auth.current_user)):
+    """Brief section 13: Title, Summary, Chapters, Key concepts, Glossary, Questions, References.
+    Only the parts of the lesson shared with the reader go in."""
+    with db.connect(DB) as conn:
+        lesson = _ready(conn, lesson_id, user, need="download", item="summary")
+        g: Grant = lesson["grant"]
+        quiz = db.all_(conn, """SELECT question, options, answer_index, explanation, bloom, qtype, difficulty, answer_text, loc
+                                FROM quiz_questions WHERE lesson_id=? ORDER BY id""", lesson_id) if "quiz" in g.items else []
+    for q in quiz:
+        q["options"] = json.loads(q["options"])
+    guide = {"meta": {**_source_info(lesson), "length": exports.length_label(db.loads(lesson["segments"], [])), "reader": user.name},
+             "analysis": shared_analysis(db.loads(lesson["analysis"], {}), g), "quiz": quiz,
+             "provenance": db.loads(lesson["provenance"], {}), "generated_at": time.time()}
+    return Response(exports.study_guide_pdf(guide), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{_safe_name(lesson["title"])}_study_guide.pdf"'})
 
 
 @app.get("/api/lessons/{lesson_id}/transcript.{fmt}")
