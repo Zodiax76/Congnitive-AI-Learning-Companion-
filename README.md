@@ -21,6 +21,7 @@ Paste YouTube URL → Extract/Transcribe → Analyze → Generate Reports & Note
 | 7 — Bloom's taxonomy & adaptive learning | [Bloom](docs/phase-7/BLOOM.md) |
 | 8 — Spaced repetition | [Spaced repetition](docs/phase-8/SPACED_REPETITION.md) |
 | 9 — Knowledge graph | [Knowledge graph](docs/phase-9/KNOWLEDGE_GRAPH.md) |
+| 10 — User & collaboration | [Collaboration](docs/phase-10/COLLABORATION.md) |
 | **Progress through the whole brief** | [PROGRESS](docs/PROGRESS.md) |
 
 ## Run it
@@ -51,7 +52,7 @@ administrator** and sees the **Admin** console. Then click **Try a sample lectur
 Prometheus. See [ARCHITECTURE §7](docs/phase-2/ARCHITECTURE.md#7-deployment).
 
 **Tests:** `.venv\Scripts\python -m pip install -r requirements-dev.txt`, then
-`.venv\Scripts\python -m pytest`. That's 177 tests, with no network or language models needed.
+`.venv\Scripts\python -m pytest`. That's 185 tests, with no network or language models needed.
 
 ## Architecture
 

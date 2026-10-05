@@ -20,7 +20,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 7 | Bloom's taxonomy & adaptive learning | ✅ six-level classifier (exact on the brief's OSPF examples); questions at all six levels incl. evaluate and create; adaptive practice up each concept's Bloom ladder | [Bloom](phase-7/BLOOM.md) |
 | 8 | Spaced-repetition engine (SM-2) | ✅ review counts, successes, failures and a review log; card states; retention over scheduled reviews; Today's Review page with forecast | [Spaced repetition](phase-8/SPACED_REPETITION.md) |
 | 9 | Knowledge graph | ✅ the brief's node kinds and six edge types; library graph across lessons; related concepts in chat. Graph-aided retrieval measured and left off (it hurt precision) | [Knowledge graph](phase-9/KNOWLEDGE_GRAPH.md) |
-| 10 | User & collaboration system | ⏳ planned | |
+| 10 | User & collaboration system | ✅ shares name their items (lecture, summaries, notes, report, flashcards, quiz, graph) and permissions (view, interact, copy, download, reshare, edit), enforced per endpoint and bounded on reshare; copy to your own library; pending / accepted / rejected / blocked connections; profiles with institution, course, interests and visibility; lesson references (lecture + timestamp or page + concept) in private messages | [Collaboration](phase-10/COLLABORATION.md) |
 | 11 | Personal learning dashboard | ⏳ planned | |
 | 12 | Security & privacy architecture | ⏳ planned | |
 | 13 | Export & interoperability | ⏳ planned | |
@@ -56,6 +56,15 @@ any of them can be reversed.
 - **§9 Graph-aided retrieval is off by default.** It was built and measured, and lowered top-rank precision on the
   lecture (P@1 0.96 → 0.87), so the graph serves related-concept suggestions instead. `COMPANION_GRAPH_RETRIEVAL=1`
   turns it on.
+- **§10 A declined connection request now shows as *rejected* to the person who sent it** (before, it looked as if
+  nothing had happened), and they can't send another; the other person can still connect. This changes Phase 1
+  behaviour, and its test was updated.
+- **§10 Old one-word shares keep their meaning**: view = view + interact + download, all items; reshare and edit add
+  their permission. Nothing already shared changed.
+- **§10 Blocking withdraws what the blocker shared directly** with the blocked person, but not what the blocked person
+  shared with them (the blocker can revoke it if they want). Withdrawal is a best-effort call from the users service
+  to the learning service; if learning is down at that moment, the share stays until revoked.
+- **§10 "Download" covers every file export** (PDF report, notes, Anki deck, transcript); each also needs its item.
 
 - **§6 Every chat question goes through retrieval**, even when a lecture would fit whole in the prompt, so answers rest
   on the evidence passages and the pipeline is the one the evaluation measures.
