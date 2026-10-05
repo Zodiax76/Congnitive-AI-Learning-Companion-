@@ -22,7 +22,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 9 | Knowledge graph | ✅ the brief's node kinds and six edge types; library graph across lessons; related concepts in chat. Graph-aided retrieval measured and left off (it hurt precision) | [Knowledge graph](phase-9/KNOWLEDGE_GRAPH.md) |
 | 10 | User & collaboration system | ✅ shares name their items (lecture, summaries, notes, report, flashcards, quiz, graph) and permissions (view, interact, copy, download, reshare, edit), enforced per endpoint and bounded on reshare; copy to your own library; pending / accepted / rejected / blocked connections; profiles with institution, course, interests and visibility; lesson references (lecture + timestamp or page + concept) in private messages | [Collaboration](phase-10/COLLABORATION.md) |
 | 11 | Personal learning dashboard | ✅ the brief's six tiles (lectures, study hours, quiz accuracy, flashcard retention, topics completed, reviews due), recent lectures and quizzes, upcoming reviews, learning progress, weak concepts, recommended revision; analytics for all nine tracked measures; study time now measured | [Dashboard](phase-11/DASHBOARD.md) |
-| 12 | Security & privacy architecture | ⏳ planned | |
+| 12 | Security & privacy architecture | ✅ every brief data-protection item mapped to a control and a test; lecture transcripts and study kits now encrypted at rest; the six data classes as a checked inventory and a Privacy page; AI hosts must be local (enforced); organisations (tenants) with their own users, courses and content; download all my data; delete my account everywhere | [Security & privacy](phase-12/SECURITY_AND_PRIVACY.md) |
 | 13 | Export & interoperability | ⏳ planned | |
 | 14 | AI evaluation & research validation | ⏳ planned | |
 | 15 | Enterprise observability | ⏳ planned | |
@@ -64,6 +64,13 @@ any of them can be reversed.
 - **§10 Blocking withdraws what the blocker shared directly** with the blocked person, but not what the blocked person
   shared with them (the blocker can revoke it if they want). Withdrawal is a best-effort call from the users service
   to the learning service; if learning is down at that moment, the share stays until revoked.
+- **§12 Lecture text is encrypted; quiz/flashcard text and the search index are not.** Encrypting the index would stop the
+  vector database searching it; the derived questions and cards are protected by access control. Documented as the main gap.
+- **§12 A model host that isn't local is refused**, falling back to the offline engine, unless `COMPANION_ALLOW_REMOTE_AI=1`.
+- **§12 Organisations are joined with a code at sign-up**; earlier accounts are in "Independent learners". The platform
+  administrator is global; there are no organisation administrators yet.
+- **§12 Deleting an account keeps its security events in the audit log** (the hash chain can't be edited) and keeps
+  messages others sent to it.
 - **§11 Study time is measured from now on** by a browser heartbeat (lesson or review page open, visible and in use),
   capped server-side to elapsed time. Earlier study has no time recorded.
 - **§11 A topic is a chapter, and it is complete when all its key concepts reach 80% mastery.** The brief doesn't

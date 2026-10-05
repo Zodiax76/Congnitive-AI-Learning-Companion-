@@ -188,7 +188,7 @@ across all services (tested: gateway → learning → users).
 | Data at rest | AES-256-GCM for personal communications and uploaded originals; SHA-256 fingerprints of uploads |
 | Transport | TLS at the gateway when enabled; services listen on 127.0.0.1 locally, or a private network in containers |
 | Browser | CSP without inline scripts; all user and model text is escaped before rendering |
-| Key management | `data/keys/` (signing key pair, internal secret, master key), or `COMPANION_MASTER_KEY` / `COMPANION_INTERNAL_KEY` from the environment. **Losing the master key makes encrypted data unreadable: back it up.** Key rotation is Phase 11 |
+| Key management | `data/keys/` (signing key pair, internal secret, master key), or `COMPANION_MASTER_KEY` / `COMPANION_INTERNAL_KEY` from the environment. **Losing the master key makes encrypted data unreadable: back it up.** Key rotation is not implemented yet (see [§12](../phase-12/SECURITY_AND_PRIVACY.md)) |
 
 ## 6. Data ownership
 
