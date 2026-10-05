@@ -97,7 +97,7 @@ def ingest_lesson(payload: dict, progress) -> None:
         report("Normalising the transcript")
         segments, details["speech"] = transcript.process(segments, details.get("transcript_source") or kind)
     with db.connect(store.DB) as conn:
-        conn.execute("UPDATE lessons SET segments=? WHERE id=?", (json.dumps(segments), lesson["id"]))
+        conn.execute("UPDATE lessons SET segments=? WHERE id=?", (store.seal(json.dumps(segments)), lesson["id"]))
         if kind == "youtube" and details.get("title") and lesson["title"].startswith("YouTube video "):
             conn.execute("UPDATE lessons SET title=? WHERE id=?", (details["title"][:200], lesson["id"]))
     store.merge_meta(lesson["id"], {**details, "extracted_at": db.now(), "segment_count": len(segments)})

@@ -147,8 +147,25 @@ MIGRATIONS = [("lessons", "source_meta", "TEXT NOT NULL DEFAULT '{}'"),   # Phas
               ("shares", "items", "TEXT")]
 
 
+# Brief section 12: the lecture's own text and what was generated from it are encrypted at rest, like
+# messages and uploads already were. Quiz and flashcard text, and the search index, are not (see
+# docs/phase-12/SECURITY_AND_PRIVACY.md).
+SEALED = {"segments", "analysis", "notes_md"}
+LECTURE_KEY = "lecture"
+db.seal_columns(DB, LECTURE_KEY, SEALED)
+
+
+def seal(text: str) -> str:
+    return crypto.encrypt_text(text, LECTURE_KEY)
+
+
 def init():
     db.init(DB, SCHEMA, MIGRATIONS)
+    with db.connect(DB) as conn:     # rows written before section 12 are encrypted once, in place
+        for row in db.all_(conn, "SELECT id, segments, analysis, notes_md FROM lessons WHERE segments NOT LIKE 'enc1:%' "
+                                 "OR analysis NOT LIKE 'enc1:%' OR notes_md NOT LIKE 'enc1:%'"):
+            conn.execute("UPDATE lessons SET segments=?, analysis=?, notes_md=? WHERE id=?",
+                         (seal(row["segments"]), seal(row["analysis"]), seal(row["notes_md"]), row["id"]))
 
 
 def merge_meta(lesson_id: int, details: dict) -> None:
@@ -186,7 +203,7 @@ def store_pack(lesson_id: int, pack: dict, engine: str) -> None:
                       lesson_id, card["concept"], card["front"], card["back"], card.get("bloom", "remember"),
                       card.get("chapter_id"), card.get("loc", ""))
         conn.execute("""UPDATE lessons SET analysis=?, notes_md=?, engine=?, provenance=?, status='ready', status_detail=''
-                        WHERE id=?""", (json.dumps(pack["analysis"]), pack["notes_md"], engine,
+                        WHERE id=?""", (seal(json.dumps(pack["analysis"])), seal(pack["notes_md"]), engine,
                                         json.dumps(pack["provenance"]), lesson_id))
 
 

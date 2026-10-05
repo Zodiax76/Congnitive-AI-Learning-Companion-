@@ -778,8 +778,8 @@ def copy_lesson(lesson_id: int, request: Request, user: auth.User = Depends(auth
                                     segments, analysis, notes_md, provenance, source_sha256, indexed_chunks, source_meta, structure,
                                     created_at) VALUES (?,?,?,?, 'ready', '', ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)""",
                            user.id, f"{lesson['title']} (copy)"[:200], source_type, source_ref, lesson["engine"],
-                           lesson["segments"] if "lecture" in g.items else "[]", json.dumps(analysis),
-                           lesson["notes_md"] if "notes" in g.items else "",
+                           store.seal(lesson["segments"] if "lecture" in g.items else "[]"), store.seal(json.dumps(analysis)),
+                           store.seal(lesson["notes_md"] if "notes" in g.items else ""),
                            json.dumps({**db.loads(lesson["provenance"], {}), "copied_from": lesson_id}),
                            lesson["source_sha256"], lesson["source_meta"] if "lecture" in g.items else "{}",
                            lesson["structure"], db.now())
