@@ -1,0 +1,205 @@
+{
+ "started": "2026-10-05 17:23:58",
+ "model": "gemma3:4b",
+ "embedding_model": "qwen3-embedding:0.6b",
+ "semantic_measure": "sentence-embedding greedy matching (BERTScore-style)",
+ "machine": {
+  "platform": "Windows-11-10.0.26100-SP0",
+  "processor": "Intel64 Family 6 Model 158 Stepping 9, GenuineIntel"
+ },
+ "materials": [
+  {
+   "name": "ml_intro",
+   "title": "Introduction to Machine Learning: How Machines Learn From Data",
+   "reference_words": 182,
+   "systems": {
+    "lead-3": {
+     "summary": "Today we are going to build an intuition for how machine learning actually works. Machine learning is a field of computer science where programs learn patterns from data instead of following rules written by hand. In traditional programming, a developer writes the rules and the computer applies them to data to produce answers.",
+     "words": 53,
+     "rouge1": {
+      "p": 0.5472,
+      "r": 0.1559,
+      "f": 0.2427
+     },
+     "rouge2": {
+      "p": 0.1923,
+      "r": 0.0541,
+      "f": 0.0844
+     },
+     "rougeL": {
+      "p": 0.3396,
+      "r": 0.0968,
+      "f": 0.1506
+     },
+     "semantic": {
+      "p": 0.6651,
+      "r": 0.5354,
+      "f": 0.5932
+     },
+     "faithfulness": 1.0,
+     "model_stats": {}
+    },
+    "offline": {
+     "summary": "Today we are going to build an intuition for how machine learning actually works. A model is a mathematical function with adjustable parameters that maps inputs to outputs. The value we want to predict, the price, is called the label or the target. A loss function measures how far the model's predictions are from the true labels.",
+     "words": 57,
+     "rouge1": {
+      "p": 0.614,
+      "r": 0.1882,
+      "f": 0.2881
+     },
+     "rouge2": {
+      "p": 0.1964,
+      "r": 0.0595,
+      "f": 0.0913
+     },
+     "rougeL": {
+      "p": 0.4211,
+      "r": 0.129,
+      "f": 0.1975
+     },
+     "semantic": {
+      "p": 0.6306,
+      "r": 0.6002,
+      "f": 0.615
+     },
+     "faithfulness": 1.0,
+     "model_stats": {}
+    },
+    "ollama": {
+     "summary": "This introductory lecture lays the groundwork for understanding machine learning by explaining its core principles. It contrasts traditional programming with machine learning, where algorithms learn patterns from data rather than being explicitly programmed. The lecture details the process of supervised learning, including the use of training data, features, and labels to build a model – a mathematical function that maps inputs to outputs. Key concepts like loss functions, gradient descent, and hyperparameters are introduced, alongside the critical issue of overfitting and underfitting, and techniques like regularization and cross-validation for building robust models. The lecture concludes with a workflow for building and evaluating a machine learning model, emphasizing the importance of data preparation, model training, hyperparameter tuning, and performance metrics.",
+     "words": 119,
+     "rouge1": {
+      "p": 0.5462,
+      "r": 0.3495,
+      "f": 0.4262
+     },
+     "rouge2": {
+      "p": 0.1525,
+      "r": 0.0973,
+      "f": 0.1188
+     },
+     "rougeL": {
+      "p": 0.2689,
+      "r": 0.172,
+      "f": 0.2098
+     },
+     "semantic": {
+      "p": 0.6587,
+      "r": 0.6008,
+      "f": 0.6284
+     },
+     "faithfulness": 0.4,
+     "model_stats": {
+      "prompt_tokens": 1834,
+      "output_tokens": 1076,
+      "load_s": 4.613,
+      "prompt_s": 38.113,
+      "ttft_s": 42.726,
+      "generation_s": 195.943,
+      "total_s": 238.702,
+      "tokens_per_s": 5.49,
+      "prompt_tokens_per_s": 48.1,
+      "seconds": 239.0
+     }
+    }
+   }
+  },
+  {
+   "name": "transport_notes",
+   "title": "Computer Networks: Transport Layer",
+   "reference_words": 131,
+   "systems": {
+    "lead-3": {
+     "summary": "1 Introduction to the Transport Layer The transport layer provides end-to-end communication between processes running on different hosts. It sits above the network layer and below the application layer in the protocol stack. Two transport protocols dominate the Internet: TCP, which is connection-oriented and reliable, and UDP, which is connectionless and offers no delivery guarantee.",
+     "words": 55,
+     "rouge1": {
+      "p": 0.6897,
+      "r": 0.292,
+      "f": 0.4103
+     },
+     "rouge2": {
+      "p": 0.4737,
+      "r": 0.1985,
+      "f": 0.2798
+     },
+     "rougeL": {
+      "p": 0.5862,
+      "r": 0.2482,
+      "f": 0.3487
+     },
+     "semantic": {
+      "p": 0.7879,
+      "r": 0.7143,
+      "f": 0.7493
+     },
+     "faithfulness": 1.0,
+     "model_stats": {}
+    },
+    "offline": {
+     "summary": "The transport layer provides end-to-end communication between processes running on different hosts. Two transport protocols dominate the Internet: TCP, which is connection-oriented and reliable, and UDP, which is connectionless and offers no delivery guarantee. Multiplexing and demultiplexing of application data; Reliable delivery with acknowledgements and retransmission; Flow control so a fast sender does not overwhelm a slow receiver.",
+     "words": 58,
+     "rouge1": {
+      "p": 0.7377,
+      "r": 0.3285,
+      "f": 0.4545
+     },
+     "rouge2": {
+      "p": 0.4333,
+      "r": 0.1912,
+      "f": 0.2653
+     },
+     "rougeL": {
+      "p": 0.5738,
+      "r": 0.2555,
+      "f": 0.3535
+     },
+     "semantic": {
+      "p": 0.8074,
+      "r": 0.7378,
+      "f": 0.771
+     },
+     "faithfulness": 1.0,
+     "model_stats": {}
+    },
+    "ollama": {
+     "summary": "The transport layer is a critical component of the Internet protocol stack, responsible for establishing connections and ensuring reliable data delivery between applications running on different computers. It utilizes two primary protocols: TCP and UDP, each offering distinct characteristics suited for different applications. TCP provides a connection-oriented, reliable service through mechanisms like acknowledgements and retransmissions, while UDP offers a connectionless, low-latency approach. Furthermore, the transport layer employs flow control and congestion control to manage data rates and prevent network overload, guaranteeing efficient communication.",
+     "words": 83,
+     "rouge1": {
+      "p": 0.5765,
+      "r": 0.3577,
+      "f": 0.4414
+     },
+     "rouge2": {
+      "p": 0.0952,
+      "r": 0.0588,
+      "f": 0.0727
+     },
+     "rougeL": {
+      "p": 0.2706,
+      "r": 0.1679,
+      "f": 0.2072
+     },
+     "semantic": {
+      "p": 0.8023,
+      "r": 0.7278,
+      "f": 0.7632
+     },
+     "faithfulness": 0.75,
+     "model_stats": {
+      "prompt_tokens": 937,
+      "output_tokens": 1473,
+      "load_s": 0.003,
+      "prompt_s": 18.679,
+      "ttft_s": 18.682,
+      "generation_s": 253.63,
+      "total_s": 272.411,
+      "tokens_per_s": 5.81,
+      "prompt_tokens_per_s": 50.2,
+      "seconds": 272.7
+     }
+    }
+   }
+  }
+ ],
+ "finished": "2026-10-05 17:32:52"
+}

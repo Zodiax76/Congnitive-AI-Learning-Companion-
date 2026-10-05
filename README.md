@@ -25,6 +25,7 @@ Paste YouTube URL → Extract/Transcribe → Analyze → Generate Reports & Note
 | 11 — Personal learning dashboard | [Dashboard](docs/phase-11/DASHBOARD.md) |
 | 12 — Security & privacy | [Security & privacy](docs/phase-12/SECURITY_AND_PRIVACY.md) |
 | 13 — Export & interoperability | [Export](docs/phase-13/EXPORT.md) |
+| 14 — AI evaluation | [Evaluation](docs/phase-14/EVALUATION.md) |
 | **Progress through the whole brief** | [PROGRESS](docs/PROGRESS.md) |
 
 ## Run it
@@ -55,7 +56,7 @@ administrator** and sees the **Admin** console. Then click **Try a sample lectur
 Prometheus. See [ARCHITECTURE §7](docs/phase-2/ARCHITECTURE.md#7-deployment).
 
 **Tests:** `.venv\Scripts\python -m pip install -r requirements-dev.txt`, then
-`.venv\Scripts\python -m pytest`. That's 205 tests, with no network or language models needed.
+`.venv\Scripts\python -m pytest`. That's 218 tests, with no network or language models needed.
 
 ## Architecture
 

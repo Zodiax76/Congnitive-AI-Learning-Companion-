@@ -24,7 +24,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 11 | Personal learning dashboard | ✅ the brief's six tiles (lectures, study hours, quiz accuracy, flashcard retention, topics completed, reviews due), recent lectures and quizzes, upcoming reviews, learning progress, weak concepts, recommended revision; analytics for all nine tracked measures; study time now measured | [Dashboard](phase-11/DASHBOARD.md) |
 | 12 | Security & privacy architecture | ✅ every brief data-protection item mapped to a control and a test; lecture transcripts and study kits now encrypted at rest; the six data classes as a checked inventory and a Privacy page; AI hosts must be local (enforced); organisations (tenants) with their own users, courses and content; download all my data; delete my account everywhere | [Security & privacy](phase-12/SECURITY_AND_PRIVACY.md) |
 | 13 | Export & interoperability | ✅ study guide PDF with the brief's sections (title, summary, chapters, key concepts, glossary, questions, references as an index linking each cited moment); Anki deck and Anki-importable text with front, back, tags, source, chapter, difficulty | [Export](phase-13/EXPORT.md) |
-| 14 | AI evaluation & research validation | ⏳ planned | |
+| 14 | AI evaluation & research validation | ✅ ROUGE-1/2/L and a BERTScore-style score vs a lead-3 baseline and the offline engine; RAG context relevance, precision, recall, faithfulness and citation correctness; the brief's four hallucination classes (26 supported, 5 partial, 1 unsupported, 0 hallucinated of 32) with its dataset as CSV; latency of every stage, hardware and model metrics (Whisper RTF 0.07, WER 5.6%; 6 tok/s; TTFT 25 s cold, 0.4 s cached) | [Evaluation](phase-14/EVALUATION.md) |
 | 15 | Enterprise observability | ⏳ planned | |
 | 16 | Testing & quality assurance | ⏳ planned | |
 
@@ -64,6 +64,14 @@ any of them can be reversed.
 - **§10 Blocking withdraws what the blocker shared directly** with the blocked person, but not what the blocked person
   shared with them (the blocker can revoke it if they want). Withdrawal is a best-effort call from the users service
   to the learning service; if learning is down at that moment, the share stays until revoked.
+- **§14 BERTScore is replaced by the same greedy matching over the local embedding model's sentence vectors**: BERTScore needs
+  a BERT model from Hugging Face, which is blocked, and the local-only rule forbids it. Values aren't comparable with published
+  BERTScore numbers; system comparisons are.
+- **§14 "Hallucinated" means an unsupported claim with a new number or named term**: the first rule (any new words) called
+  paraphrases hallucinations, checked by hand. The old §6 "hallucination rate" is renamed unsupported-sentence rate.
+- **§14 The benchmark reports cold and cached prompts separately**: Ollama's prompt cache made a repeat run look 3× faster.
+- **§14 The speech benchmark uses a synthesised recording** of the sample lecture (Windows' speech synthesiser), so the word
+  error rate can be computed exactly; a real lecturer will be harder.
 - **§13 A flashcard's difficulty comes from its Bloom level** (cards have none of their own): remember/understand easy,
   apply/analyze medium, evaluate/create hard. The Anki note type is a new "v2" one, since Anki fixes a note type's fields.
 - **§12 Lecture text is encrypted; quiz/flashcard text and the search index are not.** Encrypting the index would stop the
