@@ -170,7 +170,7 @@ CONCEPTS_SCHEMA = _obj({
 QUIZ_SCHEMA = _obj({"quiz": _list(_obj({
     "concept": _text(80), "qtype": {"type": "string", "enum": practice.QTYPES}, "bloom": {"type": "string", "enum": BLOOM},
     "difficulty": {"type": "string", "enum": practice.DIFFICULTY}, "question": _text(700), "options": _list(_text(240), 4),
-    "answer": _text(500), "explanation": _text(500)}), 14, 1)})
+    "answer": _text(500), "explanation": _text(500)}), 16, 1)})
 CARDS_SCHEMA = _obj({"cards": _list(_obj({
     "concept": _text(80), "bloom": {"type": "string", "enum": practice.CARD_BLOOM}, "front": _text(300),
     "back": _text(500)}), 14, 1)})
@@ -209,19 +209,22 @@ a one-sentence definition of at most 20 words.
 is one of: {", ".join(RELATIONS)}."""
 
 QUIZ_PROMPT = f"""You write quiz questions that test understanding of lecture material. {GROUNDING}
-Write 12 questions of these types (qtype):
+Write 14 questions of these types (qtype):
 - 3 mcq: 4 options, one correct.
 - 2 true_false: a statement to judge; options ["True", "False"]; answer "True" or "False". Make about half false.
 - 2 fill_blank: a sentence from the material with the key term replaced by _____; options []; answer is the \
 missing word or phrase exactly as the material writes it.
-- 1 short_answer: ask the student to explain something in one or two sentences; options []; answer is a \
-model answer of 1-3 sentences.
+- 3 short_answer: options []; answer is a model answer of 1-3 sentences. One asks the student to explain \
+something (bloom understand); one asks them to judge or choose between approaches and justify it, using the \
+material (bloom evaluate); one asks them to design or propose something new that combines ideas from the \
+material (bloom create).
 - 2 scenario: describe a short realistic situation and ask which concept applies or what happens; 4 options.
 - 1 conceptual: which statement best describes a concept, or why something is true; 4 options.
 - 1 application: ask how to use a concept to solve a small problem; 4 options.
 For questions with 4 options: each option is its own string in the options list, plain text without "A)" \
 labels; wrong options are plausible; answer is the letter of the correct option (the first option is A).
-bloom is the cognitive level tested (remember, understand, apply, analyze, evaluate or create). difficulty \
+bloom is the cognitive level tested (remember, understand, apply, analyze, evaluate or create); together the \
+questions must use all six levels. difficulty \
 is easy, medium, hard or expert; include some of each. concept is the concept tested. explanation says why the \
 answer is right and ends with a locator."""
 
@@ -404,6 +407,7 @@ def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, qui
         repairs["topped_up"].append("quiz")
         valid += [q for q in fallback["quiz"] if q["bloom"] != "analyze"][: 8 - len(valid)]
     valid = practice.top_up(valid, fallback["quiz"], "qtype", practice.QTYPES, repairs, "question types")
+    valid = practice.top_up(valid, fallback["quiz"], "bloom", practice.BLOOM, repairs, "Bloom levels")
     good_cards = practice.repair_cards(cards, fix_point, repairs)
     if len(good_cards) < 4:
         repairs["topped_up"].append("flashcards")

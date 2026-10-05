@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from companion import ai, exports, ingest, learning, offline, practice, youtube
+from companion import adaptive, ai, bloom, exports, ingest, learning, offline, practice, youtube
 from platform_core import audit, auth, crypto, db, http, queue, storage
 from platform_core.service import client_ip, create_app
 
@@ -475,6 +475,53 @@ def review_card(card_id: int, body: ReviewIn, user: auth.User = Depends(auth.req
                         due_at=excluded.due_at, reviewed_at=excluded.reviewed_at""",
                      (user.id, card_id, ease, interval, reps, grade, due, db.now()))
     return {"interval_days": interval, "due_at": due}
+
+
+PUBLIC_QUESTION = "id, concept, question, options, bloom, qtype, difficulty, chapter_id, loc"
+
+
+def _ladder_rows(lad: dict, order: list[str]) -> list[dict]:
+    rows = [{"concept": c, "levels": {lvl: cell["state"] for lvl, cell in levels.items()},
+             "current": adaptive.current_level(levels), "progress": round(100 * adaptive.progress(levels))}
+            for c, levels in lad.items()]
+    rank = {t.lower(): i for i, t in enumerate(order)}
+    return sorted(rows, key=lambda r: (rank.get(r["concept"].lower(), 999), r["concept"]))
+
+
+@app.get("/api/lessons/{lesson_id}/adaptive")
+def adaptive_next(lesson_id: int, last: int | None = None, user: auth.User = Depends(auth.require("lesson:study"))):
+    """Adaptive practice (brief section 7): the next question up Bloom's taxonomy, why it was chosen,
+    and the learner's ladder for every concept."""
+    with db.connect(DB) as conn:
+        lesson = Access(conn).load(lesson_id, user.id)
+        questions = db.all_(conn, f"SELECT {PUBLIC_QUESTION} FROM quiz_questions WHERE lesson_id=? ORDER BY id", lesson_id)
+        attempts = db.all_(conn, """SELECT a.question_id, a.correct, a.created_at FROM quiz_attempts a
+                                    JOIN quiz_questions q ON q.id = a.question_id WHERE a.user_id=? AND q.lesson_id=?""",
+                           user.id, lesson_id)
+    analysis = db.loads(lesson["analysis"], {})
+    importance = {c["term"].lower(): c.get("importance", 3) for c in analysis.get("concepts", [])}
+    question, reason = adaptive.next_question(questions, attempts, importance, last)
+    if question:
+        question = {**question, "options": json.loads(question["options"])}
+    order = [c["term"] for c in analysis.get("concepts", [])]
+    return {"question": question, "reason": reason, "done": question is None,
+            "ladder": _ladder_rows(adaptive.ladder(questions, attempts), order), "levels": bloom.LEVELS}
+
+
+@app.get("/api/lessons/{lesson_id}/bloom")
+def bloom_profile(lesson_id: int, user: auth.User = Depends(auth.current_user)):
+    """Per Bloom level: how many questions, how many answered, how many right (latest answer each)."""
+    with db.connect(DB) as conn:
+        Access(conn).load(lesson_id, user.id)
+        rows = db.all_(conn, """
+            SELECT q.bloom, COUNT(DISTINCT q.id) AS questions, COUNT(a.id) AS answered, COALESCE(SUM(a.correct), 0) AS correct
+            FROM quiz_questions q LEFT JOIN quiz_attempts a ON a.question_id = q.id AND a.user_id = ? AND a.id IN (
+                SELECT MAX(id) FROM quiz_attempts WHERE user_id = ? GROUP BY question_id)
+            WHERE q.lesson_id = ? GROUP BY q.bloom""", user.id, user.id, lesson_id)
+    by = {r["bloom"]: r for r in rows}
+    return [{"level": lvl, "questions": by.get(lvl, {}).get("questions", 0), "answered": by.get(lvl, {}).get("answered", 0),
+             "accuracy": round(100 * by[lvl]["correct"] / by[lvl]["answered"]) if by.get(lvl, {}).get("answered") else None}
+            for lvl in bloom.LEVELS]
 
 
 class ExplainIn(BaseModel):

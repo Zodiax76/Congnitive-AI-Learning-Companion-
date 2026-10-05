@@ -20,7 +20,7 @@ import difflib
 import random
 import re
 
-from . import offline
+from . import bloom as taxonomy, offline
 
 QTYPES = ["mcq", "true_false", "fill_blank", "short_answer", "scenario", "conceptual", "application"]
 CHOICE = {"mcq", "scenario", "conceptual", "application"}
@@ -97,6 +97,61 @@ def offline_questions(concepts: list[dict], units: list[dict], vocabulary: list[
         out.append(_q(c["term"], "short_answer", "understand", f"In one or two sentences, explain {c['term']} as the material does.",
                       [], -1, f"{c['definition']} {c.get('loc', '')}".strip(), answer_text=f"{c['definition']} {context}".strip()))
     out += _situations(concepts, units, pool)
+    out += _higher_order(concepts, units)
+    return out
+
+
+TRADE_OFF = re.compile(r"\b(trade-?off|balance[sd]?|too (?:large|small|big|simple|complex|high|low)|better|worse|"
+                       r"misleading|instead|rather than|on the other hand|drawback|downside|advantage)\b", re.I)
+
+
+EXTREMES = re.compile(r"\btoo (?:large|small|big|simple|complex|high|low|many|few|fast|slow)\b", re.I)
+
+
+def _higher_order(concepts: list[dict], units: list[dict]) -> list[dict]:
+    """Evaluate and create tasks (Bloom's top two levels), answered in writing against a model answer.
+
+    evaluate: the concept whose trade-off the material states most sharply ("if the learning rate is
+              too large… too small…"): judge the extremes and how to choose well.
+    create:   a short plan that puts two concepts the material discusses together to work, avoiding
+              terms so general they appear everywhere ("model")."""
+    out = []
+    n = max(len(units), 1)
+    share = {c["term"]: sum(1 for u in units if offline._term_pattern(c["term"]).search(u["text"])) / n for c in concepts}
+    specific = [c for c in concepts if share[c["term"]] <= 0.25] or concepts
+
+    def judged(c):
+        pat = offline._term_pattern(c["term"])
+        return [u for u in units if pat.search(u["text"]) and TRADE_OFF.search(u["text"])]
+
+    def sharpness(c):
+        hits = judged(c)
+        return (sum(2 for u in hits if EXTREMES.search(u["text"])) + len(hits), c.get("importance", 0))
+
+    ranked = sorted(specific, key=sharpness, reverse=True)
+    if ranked and judged(ranked[0]):
+        c, hits = ranked[0], judged(ranked[0])
+        evidence = " ".join(u["text"] for u in hits[:3])
+        extremes = any(EXTREMES.search(u["text"]) for u in hits)
+        question = (f"Judge, using the material: what goes wrong at either extreme of {c['term']}, and how would you "
+                    f"choose it well?" if extremes else
+                    f"Judge, using the material: what can go wrong with {c['term']}, and how would you decide what is right?")
+        out.append(_q(c["term"], "short_answer", "evaluate", question, [], -1, f"{evidence} {hits[0]['loc']}".strip(),
+                      answer_text=f"{c['definition']} {evidence}", difficulty="expert"))
+    pairs = []
+    top = sorted(specific, key=lambda c: -c.get("importance", 0))[:8]
+    for i, a in enumerate(top):
+        for b in top[i + 1:]:
+            pa, pb = offline._term_pattern(a["term"]), offline._term_pattern(b["term"])
+            together = [u for u in units if pa.search(u["text"]) and pb.search(u["text"])]
+            if together and a["term"].lower() not in b["term"].lower() and b["term"].lower() not in a["term"].lower():
+                pairs.append((len(together), a.get("importance", 0) + b.get("importance", 0), a, b, together[0]))
+    if pairs:
+        _, _, a, b, together = max(pairs, key=lambda p: (p[0], p[1]))
+        out.append(_q(a["term"], "short_answer", "create",
+                      f"Design a short plan (two or three steps) that uses {a['term']} and {b['term']} together, "
+                      f"based on the material.", [], -1, f"{together['text']} {together['loc']}".strip(),
+                      answer_text=f"{a['definition']} {b['definition']} {together['text']}", difficulty="expert"))
     return out
 
 
@@ -213,7 +268,8 @@ def repair_questions(raw: list[dict], material: str, fix_point, repairs: dict) -
     out = []
     for q in raw:
         qtype = q.get("qtype") if q.get("qtype") in QTYPES else "mcq"
-        bloom = q.get("bloom") if q.get("bloom") in BLOOM else "remember"
+        bloom, relabelled = taxonomy.reconcile(q.get("bloom", ""), q.get("question", ""))
+        repairs["bloom_relabelled"] = repairs.get("bloom_relabelled", 0) + relabelled
         difficulty = q.get("difficulty") if q.get("difficulty") in DIFFICULTY else default_difficulty(bloom, qtype)
         question, answer = q.get("question", "").strip(), str(q.get("answer", "")).strip()
         explanation = fix_point(q.get("explanation", ""))

@@ -421,7 +421,7 @@ function lessonCard(l) {
 const LESSON_TABS = [["overview", "Overview", "Analyze"], ["chapters", "Chapters", "Analyze"], ["structure", "Structure", "Extract / Transcribe"],
   ["notes", "Notes", "Reports & Notes"],
   ["glossary", "Glossary", "Reports & Notes"], ["graph", "Knowledge graph", "Analyze"], ["chat", "Chat", "Chat with lecture"],
-  ["quiz", "Quiz", "Practice & Review"], ["cards", "Flashcards", "Practice & Review"], ["explain", "Explain it back", "Practice & Review"],
+  ["quiz", "Quiz", "Practice & Review"], ["adaptive", "Adaptive", "Practice & Review"], ["cards", "Flashcards", "Practice & Review"], ["explain", "Explain it back", "Practice & Review"],
   ["report", "Report & export", "Reports & Notes"], ["share", "Share", "Share"]];
 const ACCESS_LABEL = { owner: "Owner", edit: "Can edit", reshare: "Can reshare", view: "View only" };
 const canDo = (L, need) => ({ view: 1, reshare: 2, edit: 3, owner: 4 })[L.access] >= ({ view: 1, reshare: 2, edit: 3, owner: 4 })[need];
@@ -652,7 +652,7 @@ function drawTab(tab) {
   $$(".tabs a[data-tab]").forEach((a) => a.classList.toggle("active", a.dataset.tab === entry[0]));
   const panel = $("#lesson-panel");
   ({ overview: tabOverview, chapters: tabChapters, structure: tabStructure, notes: tabNotes, glossary: tabGlossary, graph: tabGraph, chat: tabChat,
-     quiz: tabQuiz, cards: tabCards, explain: tabExplain, report: tabReport, share: tabShare }[entry[0]])(panel, L);
+     quiz: tabQuiz, adaptive: tabAdaptive, cards: tabCards, explain: tabExplain, report: tabReport, share: tabShare }[entry[0]])(panel, L);
 }
 
 function tabOverview(panel, L) {
@@ -873,7 +873,7 @@ async function tabChat(panel, L) {
   log.appendChild(earlier);
   const history = await api(`/api/lessons/${L.id}/chat`);
   if (!history.length) add("assistant", `Hi! I've studied **${L.title}**. Ask me to explain a concept, quiz you, or clarify something from the lecture.`, earlier);
-  history.forEach((m) => add(m.role, m.content, earlier));
+  history.forEach((m) => add(m.role, m.content, earlier, m.sources, m.covered));
   $("#clear-chat").onclick = async () => { await api(`/api/lessons/${L.id}/chat`, { method: "DELETE" }); tabChat(panel, L); };
 }
 
@@ -1069,6 +1069,67 @@ async function tabShare(panel, L) {
   $$("[data-revoke]", panel).forEach((b) => b.onclick = async () => {
     await api(`/api/shares/${b.dataset.revoke}`, { method: "DELETE" }); toast("Access revoked"); tabShare(panel, L);
   });
+}
+
+// ------------------------------------------------------------------ adaptive practice (Bloom's taxonomy)
+
+const LEVEL_SHORT = { remember: "Rem", understand: "Und", apply: "App", analyze: "Ana", evaluate: "Eva", create: "Cre" };
+const STATE_MARK = { none: "", new: "○", learning: "◐", mastered: "●" };
+
+function ladderHtml(data) {
+  return `<div class="table-wrap"><table class="ladder"><thead><tr><th>Concept</th>${data.levels.map((l) =>
+      `<th title="${esc(l)}">${LEVEL_SHORT[l]}</th>`).join("")}<th>Progress</th></tr></thead>
+    <tbody>${data.ladder.map((r) => `<tr><td>${esc(r.concept)}</td>${data.levels.map((l) =>
+      `<td class="lv ${r.levels[l]}${r.current === l ? " current" : ""}" title="${esc(l)}: ${esc(r.levels[l] === "none" ? "no questions" : r.levels[l])}">${STATE_MARK[r.levels[l]]}</td>`).join("")}
+      <td>${meter(r.progress)}</td></tr>`).join("")}</tbody></table></div>
+    <p class="small muted">● mastered (two right in a row) · ◐ in progress · ○ not tried · blank: no question at that level.
+      Levels climb from Remember to Create.</p>`;
+}
+
+async function tabAdaptive(panel, L, last = null) {
+  const data = await api(`/api/lessons/${L.id}/adaptive${last ? `?last=${last}` : ""}`);
+  const q = data.question;
+  const body = q ? `<div class="q" data-q="${q.id}" data-type="${q.qtype}">
+      <div class="row spread"><b>${esc(q.concept)}</b><span><span class="chip accent">${esc(q.bloom)}</span><span class="chip">${esc(QTYPE_LABEL[q.qtype] || q.qtype)}</span><span class="chip diff-${esc(q.difficulty)}">${esc(q.difficulty)}</span></span></div>
+      <div>${text(q.question)}</div>
+      ${q.options.length ? `<div class="opts">${q.options.map((o, j) => `<button data-j="${j}">${q.qtype === "true_false" ? "" : `${String.fromCharCode(65 + j)}. `}${text(o)}</button>`).join("")}</div>`
+        : `<form class="stack typed"><textarea name="a" rows="${q.qtype === "fill_blank" ? 1 : 3}" required placeholder="${q.qtype === "fill_blank" ? "Type the missing term" : "Write your answer"}"></textarea><div><button class="primary">Check</button></div></form>`}
+      <div class="why hidden"></div>
+      <div class="row hidden" id="next-row" style="margin-top:8px"><button class="primary" id="next-q">Next question →</button></div></div>`
+    : `<div class="empty"><div style="font-size:2rem">🏔️</div>${esc(data.reason)}</div>`;
+  panel.innerHTML = `<p class="muted small">Adaptive practice picks the next question for you: the concept you most need, at the lowest
+      cognitive level you haven't mastered yet, from recalling it up to creating with it.</p>
+    ${q ? `<div class="reason">💡 ${esc(data.reason)}</div>` : ""}${body}
+    <h3 style="margin-top:18px">Your Bloom ladder</h3>${ladderHtml(data)}`;
+  if (!q) return;
+  const box = $(".q", panel);
+  const finish = (r) => {
+    const why = $(".why", box);
+    why.innerHTML = `${r.correct ? "✅ Correct." : "❌ Not quite."}${r.feedback ? ` ${esc(r.feedback)}` : ""}
+      ${r.answer_text ? `<div class="small"><b>Answer:</b> ${text(r.answer_text)}</div>` : ""}<div class="small">${text(r.explanation)}</div>`;
+    why.classList.remove("hidden");
+    $("#next-row").classList.remove("hidden");
+    $("#next-q").onclick = () => tabAdaptive(panel, L, q.id);
+  };
+  $$(".opts button", box).forEach((btn) => btn.onclick = async () => {
+    if (box.dataset.done) return;
+    box.dataset.done = 1;
+    const r = await api(`/api/quiz/${q.id}/attempt`, { json: { chosen: +btn.dataset.j } });
+    $$(".opts button", box).forEach((b) => { b.disabled = true; if (+b.dataset.j === r.answer_index) b.classList.add("right"); });
+    if (!r.correct) btn.classList.add("wrong");
+    finish(r);
+  });
+  const form = $("form.typed", box);
+  if (form) form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (box.dataset.done) return;
+    const btn = $("button", form); btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>`;
+    try {
+      const r = await api(`/api/quiz/${q.id}/attempt`, { json: { answer: form.a.value } });
+      box.dataset.done = 1; form.a.disabled = true; btn.remove();
+      finish(r);
+    } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = "Check"; }
+  };
 }
 
 // ------------------------------------------------------------------ community
