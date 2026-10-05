@@ -292,3 +292,14 @@ legend { font-size: .85rem; font-weight: 600; padding: 0 4px; }
 .rec.level span::before { content: "🧠 "; } .rec.start a::before { content: "▶ "; }
 .big-meter .meter { height: 14px; }
 .three .forecast { gap: 6px; overflow-x: auto; }
+
+/* Section 12: the privacy page */
+.chain { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; margin: 10px 0; }
+.chain .step { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface-2); min-width: 150px; flex: 1; }
+.chain .step.local span:last-child { color: #059669; font-weight: 600; }
+.chain .step.remote { border-color: #dc2626; } .chain .step.remote span:last-child { color: #dc2626; font-weight: 600; }
+.chain .arrow { align-self: center; color: var(--muted); }
+table.privacy td:first-child { white-space: nowrap; }
+table.privacy { width: 100%; margin-bottom: 8px; }
+@media (max-width: 720px) { table.privacy td:first-child { white-space: normal; word-break: break-word; } .chain .arrow { display: none; } }

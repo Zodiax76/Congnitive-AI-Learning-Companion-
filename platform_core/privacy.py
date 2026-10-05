@@ -69,7 +69,8 @@ INVENTORY = [
     _t("chat.db", "direct_messages", "shared", "private messages and their lesson references", "body and reference encrypted"),
     # every service
     _t("<service>.db", "audit_log", "audit", "security events: actor, action, target, IP, request ID; never content",
-       "hash-chained (tamper-evident)", deleted_with="never: the chain must stay intact; the account is pseudonymised"),
+       "hash-chained (tamper-evident)",
+       deleted_with="never: the chain must stay intact, so a deleted account's id and username stay in its security events"),
     _t("queue.db", "jobs", "system", "processing jobs: type, lesson id, progress, errors", PLAIN, personal=False,
        deleted_with="the lesson (pending jobs)"),
 ]
@@ -82,7 +83,7 @@ STORES = [
     {"store": "keys/", "class": "system", "holds": "token signing keys, the internal secret, the master key", "protection": "file permissions",
      "deleted_with": "never"},
     {"store": "logs/*.jsonl", "class": "system", "holds": "request logs: path, status, timing, user id, request id; never bodies",
-     "protection": PLAIN, "deleted_with": "log rotation"},
+     "protection": PLAIN, "deleted_with": "rotation (5 MB × 3 files per service)"},
 ]
 
 

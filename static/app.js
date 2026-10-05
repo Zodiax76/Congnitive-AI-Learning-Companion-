@@ -238,6 +238,9 @@ function renderAuth(mode = "login") {
         <form id="auth-form" class="stack">
           <div><label for="u">Username</label><input id="u" name="username" autocomplete="username" required minlength="3"></div>
           ${mode === "register" ? `<div><label for="d">Display name</label><input id="d" name="display_name" placeholder="e.g. Priya Sharma"></div>` : ""}
+          ${mode === "register" ? `<div><label for="org">Organisation code <span class="muted small">(optional)</span></label>
+            <input id="org" name="org_code" placeholder="From your university, e.g. 4F2A-91C0-7B3E" autocomplete="off">
+            <div class="small muted">Without one you join as an independent learner.</div></div>` : ""}
           <div><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="${mode === "login" ? "current" : "new"}-password" required minlength="${mode === "login" ? 1 : 8}"
             ${mode === "register" ? 'placeholder="At least 8 characters"' : ""}></div>
           <div id="auth-error" class="error hidden"></div>
@@ -306,7 +309,7 @@ function route() {
   $$("nav.main a, .me a[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === ({ group: "community", person: "community", progress: "dashboard" }[view] || view || "library")));
   if (view !== "lesson") { state.lesson = null; state.player = null; }
   const views = { lesson: () => renderLesson(+id, tab || "overview"), community: renderCommunity, group: () => renderGroup(+id), person: () => renderPerson(+id),
-    messages: () => renderMessages(id ? +id : null), progress: renderDashboard, dashboard: renderDashboard, review: renderReview, graph: renderGraph, profile: renderProfile, admin: renderAdmin };
+    messages: () => renderMessages(id ? +id : null), progress: renderDashboard, dashboard: renderDashboard, review: renderReview, graph: renderGraph, profile: renderProfile, privacy: renderPrivacy, admin: renderAdmin };
   (views[view] || renderLibrary)().catch((err) => { app.innerHTML = `<div class="error">${esc(err.message)}</div>`; });
 }
 
@@ -1353,8 +1356,9 @@ async function renderCommunity() {
       <div class="card"><h2>Study groups</h2>
         <form id="group-form" class="stack" style="margin-bottom:14px">
           <div class="row"><input name="name" placeholder="New group name, e.g. ML Revision Squad" required minlength="2" style="flex:1"><button class="primary">Create</button></div>
-          <input name="description" placeholder="What is this group for? (optional)"></form>
-        <div>${groups.length ? groups.map((g) => `<div class="list-row"><div><b>${esc(g.name)}</b>
+          <input name="description" placeholder="What is this group for? (optional)">
+          ${state.me.permissions.includes("course:create") ? `<label class="check"><input type="checkbox" name="kind" value="course"> A course (instructors): listed first for everyone in ${esc(state.me.tenant?.name || "your organisation")}</label>` : ""}</form>
+        <div>${groups.length ? groups.map((g) => `<div class="list-row"><div><b>${esc(g.name)}</b>${g.kind === "course" ? ' <span class="chip accent">course</span>' : ""}
             <div class="small muted">${g.members} member${g.members === 1 ? "" : "s"} · ${g.shared} shared lesson${g.shared === 1 ? "" : "s"}</div>
             ${g.description ? `<div class="small">${esc(g.description)}</div>` : ""}</div>
             ${g.joined ? `<a class="btn primary" href="#/group/${g.id}">Open</a>` : `<button data-join="${g.id}">Join</button>`}</div>`).join("")
@@ -1375,7 +1379,8 @@ async function renderCommunity() {
   $$("[data-join]").forEach((b) => b.onclick = async () => { await api(`/api/groups/${b.dataset.join}/join`, { method: "POST" }); location.hash = `#/group/${b.dataset.join}`; });
   $("#group-form").onsubmit = async (e) => {
     e.preventDefault();
-    try { const r = await api("/api/groups", { json: Object.fromEntries(new FormData(e.target)) }); location.hash = `#/group/${r.id}`; }
+    const body = Object.fromEntries(new FormData(e.target)); body.kind = body.kind || "group";
+    try { const r = await api("/api/groups", { json: body }); location.hash = `#/group/${r.id}`; }
     catch (err) { toast(err.message); }
   };
 }
@@ -1649,13 +1654,14 @@ const ago = (t) => { if (!t) return "never"; const s = Math.round(Date.now() / 1
 
 async function renderAdmin(section = "status") {
   if (!state.me.permissions.includes("admin:system")) { app.innerHTML = `<div class="error">Administrators only.</div>`; return; }
-  const tabs = [["status", "System status"], ["queue", "Job queue"], ["users", "Users & roles"], ["audit", "Audit log"], ["logs", "Logs"]];
+  const tabs = [["status", "System status"], ["queue", "Job queue"], ["users", "Users & roles"], ["tenants", "Organisations"],
+    ["audit", "Audit log"], ["logs", "Logs"]];
   app.innerHTML = `<h1>Administration</h1>
     <div class="tabs">${tabs.map(([k, l]) => `<a href="#" data-admin="${k}" class="${k === section ? "active" : ""}">${l}</a>`).join("")}</div>
     <div id="admin-panel"><span class="spinner"></span></div>`;
   $$("[data-admin]").forEach((a) => a.onclick = (e) => { e.preventDefault(); clearTimers(); renderAdmin(a.dataset.admin); });
   const panel = $("#admin-panel");
-  const draw = { status: adminStatus, queue: adminQueue, users: adminUsers, audit: adminAudit, logs: adminLogs }[section];
+  const draw = { status: adminStatus, queue: adminQueue, users: adminUsers, tenants: adminTenants, audit: adminAudit, logs: adminLogs }[section];
   await draw(panel);
   if (section === "status" || section === "queue") every(10000, () => draw(panel).catch(() => {}));
 }
@@ -1692,10 +1698,11 @@ async function adminQueue(panel) {
 }
 
 async function adminUsers(panel) {
-  const users = await api("/api/admin/users");
-  panel.innerHTML = `<div class="card"><table class="prov"><tr><td>User</td><td>Role</td><td>Last sign-in</td><td></td></tr>
+  const [users, tenants] = await Promise.all([api("/api/admin/users"), api("/api/admin/tenants")]);
+  panel.innerHTML = `<div class="card"><table class="prov"><tr><td>User</td><td>Role</td><td>Organisation</td><td>Last sign-in</td><td></td></tr>
     ${users.map((u) => `<tr><td><b>${esc(u.display_name)}</b> <span class="small muted">@${esc(u.username)}</span>${u.disabled ? ' <span class="badge failed">disabled</span>' : ""}</td>
       <td><select data-role="${u.id}">${["learner", "instructor", "admin"].map((r) => `<option ${u.roles.includes(r) ? "selected" : ""}>${r}</option>`).join("")}</select></td>
+      <td><select data-tenant="${u.id}" aria-label="Organisation">${tenants.map((t) => `<option value="${t.id}" ${t.id === u.tenant_id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></td>
       <td class="small">${ago(u.last_login_at)}</td>
       <td>${u.id === state.me.id ? "" : `<button class="small ${u.disabled ? "" : "danger"}" data-disable="${u.id}" data-to="${u.disabled ? 0 : 1}">${u.disabled ? "Enable" : "Disable"}</button>`}</td></tr>`).join("")}</table>
     <p class="small muted">Learner: study and share. Instructor: also moderate groups and see group analytics. Admin: also this console.</p></div>`;
@@ -1706,6 +1713,35 @@ async function adminUsers(panel) {
   $$("[data-disable]", panel).forEach((b) => b.onclick = async () => {
     await api(`/api/admin/users/${b.dataset.disable}/disabled`, { method: "PUT", json: { disabled: b.dataset.to === "1" } });
     adminUsers(panel);
+  });
+  $$("[data-tenant]", panel).forEach((sel) => sel.onchange = async () => {
+    if (!confirm("Move this account? It leaves its groups and connections, its lessons move with it, and it is signed out.")) return adminUsers(panel);
+    await api(`/api/admin/users/${sel.dataset.tenant}/tenant`, { method: "PUT", json: { tenant_id: +sel.value } }); toast("Moved"); adminUsers(panel);
+  });
+}
+
+async function adminTenants(panel) {
+  const tenants = await api("/api/admin/tenants");
+  panel.innerHTML = `<div class="card"><p class="small muted">Each organisation (a university, say) has its own learners, courses and content:
+      nobody finds, connects with or shares with anyone outside their own. Learners join one with its code when they sign up.</p>
+    <table class="prov"><tr><td>Organisation</td><td>Learners</td><td>Courses</td><td>Join code</td></tr>
+    ${tenants.map((t) => `<tr><td><b>${esc(t.name)}</b> <span class="small muted">${esc(t.slug)}</span></td><td>${t.users}</td><td>${t.courses}</td>
+      <td>${t.id === 1 ? '<span class="small muted">no code: the default</span>' : `<button class="small" data-code="${t.id}">New code</button>`}</td></tr>`).join("")}</table>
+    <form id="tenant-form" class="row" style="margin-top:14px"><input name="name" placeholder="e.g. University of Mumbai" required minlength="2" style="flex:2">
+      <input name="slug" placeholder="short-name" required pattern="[a-z0-9]+(-[a-z0-9]+)*" title="Lower-case letters, digits and hyphens" style="flex:1"><button class="primary">Add organisation</button></form>
+    <div id="tenant-code" class="brief hidden" style="margin-top:12px"></div></div>`;
+  const show = (name, code) => { const box = $("#tenant-code"); box.classList.remove("hidden");
+    box.innerHTML = `Join code for <b>${esc(name)}</b>: <code style="font-size:1.1rem">${esc(code)}</code>
+      <div class="small muted">Shown once: only its fingerprint is stored. Give it to the organisation's learners.</div>`; };
+  $("#tenant-form").onsubmit = async (e) => {
+    e.preventDefault();
+    try { const r = await api("/api/admin/tenants", { json: Object.fromEntries(new FormData(e.target)) }); const name = e.target.name.value;
+      await adminTenants(panel); show(name, r.code); } catch (err) { toast(err.message); }
+  };
+  $$("[data-code]", panel).forEach((b) => b.onclick = async () => {
+    if (!confirm("Make a new join code? The old one stops working.")) return;
+    const r = await api(`/api/admin/tenants/${b.dataset.code}/code`, { method: "POST" });
+    show(tenants.find((t) => t.id === +b.dataset.code).name, r.code);
   });
 }
 
@@ -1734,11 +1770,31 @@ async function adminLogs(panel, q = {}) {
   $$("[data-rid]", panel).forEach((a) => a.onclick = (e) => { e.preventDefault(); adminLogs(panel, { request_id: a.dataset.rid }); });
 }
 
+const CLASS_ICON = { user: "👤", lecture: "🎓", generated: "✨", shared: "🤝", system: "⚙️", audit: "🧾" };
+
+async function renderPrivacy() {
+  const p = await api("/api/system/privacy");
+  const rows = [...p.inventory.map((t) => ({ ...t, where: `${t.store} · ${t.table}` })), ...p.stores.map((s) => ({ ...s, where: s.store }))];
+  app.innerHTML = `<h1>Privacy</h1>
+    <div class="card" style="margin-bottom:16px"><h3>Where your material is processed</h3>
+      <p class="small muted">${p.all_local ? "Every step runs on this server. No lecture, transcript or question is sent to an outside AI provider."
+        : "<b>Warning:</b> a processing step is configured outside this server."}</p>
+      <div class="chain">${p.ai.map((s) => `<div class="step ${s.local ? "local" : "remote"}"><b>${esc(s.stage)}</b><span class="small">${esc(s.where)}</span>
+        <span class="small">${s.local ? "✓ local" : "✗ not local"}</span></div>`).join('<span class="arrow">→</span>')}</div>
+      <p class="small muted">Connection: ${p.tls ? "encrypted (TLS)" : "plain HTTP on this machine; turn on TLS (COMPANION_TLS=1) when others connect over a network"}.</p></div>
+    <div class="card"><h3>What is stored, and how it's protected</h3>
+      <p class="small muted">The six classes of data are kept apart. You can <a href="/api/me/export">download everything about you</a> or delete your account from your <a href="#/profile">profile</a>.</p>
+      ${Object.entries(p.classes).map(([k, label]) => `<h4>${CLASS_ICON[k]} ${esc(label)}</h4>
+        <table class="prov small privacy"><tr><td>Where</td><td>What</td><td>Protection</td><td>Deleted with</td></tr>
+        ${rows.filter((r) => r.class === k).map((r) => `<tr><td><code>${esc(r.where)}</code></td><td>${esc(r.holds)}</td><td>${esc(r.protection)}</td><td>${esc(r.deleted_with)}</td></tr>`).join("")}</table>`).join("")}</div>`;
+}
+
 async function renderProfile() {
   app.innerHTML = `<div class="card" style="max-width:520px"><h2>Your profile</h2>
     <form id="profile-form" class="stack">
       <div><label for="dn">Display name</label><input id="dn" name="display_name" value="${esc(state.me.display_name)}" required></div>
-      <div class="small muted">Username <b>@${esc(state.me.username)}</b> · unique, and how people find you</div>
+      <div class="small muted">Username <b>@${esc(state.me.username)}</b> · unique, and how people find you ·
+        organisation <b>${esc(state.me.tenant?.name || "Independent learners")}</b></div>
       <div><label for="bio">About you</label><textarea id="bio" name="bio" maxlength="300" placeholder="What are you studying? What would you like help with?">${esc(state.me.bio)}</textarea></div>
       <div class="row"><div style="flex:1;min-width:180px"><label for="inst">Institution</label><input id="inst" name="institution" maxlength="120" value="${esc(state.me.institution)}"></div>
         <div style="flex:1;min-width:180px"><label for="course">Course</label><input id="course" name="course" maxlength="120" value="${esc(state.me.course)}" placeholder="e.g. MSc IT"></div></div>
@@ -1747,7 +1803,22 @@ async function renderProfile() {
         <option value="everyone" ${state.me.profile_visibility !== "connections" ? "selected" : ""}>Everyone signed in</option>
         <option value="connections" ${state.me.profile_visibility === "connections" ? "selected" : ""}>Only my connections</option></select>
         <div class="small muted">Your name and @username are always visible so people can find you.</div></div>
-      <button class="primary">Save</button></form></div>`;
+      <button class="primary">Save</button></form></div>
+    <div class="card" style="max-width:520px;margin-top:16px"><h2>Your data</h2>
+      <p class="small muted">Everything the Companion holds about you, and where it's processed, is listed on the <a href="#/privacy">privacy page</a>.</p>
+      <div class="row"><a class="btn" href="/api/me/export">⬇ Download all my data (JSON)</a></div>
+      <details style="margin-top:14px"><summary class="small">Delete my account</summary>
+        <form id="delete-form" class="stack" style="margin-top:8px">
+          <p class="small">This deletes your account and everything you own or wrote: your lessons (for everyone you shared them with),
+            your progress, your messages and your groups. It can't be undone. Download your data first if you want a copy.</p>
+          <div><label for="del-pw">Your password</label><input id="del-pw" name="password" type="password" autocomplete="current-password" required></div>
+          <button class="danger">Delete my account for good</button></form></details></div>`;
+  $("#delete-form").onsubmit = async (e) => {
+    e.preventDefault();
+    if (!confirm("Delete your account and all your data? This can't be undone.")) return;
+    try { await api("/api/me", { method: "DELETE", json: { password: e.target.password.value } }); state.me = null; renderAuth(); toast("Your account was deleted"); }
+    catch (err) { toast(err.message); }
+  };
   $("#profile-form").onsubmit = async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
