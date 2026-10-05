@@ -159,12 +159,13 @@ def ground_citations(reply: str, segments: list[dict]) -> tuple[str, int]:
 
 
 def _retriever(sources: list[dict]):
-    def retrieve(question: str, k: int) -> list[dict]:
+    def retrieve(question: str, k: int, lexical_query: str | None = None) -> list[dict]:
         try:
-            return http.post_json("rag", "/internal/search", {"question": question, "k": k, "sources": sources})["hits"]
+            return http.post_json("rag", "/internal/search", {"question": question, "k": k, "sources": sources,
+                                                               "lexical_query": lexical_query})["hits"]
         except Exception as exc:
             log.warning("retrieval failed, falling back to keyword search: %s", exc)
-            return ai._keyword_retrieve(question, sources, k)
+            return ai._keyword_retrieve(question, sources, k, lexical_query)
     return retrieve
 
 
@@ -190,7 +191,7 @@ def get_chat(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     for r in rows:
         meta = db.loads(r.pop("meta"), {})
         out.append({**r, "content": crypto.decrypt_text(r["content"]), "sources": meta.get("sources", []),
-                    "covered": meta.get("covered")})
+                    "covered": meta.get("covered"), "related": meta.get("related", [])})
     return out
 
 
@@ -202,19 +203,21 @@ def post_chat(lesson_id: int, body: ChatIn, user: auth.User = Depends(auth.requi
             conn, "SELECT role, content FROM lesson_chat WHERE lesson_id=? AND user_id=? ORDER BY id DESC LIMIT 10",
             lesson_id, user.id)][::-1]
     sources = [{"lesson_id": lesson_id, "title": lesson["title"], "segments": lesson["segments"]}]
-    result = ai.answer_question(body.message, sources, history, retrieve=_retriever(sources))
+    result = ai.answer_question(body.message, sources, history, retrieve=_retriever(sources), graph=lesson.get("graph"))
     reply, removed = ground_citations(result["reply"], lesson["segments"])
     removed += result["invalid_citations"]
     if removed:
         log.info("removed %s citation(s) not found in lesson %s", removed, lesson_id)
     meta = {"sources": result["sources"], "covered": result["covered"], "engine": result["engine"],
-            "retrieved": len(result["retrieved"]), "seconds": result["seconds"]}
+            "retrieved": len(result["retrieved"]), "seconds": result["seconds"], "graph_terms": result["graph_terms"],
+            "related": result["related"]}
     with db.connect(DB) as conn:
         for role, content, extra in (("user", body.message, {}), ("assistant", reply, meta)):
             db.insert(conn, "INSERT INTO lesson_chat (lesson_id, user_id, role, content, created_at, meta) VALUES (?,?,?,?,?,?)",
                       lesson_id, user.id, role, crypto.encrypt_text(content), db.now(), json.dumps(extra))
     return {"reply": reply, "engine": result["engine"], "citations_removed": removed, "sources": result["sources"],
-            "covered": result["covered"], "retrieved": result["retrieved"], "seconds": result["seconds"]}
+            "covered": result["covered"], "retrieved": result["retrieved"], "seconds": result["seconds"],
+            "graph_terms": result["graph_terms"], "related": result["related"]}
 
 
 @app.delete("/api/lessons/{lesson_id}/chat")

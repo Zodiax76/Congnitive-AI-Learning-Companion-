@@ -284,7 +284,7 @@ function route() {
   $$("nav.main a, .me a[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === ({ group: "community", person: "community" }[view] || view || "library")));
   if (view !== "lesson") { state.lesson = null; state.player = null; }
   const views = { lesson: () => renderLesson(+id, tab || "overview"), community: renderCommunity, group: () => renderGroup(+id),
-    messages: () => renderMessages(id ? +id : null), progress: renderProgress, review: renderReview, profile: renderProfile, admin: renderAdmin };
+    messages: () => renderMessages(id ? +id : null), progress: renderProgress, review: renderReview, graph: renderGraph, profile: renderProfile, admin: renderAdmin };
   (views[view] || renderLibrary)().catch((err) => { app.innerHTML = `<div class="error">${esc(err.message)}</div>`; });
 }
 
@@ -757,39 +757,79 @@ function layoutGraph(nodes, edges, width, height) {
                            y: my + ((p.y - y0) / (y1 - y0 || 1)) * (height - 2 * my) }));
 }
 
-function tabGraph(panel, L) {
-  const a = L.analysis, relations = a.relations || [];
-  if (!relations.length) { panel.innerHTML = `<div class="empty">No concept links were found in this material.</div>`; return; }
-  const importance = Object.fromEntries(a.concepts.map((c) => [c.term.toLowerCase(), c.importance]));
+const KIND_LABEL = { concept: "Key concept", term: "Term", topic: "Topic", person: "Person", technology: "Technology" };
+const EDGE_TYPES = ["related to", "depends on", "part of", "example of", "prerequisite of", "contrasts with"];
+
+// Lessons analysed before the typed graph existed: turn their plain relations into the same shape.
+function legacyGraph(a) {
   const info = Object.fromEntries([...(a.glossary || []), ...a.concepts].map((g) => [g.term.toLowerCase(), g]));
-  const ids = [...new Set(relations.flatMap((r) => [r.source.toLowerCase(), r.target.toLowerCase()]))];
-  const nodes = ids.map((id) => ({ id, label: info[id]?.term || id, weight: importance[id] || 0 }));
-  const edges = relations.map((r) => ({ source: r.source.toLowerCase(), target: r.target.toLowerCase(), relation: r.relation }));
-  const W = 760, H = Math.max(420, Math.min(720, 60 * Math.sqrt(nodes.length) * 4));
-  const pos = layoutGraph(nodes, edges, W, H);
-  const at = Object.fromEntries(nodes.map((nd, i) => [nd.id, pos[i]]));
-  panel.innerHTML = `<p class="muted small">How the ideas in this material connect. Bigger, darker nodes are key concepts. Click a node for its definition.</p>
-    <svg viewBox="0 0 ${W} ${H}" class="graph" role="img" aria-label="Knowledge graph of ${nodes.length} concepts">
+  const importance = Object.fromEntries(a.concepts.map((c) => [c.term.toLowerCase(), c.importance]));
+  const ids = [...new Set((a.relations || []).flatMap((r) => [r.source.toLowerCase(), r.target.toLowerCase()]))];
+  return { nodes: ids.map((id) => ({ id, label: info[id]?.term || id, kind: importance[id] ? "concept" : "term",
+                                     importance: importance[id] || 1, definition: info[id]?.definition || "", loc: info[id]?.loc || "" })),
+           edges: (a.relations || []).map((r) => ({ source: r.source.toLowerCase(), target: r.target.toLowerCase(), relation: r.relation })) };
+}
+
+/** Draw a typed knowledge graph into `box`: nodes coloured by kind, edges filterable by type. */
+function drawGraph(box, graph, { intro = "", lessonLinks = false } = {}) {
+  const shown = new Set(EDGE_TYPES);
+  const draw = () => {
+    const edges = graph.edges.filter((e) => shown.has(e.relation) || !EDGE_TYPES.includes(e.relation));
+    const used = new Set(edges.flatMap((e) => [e.source, e.target]));
+    const nodes = graph.nodes.filter((n) => used.has(n.id));
+    if (!nodes.length) { $(".graph-area", box).innerHTML = `<div class="empty">No links of the selected types.</div>`; return; }
+    const W = 760, H = Math.max(420, Math.min(760, 60 * Math.sqrt(nodes.length) * 4));
+    const pos = layoutGraph(nodes.map((n) => ({ ...n, weight: n.importance || 1 })), edges, W, H);
+    const at = Object.fromEntries(nodes.map((nd, i) => [nd.id, pos[i]]));
+    const label = Object.fromEntries(graph.nodes.map((n) => [n.id, n.label]));
+    $(".graph-area", box).innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="graph" role="img" aria-label="Knowledge graph of ${nodes.length} nodes">
       <defs><marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
         <path d="M0,0 L10,5 L0,10 z" class="graph-arrow"/></marker></defs>
-      ${edges.map((e) => { const s = at[e.source], t = at[e.target];
-        return `<g class="edge" data-a="${esc(e.source)}" data-b="${esc(e.target)}"><line x1="${s.x}" y1="${s.y}" x2="${t.x}" y2="${t.y}" ${e.relation === "related to" ? "" : 'marker-end="url(#arrow)"'} class="${e.relation === "related to" ? "soft" : ""}"/>
-          <title>${esc(info[e.source]?.term || e.source)} — ${esc(e.relation)} → ${esc(info[e.target]?.term || e.target)}</title>
-          ${e.relation === "related to" ? "" : `<text x="${(s.x + t.x) / 2}" y="${(s.y + t.y) / 2 - 3}" class="edge-label">${esc(e.relation)}</text>`}</g>`; }).join("")}
-      ${nodes.map((nd) => { const p = at[nd.id], r = 7 + nd.weight * 2.2;
-        return `<g class="node ${nd.weight ? "key" : ""}" data-id="${esc(nd.id)}" tabindex="0"><circle cx="${p.x}" cy="${p.y}" r="${r}"/>
-          <text x="${p.x}" y="${p.y - r - 4}" text-anchor="middle">${esc(nd.label)}</text></g>`; }).join("")}
-    </svg>
-    <div id="graph-info" class="concept" style="margin-top:10px"><span class="muted small">Select a concept to see its definition and links.</span></div>`;
-  const show = (id) => {
-    $$(".graph .node").forEach((g) => g.classList.toggle("sel", g.dataset.id === id));
-    $$(".graph .edge").forEach((g) => g.classList.toggle("hi", g.dataset.a === id || g.dataset.b === id));
-    const g = info[id], links = edges.filter((e) => e.source === id || e.target === id);
-    $("#graph-info").innerHTML = `<b style="text-transform:capitalize">${esc(g?.term || id)}</b>
-      <div class="small">${g ? `${text(g.definition)} ${text(g.loc || "")}` : ""}</div>
-      <ul class="small" style="margin:6px 0 0">${links.map((e) => `<li>${esc(info[e.source]?.term || e.source)} <i>${esc(e.relation)}</i> ${esc(info[e.target]?.term || e.target)}</li>`).join("")}</ul>`;
+      ${edges.map((e) => { const a = at[e.source], b = at[e.target]; const soft = e.relation === "related to";
+        return `<g class="edge rel-${esc(e.relation.replace(/ /g, "-"))}" data-a="${esc(e.source)}" data-b="${esc(e.target)}">
+          <line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" ${soft ? "" : 'marker-end="url(#arrow)"'} class="${soft ? "soft" : ""}"/>
+          <title>${esc(label[e.source])} — ${esc(e.relation)} → ${esc(label[e.target])}</title>
+          ${soft ? "" : `<text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 3}" class="edge-label">${esc(e.relation)}</text>`}</g>`; }).join("")}
+      ${nodes.map((nd) => { const q = at[nd.id], r = 6 + (nd.importance || 1) * 2 + (nd.lessons?.length > 1 ? 3 : 0);
+        return `<g class="node kind-${esc(nd.kind)}${nd.lessons?.length > 1 ? " shared" : ""}" data-id="${esc(nd.id)}" tabindex="0">
+          <circle cx="${q.x}" cy="${q.y}" r="${r}"/><text x="${q.x}" y="${q.y - r - 4}" text-anchor="middle">${esc(nd.label)}</text></g>`; }).join("")}
+    </svg>`;
+    const show = (id) => {
+      const n = graph.nodes.find((x) => x.id === id), links = graph.edges.filter((e) => e.source === id || e.target === id);
+      $$(".graph .node", box).forEach((g) => g.classList.toggle("sel", g.dataset.id === id));
+      $$(".graph .edge", box).forEach((g) => g.classList.toggle("hi", g.dataset.a === id || g.dataset.b === id));
+      $(".graph-info", box).innerHTML = `<b>${esc(n.label)}</b> <span class="chip">${esc(KIND_LABEL[n.kind] || n.kind)}</span>
+        <div class="small">${text(n.definition || "")} ${text(n.loc || "")}</div>
+        ${lessonLinks && n.lessons ? `<div class="small muted">In: ${n.lessons.map((l) => `<a href="#/lesson/${l.id}/graph">${esc(l.title)}</a>`).join(", ")}</div>` : ""}
+        <ul class="small" style="margin:6px 0 0">${links.map((e) => `<li>${esc(label[e.source])} <i>${esc(e.relation)}</i> ${esc(label[e.target])}</li>`).join("")}</ul>`;
+    };
+    $$(".graph .node", box).forEach((g) => { g.onclick = () => show(g.dataset.id); g.onkeydown = (e) => { if (e.key === "Enter") show(g.dataset.id); }; });
   };
-  $$(".graph .node").forEach((g) => { g.onclick = () => show(g.dataset.id); g.onkeydown = (e) => { if (e.key === "Enter") show(g.dataset.id); }; });
+  const kinds = [...new Set(graph.nodes.map((n) => n.kind))];
+  box.innerHTML = `${intro ? `<p class="muted small">${intro}</p>` : ""}
+    <div class="row graph-legend small">${kinds.map((k) => `<span><i class="dot kind-${esc(k)}"></i>${esc(KIND_LABEL[k] || k)}</span>`).join("")}</div>
+    <div class="row graph-filters small">${EDGE_TYPES.filter((t) => graph.edges.some((e) => e.relation === t)).map((t) =>
+      `<label><input type="checkbox" data-rel="${esc(t)}" checked> ${esc(t)} (${graph.edges.filter((e) => e.relation === t).length})</label>`).join("")}</div>
+    <div class="graph-area"></div>
+    <div class="graph-info concept" style="margin-top:10px"><span class="muted small">Select a node to see its definition and links.</span></div>`;
+  $$("[data-rel]", box).forEach((c) => c.onchange = () => { c.checked ? shown.add(c.dataset.rel) : shown.delete(c.dataset.rel); draw(); });
+  draw();
+}
+
+function tabGraph(panel, L) {
+  const graph = L.analysis.graph?.nodes?.length ? L.analysis.graph : legacyGraph(L.analysis);
+  if (!graph.edges.length) { panel.innerHTML = `<div class="empty">No concept links were found in this material.</div>`; return; }
+  drawGraph(panel, graph, { intro: "How the ideas in this material connect: what depends on what, what is part of or an example of what, " +
+    "what you need first (prerequisite of), and what contrasts. Click a node for its definition." });
+}
+
+async function renderGraph() {
+  app.innerHTML = `<h1>Your knowledge graph</h1><div class="card" id="kg"><div class="empty"><span class="spinner"></span></div></div>`;
+  const g = await api("/api/graph");
+  const box = $("#kg");
+  if (!g.edges.length) { box.innerHTML = `<div class="empty">The graph fills in as your lessons are analysed.</div>`; return; }
+  drawGraph(box, g, { lessonLinks: true, intro: `Every concept from your ${g.lessons.length} lesson${g.lessons.length === 1 ? "" : "s"}, ` +
+    `joined where lessons share them (${g.shared_concepts} shared, drawn larger). Click a node to see which lessons cover it.` });
 }
 
 async function tabReport(panel, L) {
@@ -850,10 +890,12 @@ async function tabChat(panel, L) {
       return `<span class="ts src" ${attrs} title="${esc(src.topic || "")}">${label}</span>`;
     }).join(" · ")}</div>`;
   };
-  const add = (role, content, into = log, sources = null, covered = null) => {
+  const relatedHtml = (related) => related?.length
+    ? `<div class="sources small"><b>Related concepts:</b> ${related.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : "";
+  const add = (role, content, into = log, sources = null, covered = null, related = null) => {
     const div = document.createElement("div");
     div.className = `msg ${role === "user" ? "user" : "ai"}`;
-    div.innerHTML = role === "user" ? text(content) : `<div class="md">${md(content)}</div>${sourcesHtml(sources, covered)}`;
+    div.innerHTML = role === "user" ? text(content) : `<div class="md">${md(content)}</div>${sourcesHtml(sources, covered)}${relatedHtml(related)}`;
     into.appendChild(div); log.scrollTop = log.scrollHeight; return div;
   };
   const send = async (message) => {
@@ -862,7 +904,7 @@ async function tabChat(panel, L) {
     pending.innerHTML = `<span class="spinner"></span> Thinking…`;
     try {
       const r = await api(`/api/lessons/${L.id}/chat`, { json: { message } });
-      pending.innerHTML = `<div class="md">${md(r.reply)}</div>${sourcesHtml(r.sources, r.covered)}`;
+      pending.innerHTML = `<div class="md">${md(r.reply)}</div>${sourcesHtml(r.sources, r.covered)}${relatedHtml(r.related)}`;
     } catch (err) { pending.innerHTML = `<span class="error">${esc(err.message)}</span>`; }
     log.scrollTop = log.scrollHeight;
   };
@@ -873,7 +915,7 @@ async function tabChat(panel, L) {
   log.appendChild(earlier);
   const history = await api(`/api/lessons/${L.id}/chat`);
   if (!history.length) add("assistant", `Hi! I've studied **${L.title}**. Ask me to explain a concept, quiz you, or clarify something from the lecture.`, earlier);
-  history.forEach((m) => add(m.role, m.content, earlier, m.sources, m.covered));
+  history.forEach((m) => add(m.role, m.content, earlier, m.sources, m.covered, m.related));
   $("#clear-chat").onclick = async () => { await api(`/api/lessons/${L.id}/chat`, { method: "DELETE" }); tabChat(panel, L); };
 }
 

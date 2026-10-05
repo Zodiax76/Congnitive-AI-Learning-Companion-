@@ -45,7 +45,7 @@ def load_material(source: str) -> tuple[str, str, list[dict]]:
 
 
 def run(args) -> dict:
-    from companion import ai, chunking, evaluation as ev, retrieval
+    from companion import ai, chunking, evaluation as ev, graph as kg, offline, retrieval
     from platform_core import models
 
     if args.engine != "auto":
@@ -75,15 +75,20 @@ def run(args) -> dict:
               f"in {index_seconds:.1f}s", flush=True)
         questions = data["questions"]
         in_scope = [q for q in questions if q["kind"] != "out_of_scope"]
+        # The lesson's knowledge graph, as the platform builds it (brief section 9), for graph-aided retrieval.
+        lesson_graph = offline.study_pack(title, segs, structure)["analysis"]["graph"]
 
         # 1. retrieval on its own
-        modes = ["bm25"] + (["dense", "hybrid"] if embed else [])
+        modes = ["bm25", "bm25+graph"] + (["dense", "hybrid", "hybrid+graph"] if embed else [])
         retrieval_rows = {m: [] for m in modes}
         for q in in_scope:
             qv = embed([q["question"]])[0] if embed else None
+            expanded, _named = kg.expand_query(q["question"], lesson_graph)
             for m in modes:
                 t = time.time()
-                hits, _ = retrieval.rank(q["question"], passages, vectors, qv, k=args.k, mode=m)
+                base, graph_aided = m.split("+")[0], m.endswith("+graph")
+                hits, _ = retrieval.rank(q["question"], passages, vectors, qv, k=args.k, mode=base,
+                                         lexical_query=expanded if graph_aided else None)
                 row = ev.retrieval_metrics(hits, q["evidence"], args.k)
                 for cut in (1, 3):   # small documents have few passages: precision at k=6 mostly measures k
                     m1 = ev.retrieval_metrics(hits, q["evidence"], cut)
@@ -100,15 +105,16 @@ def run(args) -> dict:
         # 2. the full pipeline
         mode = "hybrid" if embed else "bm25"
 
-        def retriever(question, k):
+        def retriever(question, k, lexical_query=None):
             qv = embed([question])[0] if embed else None
-            return retrieval.rank(question, passages, vectors, qv, k=k, mode=mode)[0]
+            return retrieval.rank(question, passages, vectors, qv, k=k, mode=mode, lexical_query=lexical_query)[0]
 
         answers = []
         sources = [{"lesson_id": 1, "title": title, "segments": segs}]
         for q in questions:
             t = time.time()
-            result = ai.answer_question(q["question"], sources, [], retrieve=retriever, k=args.k, with_text=True)
+            result = ai.answer_question(q["question"], sources, [], retrieve=retriever, k=args.k, with_text=True,
+                                        graph=lesson_graph, graph_expand=args.graph)
             row = ev.answer_metrics(result, q, sim)
             row.update(id=q["id"], kind=q["kind"], question=q["question"], reply=result["reply"], engine=result["engine"],
                        seconds=round(time.time() - t, 2), retrieval_seconds=result["seconds"]["retrieval"],
@@ -172,6 +178,7 @@ if __name__ == "__main__":
     parser.add_argument("--engine", choices=["auto", "ollama", "offline"], default="auto")
     parser.add_argument("--no-embed", action="store_true")
     parser.add_argument("--judge", action="store_true")
+    parser.add_argument("--graph", action="store_true", help="graph-aided retrieval in the full pipeline")
     parser.add_argument("--k", type=int, default=6)
     parser.add_argument("--only", nargs="*")
     parser.add_argument("--out", default=str(ROOT / "evaluation" / "results"))

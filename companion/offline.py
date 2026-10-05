@@ -378,6 +378,8 @@ def finish_pack(title: str, analysis: dict, quiz: list[dict], engine_label: str,
         card.setdefault("bloom", "remember")
     if skeleton:
         chaptering.link(analysis, quiz, cards, analysis["sections"], segments)
+    from . import graph as kg
+    analysis["graph"] = kg.build(analysis, segments, "ollama" if engine_label.startswith("local AI") else "offline")
     for q in quiz:
         q.setdefault("qtype", "mcq")
         q.setdefault("difficulty", practice.default_difficulty(q.get("bloom", "remember"), q["qtype"]))

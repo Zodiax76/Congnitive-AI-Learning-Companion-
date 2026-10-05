@@ -18,11 +18,15 @@ SEMANTIC_WEIGHT = 0.8   # chosen by the weight sweep in docs/phase-6/RAG.md (was
 MODES = ("hybrid", "dense", "bm25")
 
 
-def rank(question: str, passages: list[dict], vectors: list, query_vector=None, k: int = 6, mode: str = "hybrid") -> tuple[list[dict], str]:
-    """(top-k hits, the mode actually used: falls back to bm25 when there are no vectors)."""
+def rank(question: str, passages: list[dict], vectors: list, query_vector=None, k: int = 6, mode: str = "hybrid",
+         lexical_query: str | None = None) -> tuple[list[dict], str]:
+    """(top-k hits, the mode actually used: falls back to bm25 when there are no vectors).
+
+    lexical_query, when given, is what BM25 scores instead of the question; graph-aided retrieval
+    passes the question plus its concepts' graph neighbours. The embedding is always of the question."""
     if not passages:
         return [], "none"
-    bm25 = np.asarray(offline.BM25([p["text"] for p in passages]).scores(question), dtype=np.float32)
+    bm25 = np.asarray(offline.BM25([p["text"] for p in passages]).scores(lexical_query or question), dtype=np.float32)
     cosine = np.full(len(passages), np.nan, dtype=np.float32)
     have_vectors = query_vector is not None and any(v is not None for v in vectors)
     if have_vectors:

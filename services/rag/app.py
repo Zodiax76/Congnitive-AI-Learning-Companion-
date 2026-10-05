@@ -106,6 +106,7 @@ class SearchIn(BaseModel):
     sources: list[Source]
     k: int = Field(default=6, ge=1, le=50)
     mode: str = Field(default="hybrid", pattern="^(hybrid|dense|bm25)$")
+    lexical_query: str | None = Field(default=None, max_length=8000)   # graph-aided retrieval (brief section 9)
 
 
 @app.post("/internal/search", dependencies=internal)
@@ -131,7 +132,7 @@ def search(body: SearchIn):
             query = models.embedder().embed([body.question])[0]
         except models.ModelError as exc:
             log.warning("query embedding failed, keyword search only: %s", exc)
-    hits, mode = retrieval.rank(body.question, candidates, vecs, query, k=body.k, mode=body.mode)
+    hits, mode = retrieval.rank(body.question, candidates, vecs, query, k=body.k, mode=body.mode, lexical_query=body.lexical_query)
     RAG_QUERIES.labels(mode=mode).inc()
     return {"hits": hits, "mode": "keywords" if mode == "bm25" and body.mode != "bm25" else mode}
 

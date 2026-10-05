@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from companion import adaptive, ai, bloom, exports, ingest, learning, offline, practice, srs, youtube
+from companion import adaptive, ai, bloom, exports, graph as kg, ingest, learning, offline, practice, srs, youtube
 from platform_core import audit, auth, crypto, db, http, queue, storage
 from platform_core.service import client_ip, create_app
 
@@ -854,7 +854,29 @@ def internal_material(lesson_id: int, user_id: int):
     with db.connect(DB) as conn:
         lesson = Access(conn).load(lesson_id, user_id)
     return {"lesson_id": lesson_id, "title": lesson["title"], "status": lesson["status"],
-            "segments": db.loads(lesson["segments"], [])}
+            "segments": db.loads(lesson["segments"], []), "graph": _lesson_graph(lesson)}
+
+
+def _lesson_graph(lesson: dict) -> dict:
+    """The lesson's typed knowledge graph; lessons analysed before brief section 9 get one built now."""
+    analysis = db.loads(lesson["analysis"], {})
+    if analysis.get("graph"):
+        return analysis["graph"]
+    if lesson["status"] != "ready" or not analysis.get("concepts"):
+        return {"nodes": [], "edges": []}
+    return kg.build(analysis, db.loads(lesson["segments"], []), "offline")
+
+
+@app.get("/api/graph")
+def library_graph(user: auth.User = Depends(auth.current_user)):
+    """One knowledge graph over every ready lesson the learner can study, concepts merged by name."""
+    with db.connect(DB) as conn:
+        ids = sorted(Access(conn).visible_ids(user.id))
+        lessons = db.all_(conn, f"SELECT id, title, status, analysis, segments FROM lessons WHERE status='ready' "
+                                f"AND id IN ({db.placeholders(ids)})", *ids) if ids else []
+    merged = kg.merge([({"id": l["id"], "title": l["title"]}, _lesson_graph(l)) for l in lessons])
+    return {**merged, "lessons": [{"id": l["id"], "title": l["title"]} for l in lessons],
+            "edge_types": kg.EDGE_TYPES, "node_kinds": kg.NODE_KINDS}
 
 
 @app.get("/internal/groups/{group_id}/material", dependencies=[internal])

@@ -140,7 +140,7 @@ def _text(max_chars: int) -> dict:
 def _list(items: dict, most: int, least: int = 0) -> dict:
     return {"type": "array", "items": items, "minItems": least, "maxItems": most}
 BLOOM = practice.BLOOM
-RELATIONS = ["is a", "part of", "causes", "involves", "example of", "contrasts with", "related to"]
+RELATIONS = ["related to", "depends on", "part of", "example of", "prerequisite of", "contrasts with"]   # brief section 9
 
 
 def outline_schema(chapter_ids: list[str]) -> dict:
@@ -206,7 +206,8 @@ plain sentence (at most 25 words) based on the material; importance 1-5.
 - glossary: up to 20 OTHER technical terms the material explains (do not repeat the concepts), each with \
 a one-sentence definition of at most 20 words.
 - relations: 10-20 links for a knowledge graph between terms from your concepts and glossary; relation \
-is one of: {", ".join(RELATIONS)}."""
+is one of: {", ".join(RELATIONS)}. "A prerequisite of B" means B can't be understood without A; "A depends on \
+B" means A needs B to work; "A part of B" and "A example of B" read left to right."""
 
 QUIZ_PROMPT = f"""You write quiz questions that test understanding of lecture material. {GROUNDING}
 Write 14 questions of these types (qtype):
@@ -494,20 +495,21 @@ NOT_COVERED = ("The material doesn't seem to cover that: nothing in it is close 
 RAG_K = 6
 
 
-Retriever = Callable[[str, int], list[dict]]  # (question, k) -> hits with text, loc and chunk metadata
+Retriever = Callable[..., list[dict]]  # (question, k, lexical_query=None) -> hits with text, loc and chunk metadata
 
 
-def _keyword_retrieve(question: str, sources: list[dict], k: int) -> list[dict]:
+def _keyword_retrieve(question: str, sources: list[dict], k: int, lexical_query: str | None = None) -> list[dict]:
     """BM25 over the sources' chunks: the fallback when no semantic retriever is available."""
     from . import chunking, retrieval
 
     chunks = [{"title": s["title"], "lesson_id": s.get("lesson_id"), **chunking.public(c)}
               for s in sources for c in chunking.analyse(s["segments"], "", s.get("lesson_id"))[0]]
-    return retrieval.rank(question, chunks, [None] * len(chunks), None, k=k, mode="bm25")[0]
+    return retrieval.rank(lexical_query or question, chunks, [None] * len(chunks), None, k=k, mode="bm25")[0]
 
 
 def answer_question(question: str, sources: list[dict], history: list[dict], retrieve: Retriever | None = None,
-                    k: int = RAG_K, with_text: bool = False) -> dict:
+                    k: int = RAG_K, with_text: bool = False, graph: dict | None = None,
+                    graph_expand: bool | None = None) -> dict:
     """The RAG pipeline: retrieve → construct context → generate → ground citations → source list.
 
     Returns {"reply", "sources" (the passages the answer cites), "retrieved" (all passages given to the
@@ -515,7 +517,17 @@ def answer_question(question: str, sources: list[dict], history: list[dict], ret
     from . import rag
 
     t0 = time.time()
-    hits = retrieve(question, k) if retrieve else _keyword_retrieve(question, sources, k)
+    expanded, named, related = question, [], []
+    if graph and graph.get("nodes"):
+        from . import graph as kg
+        expanded, named = kg.expand_query(question, graph)
+        related = list(dict.fromkeys(t for n in named for t in kg.neighbours(graph, n, limit=4) if t not in named))[:6]
+    # Graph-aided retrieval adds the question's concepts' neighbours to the keyword side of the search. The
+    # section 6 evaluation found it lowered top-rank precision (query drift), so it is off unless configured.
+    if graph_expand is None:
+        graph_expand = config.flag("COMPANION_GRAPH_RETRIEVAL")
+    lexical = expanded if graph_expand and expanded != question else None
+    hits = retrieve(question, k, lexical) if retrieve else _keyword_retrieve(question, sources, k, lexical)
     t1 = time.time()
     context, numbered = rag.build_context(hits)
     covered = rag.covered(hits)
@@ -541,7 +553,8 @@ def answer_question(question: str, sources: list[dict], history: list[dict], ret
         cited = re.findall(r"\[[^\]]+\]", reply)
         used = [{**r, "cited": True} for r in retrieved if any(evaluation.contains(r, c) for c in cited)]
     return {"reply": reply, "sources": used, "retrieved": retrieved, "engine": engine, "covered": covered,
-            "invalid_citations": invalid,
+            "invalid_citations": invalid, "graph_terms": [w for w in expanded[len(question):].split() if w] if lexical else [],
+            "concepts": named, "related": related,
             "seconds": {"retrieval": round(t1 - t0, 3), "generation": round(time.time() - t1, 3)}}
 
 
