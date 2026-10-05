@@ -190,7 +190,15 @@ function seek(seconds) {
 // A thumbnail that can't load (offline, or YouTube blocked) disappears instead of showing a broken image.
 document.addEventListener("error", (e) => { if (e.target.classList?.contains("thumb")) e.target.remove(); }, true);
 
+// A lesson reference in a message opens the lesson at its moment or page.
+function jumpTo(j) {
+  if (j.t !== undefined) setTimeout(() => seek(j.t), state.player?.kind === "youtube" ? 1500 : 0);   // the embed needs a moment
+  else if (j.page && $("#pdf-frame")) $("#pdf-frame").src = `/api/lessons/${state.lesson.id}/media#page=${j.page}`;
+}
+
 document.addEventListener("click", (e) => {
+  const ref = e.target.closest("[data-jump-t], [data-jump-page]");
+  if (ref) state.pendingJump = ref.dataset.jumpT !== undefined ? { t: +ref.dataset.jumpT } : { page: ref.dataset.jumpPage };
   const ts = e.target.closest(".ts");
   if (!ts) return;
   if (ts.dataset.t !== undefined) seek(+ts.dataset.t);
@@ -283,7 +291,7 @@ function route() {
   const [view, id, tab] = location.hash.replace(/^#\/?/, "").split("/");
   $$("nav.main a, .me a[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === ({ group: "community", person: "community" }[view] || view || "library")));
   if (view !== "lesson") { state.lesson = null; state.player = null; }
-  const views = { lesson: () => renderLesson(+id, tab || "overview"), community: renderCommunity, group: () => renderGroup(+id),
+  const views = { lesson: () => renderLesson(+id, tab || "overview"), community: renderCommunity, group: () => renderGroup(+id), person: () => renderPerson(+id),
     messages: () => renderMessages(id ? +id : null), progress: renderProgress, review: renderReview, graph: renderGraph, profile: renderProfile, admin: renderAdmin };
   (views[view] || renderLibrary)().catch((err) => { app.innerHTML = `<div class="error">${esc(err.message)}</div>`; });
 }
@@ -424,7 +432,17 @@ const LESSON_TABS = [["overview", "Overview", "Analyze"], ["chapters", "Chapters
   ["quiz", "Quiz", "Practice & Review"], ["adaptive", "Adaptive", "Practice & Review"], ["cards", "Flashcards", "Practice & Review"], ["explain", "Explain it back", "Practice & Review"],
   ["report", "Report & export", "Reports & Notes"], ["share", "Share", "Share"]];
 const ACCESS_LABEL = { owner: "Owner", edit: "Can edit", reshare: "Can reshare", view: "View only" };
-const canDo = (L, need) => ({ view: 1, reshare: 2, edit: 3, owner: 4 })[L.access] >= ({ view: 1, reshare: 2, edit: 3, owner: 4 })[need];
+const PERM_LABEL = { view: "View", interact: "Interact", copy: "Copy", download: "Download", reshare: "Reshare", edit: "Edit" };
+const ITEM_LABEL = { lecture: "Lecture", summary: "Summaries", notes: "Notes", report: "Report", flashcards: "Flashcards", quiz: "Quiz", graph: "Knowledge graph" };
+const can = (L, perm) => L.access === "owner" || (L.perms || []).includes(perm);
+const has = (L, item) => L.access === "owner" || (L.items || []).includes(item);
+// What each tab needs: an item that's shared, and for practice, the interact permission.
+const TAB_NEEDS = { overview: [], chapters: ["summary"], structure: ["lecture"], notes: ["notes"], glossary: ["summary"], graph: ["graph"],
+  chat: ["lecture", "interact"], quiz: ["quiz", "interact"], adaptive: ["quiz", "interact"], cards: ["flashcards", "interact"],
+  explain: ["summary", "interact"], report: ["report"], share: ["reshare"] };
+const tabAllowed = (L, tab) => (TAB_NEEDS[tab] || []).every((n) => (PERM_LABEL[n] ? can(L, n) : has(L, n)));
+const shareSummary = (g) => `${g.items.length === Object.keys(ITEM_LABEL).length ? "Everything" : g.items.map((i) => ITEM_LABEL[i]).join(", ")}
+  · ${g.perms.map((p) => PERM_LABEL[p]).join(", ")}`;
 
 async function renderLesson(id, tab) {
   const fresh = state.lesson?.id !== id || !$("#lesson-panel");
@@ -446,6 +464,7 @@ async function renderLesson(id, tab) {
     return;
   }
   drawTab(tab);
+  if (state.pendingJump) { jumpTo(state.pendingJump); state.pendingJump = null; }
 }
 
 function drawLessonShell() {
@@ -456,17 +475,20 @@ function drawLessonShell() {
     <div class="row spread" style="margin-bottom:14px">
       <div><a href="#/library" class="small">← Library</a>
         <h1 style="margin:4px 0">${esc(L.title)}</h1>
-        <div class="row small muted">${SOURCE_ICON[L.source_type] || ""} ${esc(L.source_type)}${L.mine ? "" : ` · shared by ${esc(L.owner)} · <span class="chip">${ACCESS_LABEL[L.access]}</span>`}
+        <div class="row small muted">${SOURCE_ICON[L.source_type] || ""} ${esc(L.source_type)}${L.mine ? "" : ` · shared by ${esc(L.owner)} ·
+          <span class="chip" title="${esc(shareSummary(L))}">${ACCESS_LABEL[L.access]}</span>`}
           ${ready ? ` · ${esc(a.difficulty)} · ~${a.study_minutes} min ${engineBadge(L.engine)}` : ""}</div></div>
       <div class="row">
-        ${ready ? `<a class="btn" href="/api/lessons/${L.id}/report.pdf">⬇ PDF report</a>` : ""}
-        ${canDo(L, "edit") ? `<button id="rename">✎ Rename</button><button id="regen" title="Run extraction and analysis again">↻ Regenerate</button>` : ""}
+        ${ready && can(L, "download") && has(L, "report") ? `<a class="btn" href="/api/lessons/${L.id}/report.pdf">⬇ PDF report</a>` : ""}
+        ${ready && !L.mine && can(L, "copy") ? `<button id="copy" title="Copy what's shared with you into your own library">⧉ Copy to my library</button>` : ""}
+        ${can(L, "edit") ? `<button id="rename">✎ Rename</button><button id="regen" title="Run extraction and analysis again">↻ Regenerate</button>` : ""}
         ${L.access === "owner" ? `<button class="danger" id="del">Delete</button>` : ""}
       </div>
     </div>
     ${ready ? `<div class="lesson-layout">
-        <div class="card" id="source-card">${playerHtml(L)}${sourceDetails(L)}<div class="transcript" id="transcript">${transcriptHtml(L)}</div></div>
-        <div class="card"><div class="tabs">${LESSON_TABS.map(([k, label]) => `<a href="#/lesson/${L.id}/${k}" data-tab="${k}">${label}</a>`).join("")}</div>
+        <div class="card" id="source-card">${has(L, "lecture") ? `${playerHtml(L)}${sourceDetails(L)}<div class="transcript" id="transcript">${transcriptHtml(L)}</div>`
+          : `<div class="empty">The ${L.source_type === "pdf" ? "document" : "lecture"} itself isn't shared with you — only ${esc((L.items || []).map((i) => ITEM_LABEL[i]).join(", "))}.</div>`}</div>
+        <div class="card"><div class="tabs">${LESSON_TABS.filter(([k]) => tabAllowed(L, k)).map(([k, label]) => `<a href="#/lesson/${L.id}/${k}" data-tab="${k}">${label}</a>`).join("")}</div>
           <div id="lesson-panel"></div></div>
       </div>`
     : `<div class="card"><div id="lesson-panel">${L.status === "failed"
@@ -478,6 +500,10 @@ function drawLessonShell() {
   $("#regen")?.addEventListener("click", async () => {
     await api(`/api/lessons/${L.id}/regenerate`, { method: "POST" });
     toast("Regenerating…"); state.lesson = null; route();
+  });
+  $("#copy")?.addEventListener("click", async () => {
+    try { const r = await api(`/api/lessons/${L.id}/copy`, { method: "POST" }); toast("Copied to your library"); location.hash = `#/lesson/${r.id}`; }
+    catch (err) { toast(err.message); }
   });
   $("#rename")?.addEventListener("click", async () => {
     const title = prompt("New title", L.title);
@@ -647,7 +673,7 @@ async function tabStructure(panel, L) {
 
 function drawTab(tab) {
   const L = state.lesson;
-  const entry = LESSON_TABS.find(([k]) => k === tab) || LESSON_TABS[0];
+  const entry = LESSON_TABS.find(([k]) => k === tab && tabAllowed(L, k)) || LESSON_TABS[0];
   $("#lesson-flow").innerHTML = flow(entry[2]);
   $$(".tabs a[data-tab]").forEach((a) => a.classList.toggle("active", a.dataset.tab === entry[0]));
   const panel = $("#lesson-panel");
@@ -667,11 +693,11 @@ function tabOverview(panel, L) {
       <div><span class="small muted">Your mastery</span><b>${overall ?? "–"}${overall != null ? "%" : ""}</b></div>
     </div>
     ${a.executive_summary ? `<div class="brief"><span class="small muted">In brief</span><p>${text(a.executive_summary)}</p></div>` : ""}
-    <h3>Summary</h3><p>${text(a.summary)}</p>
+    ${has(L, "summary") ? `<h3>Summary</h3><p>${text(a.summary)}</p>` : `<p class="muted">The summaries aren't shared with you; see the tabs for what is.</p>`}
     ${a.detailed_summary?.length ? `<details class="detailed"><summary><b>Detailed summary</b> <span class="small muted">· ${a.detailed_summary.length} concepts explained</span></summary>
       ${a.detailed_summary.map((d) => `<p><b>${esc(d.concept)}.</b> ${text(d.text)}</p>`).join("")}</details>` : ""}
     <p class="small muted">${esc(a.difficulty_reason)}</p>
-    <h3>Topics</h3><div style="margin-bottom:14px">${a.topics.map((t) => `<span class="chip accent">${esc(t)}</span>`).join("")}</div>
+    <h3>Topics</h3><div style="margin-bottom:14px">${(a.topics || []).map((t) => `<span class="chip accent">${esc(t)}</span>`).join("")}</div>
     ${a.prerequisites?.length ? `<h3>Before you start</h3><ul>${a.prerequisites.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
     <h3>Key concepts</h3>
     <div class="stack" style="margin-bottom:16px">${a.concepts.map((c) => `
@@ -679,7 +705,7 @@ function tabOverview(panel, L) {
         <span class="dots" title="Importance ${c.importance}/5">${"●".repeat(c.importance)}${"○".repeat(Math.max(0, 5 - c.importance))}</span></div>
         <div class="small">${text(c.definition)} ${text(c.loc || "")}</div>
         <div style="margin-top:6px">${meter(mastery[c.term.toLowerCase()])}</div></div>`).join("")}</div>
-    <h3>Key points</h3><ul>${a.key_takeaways.map((t) => `<li>${text(t)}</li>`).join("")}</ul>
+    ${a.key_takeaways?.length ? `<h3>Key points</h3><ul>${a.key_takeaways.map((t) => `<li>${text(t)}</li>`).join("")}</ul>` : ""}
     <p class="small muted">${a.sections.length} chapters · ${(a.glossary || []).length} glossary terms · ${(a.relations || []).length} concept links —
       see the Chapters, Glossary and Knowledge graph tabs.</p>`;
 }
@@ -838,11 +864,12 @@ async function tabReport(panel, L) {
   const hasTimes = L.segments.some((s) => s.start !== null && s.start !== undefined);
   panel.innerHTML = `
     <div class="row" style="margin-bottom:14px">
+      ${!can(L, "download") ? `<span class="small muted">Downloads aren't part of what's shared with you.</span>` : `
       <a class="btn primary" href="/api/lessons/${L.id}/report.pdf">⬇ Lecture report (PDF)</a>
-      <a class="btn" href="/api/lessons/${L.id}/flashcards.apkg" title="Import into Anki: File → Import">⬇ Anki deck (${L.flashcard_count} cards)</a>
-      <a class="btn" href="/api/lessons/${L.id}/notes.md">⬇ Notes (.md)</a>
-      ${hasTimes ? `<a class="btn" href="/api/lessons/${L.id}/transcript.srt">⬇ Subtitles (.srt)</a>` : ""}
-      <a class="btn" href="/api/lessons/${L.id}/transcript.txt">⬇ Transcript (.txt)</a>
+      ${has(L, "flashcards") ? `<a class="btn" href="/api/lessons/${L.id}/flashcards.apkg" title="Import into Anki: File → Import">⬇ Anki deck (${L.flashcard_count} cards)</a>` : ""}
+      ${has(L, "notes") ? `<a class="btn" href="/api/lessons/${L.id}/notes.md">⬇ Notes (.md)</a>` : ""}
+      ${hasTimes && has(L, "lecture") ? `<a class="btn" href="/api/lessons/${L.id}/transcript.srt">⬇ Subtitles (.srt)</a>` : ""}
+      ${has(L, "lecture") ? `<a class="btn" href="/api/lessons/${L.id}/transcript.txt">⬇ Transcript (.txt)</a>` : ""}`}
     </div>
     <div class="kv" style="margin-bottom:14px">
       <div><span class="small muted">Length</span><b style="font-size:.95rem">${esc(r.meta.length)}</b></div>
@@ -865,7 +892,7 @@ async function tabReport(panel, L) {
 
 function tabNotes(panel, L) {
   panel.innerHTML = `<div class="row spread" style="margin-bottom:8px"><span class="muted small">Generated report &amp; study notes — timestamps are clickable.</span>
-    <a class="btn" href="/api/lessons/${L.id}/notes.md">⬇ Download</a></div><div class="md">${md(L.notes_md)}</div>`;
+    ${can(L, "download") ? `<a class="btn" href="/api/lessons/${L.id}/notes.md">⬇ Download</a>` : ""}</div><div class="md">${md(L.notes_md)}</div>`;
 }
 
 async function tabChat(panel, L) {
@@ -1065,49 +1092,56 @@ function tabExplain(panel, L) {
   };
 }
 
+function checkboxes(name, labels, help, allowed, checked, locked = []) {
+  return Object.keys(labels).filter((k) => allowed.includes(k)).map((k) => `<label class="check" title="${esc(help[k] || "")}">
+    <input type="checkbox" name="${name}" value="${k}" ${checked.includes(k) ? "checked" : ""} ${locked.includes(k) ? "disabled" : ""}> ${labels[k]}</label>`).join("");
+}
+
+const picked = (root, name) => $$(`input[name="${name}"]`, root).filter((i) => i.checked || i.disabled).map((i) => i.value);
+
 async function tabShare(panel, L) {
-  if (!canDo(L, "reshare")) {
-    panel.innerHTML = `<div class="empty">You have <b>view-only</b> access to this lesson, so you can't share it on. Ask ${esc(L.owner)} for reshare access.</div>`;
-    return;
-  }
   const [groups, conns, access] = await Promise.all([api("/api/groups"), api("/api/connections"), api(`/api/lessons/${L.id}/access`)]);
   const joined = groups.filter((g) => g.joined), friends = conns.connected;
-  const maxLevel = L.access === "owner" ? 3 : { view: 1, reshare: 2, edit: 3 }[L.access];
-  const levels = [["view", "View — study only"], ["reshare", "Reshare — study and share on"], ["edit", "Edit — also rename & regenerate"]]
-    .filter((_, i) => i < maxLevel);
-  panel.innerHTML = `<p class="muted small">Share this lesson — notes, quiz, flashcards and chat — with a study group or a connection.
-      Each person's progress stays their own.</p>
+  const yours = { perms: access.your_perms, items: access.your_items };
+  panel.innerHTML = `<p class="muted small">Share this lesson with a study group or a connection, and choose what they get and what they may do.
+      Each person's progress stays their own.${L.mine ? "" : " You can pass on at most what you were given."}</p>
     <form id="share-form" class="stack">
-      <div class="row">
-        <div style="flex:2;min-width:200px"><label for="target">Share with</label><select id="target" name="target" required>
-          ${joined.length ? `<optgroup label="Study groups">${joined.map((g) => `<option value="g${g.id}">👥 ${esc(g.name)}</option>`).join("")}</optgroup>` : ""}
-          ${friends.length ? `<optgroup label="Connections">${friends.map((p) => `<option value="u${p.id}">👤 ${esc(p.display_name)} (@${esc(p.username)})</option>`).join("")}</optgroup>` : ""}
-        </select></div>
-        <div style="flex:1;min-width:180px"><label for="perm">Permission</label><select id="perm" name="permission">
-          ${levels.map(([k, label]) => `<option value="${k}">${label}</option>`).join("")}</select></div>
-      </div>
+      <div><label for="target">Share with</label><select id="target" name="target" required>
+        ${joined.length ? `<optgroup label="Study groups">${joined.map((g) => `<option value="g${g.id}">👥 ${esc(g.name)}</option>`).join("")}</optgroup>` : ""}
+        ${friends.length ? `<optgroup label="Connections">${friends.map((p) => `<option value="u${p.id}">👤 ${esc(p.display_name)} (@${esc(p.username)})</option>`).join("")}</optgroup>` : ""}
+      </select></div>
+      <fieldset><legend>What they get</legend><div class="checks">${checkboxes("item", ITEM_LABEL, access.items, yours.items, yours.items)}</div></fieldset>
+      <fieldset><legend>What they may do</legend><div class="checks">${checkboxes("perm", PERM_LABEL, access.perms, yours.perms,
+        ["view", "interact"].filter((k) => yours.perms.includes(k)), ["view"])}</div></fieldset>
       <div><label for="note">Note (optional)</label><input id="note" name="note" maxlength="300" placeholder="e.g. Great for revising chapter 3"></div>
       <button class="primary" ${joined.length || friends.length ? "" : "disabled"}>Share</button>
       ${joined.length || friends.length ? "" : `<p class="small muted">Join a study group or connect with someone in <a href="#/community">Community</a> first.</p>`}
     </form>
-    <h3 style="margin-top:20px">${L.access === "owner" ? "Who has access" : "People you've shared with"}</h3>
-    <div id="access-list">${access.grants.length ? access.grants.map((g) => `<div class="list-row">
+    <h3 style="margin-top:20px">${L.mine ? "Who has access" : "People you've shared with"}</h3>
+    <div id="access-list">${access.grants.length ? access.grants.map((g) => `<div class="list-row share-row">
         <div>${g.group_id ? `👥 <b>${esc(g.group_name)}</b> <span class="small muted">group</span>` : `👤 <b>${esc(g.user_name)}</b> <span class="small muted">@${esc(g.username)}</span>`}
-          <div class="small muted">shared by ${esc(g.granted_by)}${g.note ? ` — “${esc(g.note)}”` : ""}</div></div>
-        <div class="row">${L.access === "owner"
-          ? `<select data-share="${g.id}" aria-label="Permission">${["view", "reshare", "edit"].map((k) => `<option value="${k}" ${k === g.permission ? "selected" : ""}>${ACCESS_LABEL[k]}</option>`).join("")}</select>`
-          : `<span class="chip">${ACCESS_LABEL[g.permission]}</span>`}
-          <button class="danger small" data-revoke="${g.id}">Revoke</button></div></div>`).join("")
+          <div class="small">${esc(shareSummary(g))}</div>
+          <div class="small muted">shared by ${esc(g.granted_by)}${g.note ? ` — “${esc(g.note)}”` : ""}</div>
+          ${L.mine ? `<details class="small"><summary>Change</summary><form class="stack" data-share="${g.id}">
+            <div class="checks">${checkboxes("item", ITEM_LABEL, access.items, Object.keys(ITEM_LABEL), g.items)}</div>
+            <div class="checks">${checkboxes("perm", PERM_LABEL, access.perms, Object.keys(PERM_LABEL), g.perms, ["view"])}</div>
+            <button class="small-btn primary">Save</button></form></details>` : ""}</div>
+        <button class="danger small" data-revoke="${g.id}">Revoke</button></div>`).join("")
       : `<p class="muted small">Not shared with anyone yet.</p>`}</div>`;
   $("#share-form").onsubmit = async (e) => {
     e.preventDefault();
-    const t = e.target.target.value, body = { note: e.target.note.value, permission: e.target.permission.value };
+    const t = e.target.target.value, body = { note: e.target.note.value, perms: picked(e.target, "perm"), items: picked(e.target, "item") };
+    if (!body.items.length) return toast("Choose at least one thing to share");
     body[t[0] === "g" ? "group_id" : "user_id"] = +t.slice(1);
     try { await api(`/api/lessons/${L.id}/share`, { json: body }); toast("Shared!"); tabShare(panel, L); }
     catch (err) { toast(err.message); }
   };
-  $$("[data-share]", panel).forEach((sel) => sel.onchange = async () => {
-    await api(`/api/shares/${sel.dataset.share}`, { method: "PUT", json: { permission: sel.value } }); toast("Permission updated");
+  $$("form[data-share]", panel).forEach((f) => f.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api(`/api/shares/${f.dataset.share}`, { method: "PUT", json: { perms: picked(f, "perm"), items: picked(f, "item") } });
+      toast("Share updated"); tabShare(panel, L);
+    } catch (err) { toast(err.message); }
   });
   $$("[data-revoke]", panel).forEach((b) => b.onclick = async () => {
     await api(`/api/shares/${b.dataset.revoke}`, { method: "DELETE" }); toast("Access revoked"); tabShare(panel, L);
@@ -1232,12 +1266,15 @@ function personButton(p) {
   return { none: `<button class="primary" data-connect="${p.id}">Connect</button>`,
     outgoing: `<button data-cancel="${p.id}" title="Cancel request">Requested ✕</button>`,
     incoming: `<button class="primary" data-connect="${p.id}">Accept request</button>`,
-    connected: `<a class="btn" href="#/messages/${p.id}">💬 Message</a>` }[p.status];
+    connected: `<a class="btn" href="#/messages/${p.id}">💬 Message</a>`,
+    rejected: `<span class="chip" title="They declined your request. They can still connect with you.">Declined</span>`,
+    blocked: `<button data-unblock="${p.id}">Unblock</button>` }[p.status] || "";
 }
 
 function personRow(p) {
   return `<div class="list-row"><div class="person">${avatar(p.display_name)}<div>
-      <b>${esc(p.display_name)}</b> <span class="muted small">@${esc(p.username)} · ${p.lessons} lesson${p.lessons === 1 ? "" : "s"}</span>
+      <a href="#/person/${p.id}"><b>${esc(p.display_name)}</b></a> <span class="muted small">@${esc(p.username)} · ${p.lessons} lesson${p.lessons === 1 ? "" : "s"}</span>
+      ${p.course || p.institution ? `<div class="small muted">${esc([p.course, p.institution].filter(Boolean).join(" · "))}</div>` : ""}
       ${p.bio ? `<div class="small">${esc(p.bio)}</div>` : ""}
       <div>${p.shared_topics.length ? p.shared_topics.map((t) => `<span class="chip accent">${esc(t)}</span>`).join("") : `<span class="small muted">No shared topics yet</span>`}</div></div></div>
     <div style="text-align:right;min-width:120px"><div class="small muted">${p.match}% match</div>${personButton(p)}</div></div>`;
@@ -1249,6 +1286,35 @@ function wirePeople(root, refresh) {
     toast(r.status === "connected" ? "You're connected" : "Request sent"); refresh(); pollBadges();
   });
   $$("[data-cancel]", root).forEach((b) => b.onclick = async () => { await api(`/api/people/${b.dataset.cancel}/connect`, { method: "DELETE" }); refresh(); });
+  $$("[data-unblock]", root).forEach((b) => b.onclick = async () => { await api(`/api/people/${b.dataset.unblock}/block`, { method: "DELETE" }); toast("Unblocked"); refresh(); });
+  $$("[data-block]", root).forEach((b) => b.onclick = async () => {
+    if (!confirm("Block this person? They won't be able to find you, connect, message you or share with you, and your connection ends.")) return;
+    await api(`/api/people/${b.dataset.block}/block`, { method: "POST" }); toast("Blocked"); refresh();
+  });
+}
+
+async function renderPerson(id) {
+  const p = await api(`/api/people/${id}`);
+  const status = { none: "Not connected", outgoing: "Request sent", incoming: "Wants to connect with you", connected: "Connected",
+    rejected: "Declined your request", blocked: "Blocked by you" }[p.status];
+  app.innerHTML = `${flow("Connect", "Share", "Collaborate")}
+    <div class="card" style="max-width:640px"><a href="#/community" class="small">← Community</a>
+      <div class="person" style="margin:10px 0">${avatar(p.display_name)}<div><h2 style="margin:0">${esc(p.display_name)}</h2>
+        <span class="muted small">@${esc(p.username)} · ${status}${p.mutual_connections ? ` · ${p.mutual_connections} mutual connection${p.mutual_connections === 1 ? "" : "s"}` : ""}</span></div></div>
+      ${p.profile_hidden ? `<p class="muted small">${esc(p.display_name)} shows their profile to connections only.</p>` : `
+        <div class="kv" style="margin-bottom:12px">
+          ${p.institution ? `<div><span class="small muted">Institution</span><b style="font-size:.95rem">${esc(p.institution)}</b></div>` : ""}
+          ${p.course ? `<div><span class="small muted">Course</span><b style="font-size:.95rem">${esc(p.course)}</b></div>` : ""}
+          <div><span class="small muted">Lessons</span><b>${p.lessons}</b></div>
+          <div><span class="small muted">Topic match</span><b>${p.match}%</b></div></div>
+        ${p.bio ? `<p>${esc(p.bio)}</p>` : ""}
+        ${p.interests?.length ? `<h4>Interests</h4><div>${p.interests.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : ""}`}
+      ${p.shared_topics.length ? `<h4>Topics you both study</h4><div>${p.shared_topics.map((t) => `<span class="chip accent">${esc(t)}</span>`).join("")}</div>` : ""}
+      <div class="row" id="person-actions" style="margin-top:16px">${personButton(p)}
+        ${p.status === "connected" ? `<button data-cancel="${p.id}">Remove connection</button>` : ""}
+        ${p.status !== "blocked" ? `<button class="danger" data-block="${p.id}">Block</button>` : ""}</div>
+    </div>`;
+  wirePeople($("#person-actions"), () => renderPerson(id));
 }
 
 async function renderCommunity() {
@@ -1262,11 +1328,14 @@ async function renderCommunity() {
     </div>
     ${conns.incoming.length ? `<div class="card" style="margin-bottom:16px"><h3>Connection requests</h3>${conns.incoming.map((r) => `<div class="list-row">
         <div class="person">${avatar(r.display_name)}<div><b>${esc(r.display_name)}</b> <span class="small muted">@${esc(r.username)} wants to connect</span></div></div>
-        <div class="row"><button class="primary" data-accept="${r.request_id}">Accept</button><button data-decline="${r.request_id}">Decline</button></div></div>`).join("")}</div>` : ""}
+        <div class="row"><button class="primary" data-accept="${r.request_id}">Accept</button><button data-decline="${r.request_id}">Reject</button>
+          <button class="danger" data-block="${r.id}">Block</button></div></div>`).join("")}</div>` : ""}
     <div class="two">
       <div class="card"><h2>People</h2><p class="muted small">Suggested learners, ranked by how much their study topics overlap with yours.
           ${conns.connected.length ? `You have ${conns.connected.length} connection${conns.connected.length === 1 ? "" : "s"}.` : ""}</p>
-        <div id="people">${people.length ? people.map(personRow).join("") : `<div class="empty">No other learners yet. Ask a classmate to create an account.</div>`}</div></div>
+        <div id="people">${people.length ? people.map(personRow).join("") : `<div class="empty">No other learners yet. Ask a classmate to create an account.</div>`}</div>
+        ${conns.blocked.length ? `<details style="margin-top:12px"><summary class="small">Blocked (${conns.blocked.length})</summary><div id="blocked">${conns.blocked.map((b) => `<div class="list-row">
+          <div><b>${esc(b.display_name)}</b> <span class="small muted">@${esc(b.username)}</span></div><button data-unblock="${b.id}">Unblock</button></div>`).join("")}</div></details>` : ""}</div>
       <div class="card"><h2>Study groups</h2>
         <form id="group-form" class="stack" style="margin-bottom:14px">
           <div class="row"><input name="name" placeholder="New group name, e.g. ML Revision Squad" required minlength="2" style="flex:1"><button class="primary">Create</button></div>
@@ -1277,9 +1346,9 @@ async function renderCommunity() {
             ${g.joined ? `<a class="btn primary" href="#/group/${g.id}">Open</a>` : `<button data-join="${g.id}">Join</button>`}</div>`).join("")
           : `<div class="empty">No groups yet — create the first one.</div>`}</div></div>
     </div>`;
-  wirePeople($("#people"), renderCommunity);
+  wirePeople(app, renderCommunity);
   $$("[data-accept]").forEach((b) => b.onclick = async () => { await api(`/api/connections/${b.dataset.accept}/accept`, { method: "POST" }); toast("Connected"); pollBadges(); renderCommunity(); });
-  $$("[data-decline]").forEach((b) => b.onclick = async () => { await api(`/api/connections/${b.dataset.decline}/decline`, { method: "POST" }); pollBadges(); renderCommunity(); });
+  $$("[data-decline]").forEach((b) => b.onclick = async () => { await api(`/api/connections/${b.dataset.decline}/reject`, { method: "POST" }); pollBadges(); renderCommunity(); });
   $("#find-form").onsubmit = async (e) => {
     e.preventDefault();
     const box = $("#find-results");
@@ -1320,7 +1389,13 @@ async function renderMessages(peerId) {
   const first = await api(`/api/messages/${peerId}`);
   pane.innerHTML = `<h3>💬 ${esc(first.peer.display_name)} <span class="small muted">@${esc(first.peer.username)}</span></h3>
     <div class="log" id="dm-log"></div>
-    ${first.can_send ? `<form id="dm-form"><input name="m" placeholder="Write a private message…" autocomplete="off" required><button class="primary">Send</button></form>`
+    ${first.can_send ? `<div id="ref-picker" class="ref-picker" hidden>
+        <select name="lesson" aria-label="Lesson"><option value="">Choose a lesson…</option></select>
+        <input name="loc" placeholder="18:42 or p. 14" maxlength="20" aria-label="Time or page" style="width:120px">
+        <select name="concept" aria-label="Concept"><option value="">Any concept</option></select>
+        <span class="small muted" id="ref-preview"></span><button type="button" id="ref-clear" class="small-btn">✕</button></div>
+      <form id="dm-form"><button type="button" id="ref-toggle" title="Attach a lesson reference">📎</button>
+        <input name="m" placeholder="Write a private message…" autocomplete="off"><button class="primary">Send</button></form>`
       : `<p class="small muted">You're no longer connected with ${esc(first.peer.display_name)}, so you can't send new messages.</p>`}`;
   const log = $("#dm-log");
   let last = 0;
@@ -1329,7 +1404,7 @@ async function renderMessages(peerId) {
       last = m.id;
       const div = document.createElement("div");
       div.className = `msg ${m.sender_id === state.me.id ? "mine" : ""}`;
-      div.innerHTML = `<div class="who">${new Date(m.created_at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</div>${text(m.body)}`;
+      div.innerHTML = `<div class="who">${new Date(m.created_at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</div>${text(m.body)}${refCard(m.ref)}`;
       log.appendChild(div);
     }
     if (msgs.length) log.scrollTop = log.scrollHeight;
@@ -1341,16 +1416,57 @@ async function renderMessages(peerId) {
   const fetchNew = async () => { const r = await api(`/api/messages/${peerId}?after=${last}`); if (r.messages.length && !last) log.innerHTML = ""; add(r.messages); };
   onLive((e) => e.type === "dm" && e.from === peerId && fetchNew());
   every(30000, fetchNew);
+  const picker = $("#ref-picker");
+  const refOf = () => picker && !picker.hidden && picker.lesson.value
+    ? { lesson_id: +picker.lesson.value, loc: picker.loc.value.trim(), concept: picker.concept.value } : null;
+  const preview = async () => {
+    const ref = refOf(); const box = $("#ref-preview");
+    if (!ref) { box.textContent = ""; return; }
+    const q = new URLSearchParams({ lesson_id: ref.lesson_id, loc: ref.loc, concept: ref.concept, text: $("#dm-form").m.value });
+    try { const r = await api(`/api/messages/reference?${q}`); box.innerHTML = `📎 ${esc(r.title)}${r.concept ? ` · ${esc(r.concept)}` : ""}${r.loc ? ` · ${esc(r.loc)}` : ""}`; }
+    catch (err) { box.textContent = err.message; }
+  };
+  if (picker) {
+    for (const el of ["lesson", "loc", "concept"]) picker[el] = $(`[name=${el}]`, picker);
+    $("#ref-toggle").onclick = async () => {
+      picker.hidden = !picker.hidden;
+      if (!picker.hidden && picker.lesson.options.length === 1) {
+        const lessons = (await api("/api/lessons")).filter((l) => l.status === "ready");
+        picker.lesson.insertAdjacentHTML("beforeend", lessons.map((l) => `<option value="${l.id}">${esc(l.title)}</option>`).join(""));
+      }
+    };
+    picker.lesson.onchange = async () => {
+      picker.concept.innerHTML = `<option value="">Any concept</option>`;
+      if (picker.lesson.value) {
+        const L = await api(`/api/lessons/${picker.lesson.value}`);
+        picker.concept.insertAdjacentHTML("beforeend", (L.analysis.concepts || []).map((c, i) => `<option value="${esc(c.term)}">${i + 1}. ${esc(c.term)}</option>`).join(""));
+      }
+      preview();
+    };
+    picker.loc.onchange = preview; picker.concept.onchange = preview;
+    $("#ref-clear").onclick = () => { picker.hidden = true; picker.lesson.value = ""; preview(); };
+  }
   $("#dm-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const content = e.target.m.value.trim(); if (!content) return;
-    e.target.reset();
+    const content = e.target.m.value.trim(), ref = refOf(); if (!content && !ref) return;
     try {
-      await api(`/api/messages/${peerId}`, { json: { content } });
+      await api(`/api/messages/${peerId}`, { json: { content, ref } });
+      e.target.reset(); if (picker) { picker.hidden = true; picker.lesson.value = ""; $("#ref-preview").textContent = ""; }
       if (!last) log.innerHTML = "";
       add((await api(`/api/messages/${peerId}?after=${last}`)).messages);
     } catch (err) { toast(err.message); }
   });
+}
+
+function refCard(ref) {
+  if (!ref) return "";
+  const bare = (ref.loc || "").replace(/^\[|\]$/g, "");
+  const where = bare ? `${ref.kind === "page" ? "Page" : "Timestamp"}: ${esc(bare)}` : "";
+  const jump = ref.kind === "timestamp" ? `data-jump-t="${parseTime(bare)}"` : ref.kind === "page" ? `data-jump-page="${esc(bare.replace(/\D/g, ""))}"` : "";
+  return `<div class="ref-card"><div>📎 <b>Lecture:</b> ${esc(ref.title)}</div>${where ? `<div>${where}</div>` : ""}
+    ${ref.concept ? `<div>Concept: ${esc(ref.concept)}</div>` : ""}
+    ${ref.available ? `<a class="small" href="#/lesson/${ref.lesson_id}" ${jump}>Open in the lesson →</a>`
+      : `<div class="small muted">Not shared with you — ask for it to be shared to open it.</div>`}</div>`;
 }
 
 async function renderGroup(id) {
@@ -1555,11 +1671,20 @@ async function renderProfile() {
   app.innerHTML = `<div class="card" style="max-width:520px"><h2>Your profile</h2>
     <form id="profile-form" class="stack">
       <div><label for="dn">Display name</label><input id="dn" name="display_name" value="${esc(state.me.display_name)}" required></div>
+      <div class="small muted">Username <b>@${esc(state.me.username)}</b> · unique, and how people find you</div>
       <div><label for="bio">About you</label><textarea id="bio" name="bio" maxlength="300" placeholder="What are you studying? What would you like help with?">${esc(state.me.bio)}</textarea></div>
+      <div class="row"><div style="flex:1;min-width:180px"><label for="inst">Institution</label><input id="inst" name="institution" maxlength="120" value="${esc(state.me.institution)}"></div>
+        <div style="flex:1;min-width:180px"><label for="course">Course</label><input id="course" name="course" maxlength="120" value="${esc(state.me.course)}" placeholder="e.g. MSc IT"></div></div>
+      <div><label for="interests">Interests</label><input id="interests" name="interests" value="${esc((state.me.interests || []).join(", "))}" placeholder="Comma-separated, e.g. networking, machine learning"></div>
+      <div><label for="vis">Who sees your profile</label><select id="vis" name="profile_visibility">
+        <option value="everyone" ${state.me.profile_visibility !== "connections" ? "selected" : ""}>Everyone signed in</option>
+        <option value="connections" ${state.me.profile_visibility === "connections" ? "selected" : ""}>Only my connections</option></select>
+        <div class="small muted">Your name and @username are always visible so people can find you.</div></div>
       <button class="primary">Save</button></form></div>`;
   $("#profile-form").onsubmit = async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
+    body.interests = body.interests.split(",").map((t) => t.trim()).filter(Boolean).slice(0, 12);
     await api("/api/me", { method: "PUT", json: body });
     Object.assign(state.me, body); $("#me-name").textContent = body.display_name; toast("Saved");
   };
