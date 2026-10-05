@@ -124,6 +124,7 @@ def reset_key_cache():
 def issue_access_token(user: dict, roles: list[str], session_id: str) -> str:
     now = int(time.time())
     claims = {"sub": str(user["id"]), "username": user["username"], "name": user["display_name"], "roles": roles,
+              "tenant": user.get("tenant_id") or 1,   # brief section 12: the organisation the account belongs to
               "sid": session_id, "iat": now, "exp": now + ACCESS_TTL, "iss": ISSUER, "aud": AUDIENCE}
     return jwt.encode(claims, private_key(), algorithm="RS256")
 

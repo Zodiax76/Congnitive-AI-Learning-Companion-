@@ -17,7 +17,7 @@ from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from companion import adaptive, ai, analytics, bloom, exports, graph as kg, ingest, learning, offline, practice, srs, youtube
-from platform_core import audit, auth, crypto, db, http, queue, storage
+from platform_core import audit, auth, config, crypto, db, http, privacy, queue, storage
 from platform_core.service import client_ip, create_app
 
 from . import pipeline, store
@@ -72,14 +72,24 @@ def engine(user: auth.User = Depends(auth.current_user)):
     return ai.status()
 
 
+@app.get("/api/system/privacy")
+def privacy_model(user: auth.User = Depends(auth.current_user)):
+    """Brief section 12, for every learner to read: the data classes, what is stored where and how it is
+    protected, and where each AI processing stage runs."""
+    stages = privacy.ai_locations()
+    return {"classes": privacy.CLASSES, "inventory": privacy.INVENTORY, "stores": privacy.STORES, "ai": stages,
+            "all_local": all(s["local"] for s in stages), "remote_ai_allowed": privacy.remote_allowed(),
+            "tls": config.tls_enabled()}
+
+
 # ================================================================ lessons
 
 def _new_lesson(owner: auth.User, title: str, source_type: str, source_ref: str, sha: str = "", meta: dict | None = None) -> int:
     with db.connect(DB) as conn:
         lesson_id = db.insert(conn, """INSERT INTO lessons (owner_id, title, source_type, source_ref, status, source_sha256,
-                                                          source_meta, created_at)
-                                       VALUES (?,?,?,?, 'queued', ?, ?, ?)""",
-                              owner.id, title[:200], source_type, source_ref, sha, json.dumps(meta or {}), db.now())
+                                                          source_meta, created_at, tenant_id)
+                                       VALUES (?,?,?,?, 'queued', ?, ?, ?, ?)""",
+                              owner.id, title[:200], source_type, source_ref, sha, json.dumps(meta or {}), db.now(), owner.tenant)
     queue.enqueue("lesson.ingest", {"lesson_id": lesson_id}, dedupe_key=f"ingest:{lesson_id}")
     return lesson_id
 
@@ -243,24 +253,36 @@ def lesson_passages(lesson_id: int, user: auth.User = Depends(auth.current_user)
     return {"indexed": bool(lesson["indexed_chunks"]), "passages": stored, "structure": db.loads(lesson["structure"], {})}
 
 
+LESSON_ROWS = ("DELETE FROM quiz_attempts WHERE question_id IN (SELECT id FROM quiz_questions WHERE lesson_id=?)",
+               "DELETE FROM quiz_questions WHERE lesson_id=?",
+               "DELETE FROM card_reviews WHERE card_id IN (SELECT id FROM flashcards WHERE lesson_id=?)",
+               "DELETE FROM flashcards WHERE lesson_id=?", "DELETE FROM explanations WHERE lesson_id=?",
+               "DELETE FROM review_log WHERE lesson_id=?", "DELETE FROM study_time WHERE lesson_id=?",
+               "DELETE FROM shares WHERE lesson_id=?", "DELETE FROM lessons WHERE id=?")
+
+
+def purge_lesson(conn, lesson_id: int) -> None:
+    """Every row of a lesson, everyone's progress on it included."""
+    for sql in LESSON_ROWS:
+        conn.execute(sql, (lesson_id,))
+
+
+def purge_lesson_elsewhere(lesson: dict) -> None:
+    """The lesson's file and what other services derived from it. A failure is logged, not fatal."""
+    if lesson["source_type"] not in ("youtube", "sample") and lesson["source_ref"]:
+        storage.store().delete(lesson["source_ref"])
+    http.notify("rag", f"/internal/index/{lesson['id']}/delete")
+    http.notify("chat", f"/internal/lessons/{lesson['id']}/delete")
+
+
 @app.delete("/api/lessons/{lesson_id}")
 def delete_lesson(lesson_id: int, request: Request, user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
         lesson = Access(conn).load(lesson_id, user.id)
         if not lesson["grant"].owner:
             raise HTTPException(403, "Only the owner can delete a lesson")
-        for sql in ("DELETE FROM quiz_attempts WHERE question_id IN (SELECT id FROM quiz_questions WHERE lesson_id=?)",
-                    "DELETE FROM quiz_questions WHERE lesson_id=?",
-                    "DELETE FROM card_reviews WHERE card_id IN (SELECT id FROM flashcards WHERE lesson_id=?)",
-                    "DELETE FROM flashcards WHERE lesson_id=?", "DELETE FROM explanations WHERE lesson_id=?",
-                    "DELETE FROM review_log WHERE lesson_id=?", "DELETE FROM study_time WHERE lesson_id=?",
-                    "DELETE FROM shares WHERE lesson_id=?", "DELETE FROM lessons WHERE id=?"):
-            conn.execute(sql, (lesson_id,))
-    if lesson["source_type"] not in ("youtube", "sample") and lesson["source_ref"]:
-        storage.store().delete(lesson["source_ref"])
-    # Other services hold derived data; they are told, and a failure is logged rather than blocking the delete.
-    http.notify("rag", f"/internal/index/{lesson_id}/delete")
-    http.notify("chat", f"/internal/lessons/{lesson_id}/delete")
+        purge_lesson(conn, lesson_id)
+    purge_lesson_elsewhere(lesson)
     record(request, "lesson.delete", user, target_type="lesson", target_id=lesson_id, details={"title": lesson["title"]})
     return {"ok": True}
 
@@ -776,13 +798,13 @@ def copy_lesson(lesson_id: int, request: Request, user: auth.User = Depends(auth
         analysis = shared_analysis(db.loads(lesson["analysis"], {}), g)
         new_id = db.insert(conn, """INSERT INTO lessons (owner_id, title, source_type, source_ref, status, status_detail, engine,
                                     segments, analysis, notes_md, provenance, source_sha256, indexed_chunks, source_meta, structure,
-                                    created_at) VALUES (?,?,?,?, 'ready', '', ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)""",
+                                    created_at, tenant_id) VALUES (?,?,?,?, 'ready', '', ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)""",
                            user.id, f"{lesson['title']} (copy)"[:200], source_type, source_ref, lesson["engine"],
                            store.seal(lesson["segments"] if "lecture" in g.items else "[]"), store.seal(json.dumps(analysis)),
                            store.seal(lesson["notes_md"] if "notes" in g.items else ""),
                            json.dumps({**db.loads(lesson["provenance"], {}), "copied_from": lesson_id}),
                            lesson["source_sha256"], lesson["source_meta"] if "lecture" in g.items else "{}",
-                           lesson["structure"], db.now())
+                           lesson["structure"], db.now(), user.tenant)
         if "quiz" in g.items:
             conn.execute("""INSERT INTO quiz_questions (lesson_id, concept, question, options, answer_index, explanation, bloom,
                             qtype, difficulty, answer_text, accept, chapter_id, loc)
@@ -1153,6 +1175,91 @@ def internal_reference(lesson_id: int, user_id: int, loc: str = "", concept: str
     loc = normal_loc(loc) or (found or {}).get("loc", "")
     return {"lesson_id": lesson_id, "title": lesson["title"], "loc": loc, "concept": found["term"] if found else "",
             "kind": "page" if loc.startswith("[p") else "timestamp" if loc else ""}
+
+
+# ---------------------------------------------------------------- a learner's own data (brief section 12)
+
+LEARNER_ROWS = {   # what a learner leaves on lessons that aren't theirs
+    "quiz_attempts": "user_id", "card_reviews": "user_id", "review_log": "user_id", "explanations": "user_id",
+    "study_time": "user_id",
+}
+
+
+@app.get("/internal/users/{user_id}/export", dependencies=[internal])
+def internal_export(user_id: int):
+    """Everything the learning service holds about one learner, readable (decrypted)."""
+    with db.connect(DB) as conn:
+        owned = db.all_(conn, "SELECT * FROM lessons WHERE owner_id=? ORDER BY id", user_id)
+        lessons = []
+        for l in owned:
+            lessons.append({
+                "id": l["id"], "title": l["title"], "source_type": l["source_type"], "status": l["status"],
+                "created_at": l["created_at"], "source": db.loads(l["source_meta"], {}),
+                "transcript": db.loads(l["segments"], []), "study_kit": db.loads(l["analysis"], {}), "notes_md": l["notes_md"],
+                "quiz": [{**q, "options": db.loads(q["options"], [])} for q in db.all_(
+                    conn, "SELECT concept, question, options, answer_index, explanation, bloom, qtype, difficulty, answer_text, loc "
+                          "FROM quiz_questions WHERE lesson_id=? ORDER BY id", l["id"])],
+                "flashcards": db.all_(conn, "SELECT concept, front, back, bloom, loc FROM flashcards WHERE lesson_id=? ORDER BY id", l["id"]),
+            })
+        attempts = db.all_(conn, """SELECT a.created_at, q.lesson_id, q.question, a.chosen, a.correct, a.response, a.score
+                                   FROM quiz_attempts a JOIN quiz_questions q ON q.id = a.question_id WHERE a.user_id=? ORDER BY a.id""",
+                           user_id)
+        for a in attempts:
+            a["response"] = crypto.decrypt_text(a["response"]) if a["response"] else ""
+        explanations = db.all_(conn, "SELECT lesson_id, concept, text, score, feedback, created_at FROM explanations WHERE user_id=? ORDER BY id",
+                               user_id)
+        for e in explanations:
+            e["text"] = store.explanation_text(e)
+        return {
+            "lessons": lessons,
+            "quiz_answers": attempts,
+            "flashcard_schedule": db.all_(conn, """SELECT f.lesson_id, f.front, r.ease, r.interval_days, r.due_at, r.reviewed_at, r.reviews,
+                                                  r.successes, r.failures FROM card_reviews r JOIN flashcards f ON f.id = r.card_id
+                                                  WHERE r.user_id=?""", user_id),
+            "flashcard_reviews": db.all_(conn, "SELECT lesson_id, card_id, grade, reviewed_at FROM review_log WHERE user_id=? ORDER BY id", user_id),
+            "explanations": explanations,
+            "study_time": db.all_(conn, "SELECT lesson_id, day, seconds FROM study_time WHERE user_id=? ORDER BY day", user_id),
+            "shares_made": db.all_(conn, "SELECT lesson_id, group_id, to_user_id, permission, perms, items, note, created_at FROM shares WHERE from_user_id=?",
+                                   user_id),
+            "shared_with_me": db.all_(conn, """SELECT s.lesson_id, l.title, s.from_user_id, s.permission, s.created_at FROM shares s
+                                              JOIN lessons l ON l.id = s.lesson_id WHERE s.to_user_id=?""", user_id),
+        }
+
+
+class ForgetIn(BaseModel):
+    group_ids: list[int] = Field(default_factory=list)     # groups the account owned, which go with it
+
+
+@app.post("/internal/users/{user_id}/delete", dependencies=[internal])
+def internal_forget(user_id: int, body: ForgetIn):
+    """Erase a learner: their lessons (with everyone's progress on them), their progress on other
+    lessons, and the shares they made, received, or that pointed at groups they owned."""
+    with db.connect(DB) as conn:
+        owned = db.all_(conn, "SELECT id, source_type, source_ref FROM lessons WHERE owner_id=?", user_id)
+        for l in owned:
+            purge_lesson(conn, l["id"])
+        counts = {table: conn.execute(f"DELETE FROM {table} WHERE {column}=?", (user_id,)).rowcount
+                  for table, column in LEARNER_ROWS.items()}
+        counts["shares"] = conn.execute("DELETE FROM shares WHERE from_user_id=? OR to_user_id=?", (user_id, user_id)).rowcount
+        if body.group_ids:
+            counts["shares"] += conn.execute(f"DELETE FROM shares WHERE group_id IN ({db.placeholders(body.group_ids)})",
+                                             body.group_ids).rowcount
+    for l in owned:
+        purge_lesson_elsewhere(l)
+    return {"lessons": len(owned), **counts}
+
+
+class MovedIn(BaseModel):
+    user_id: int
+    tenant_id: int
+
+
+@app.post("/internal/tenant-moved", dependencies=[internal])
+def internal_tenant_moved(body: MovedIn):
+    """An account moved organisation: its own lessons go with it."""
+    with db.connect(DB) as conn:
+        n = conn.execute("UPDATE lessons SET tenant_id=? WHERE owner_id=?", (body.tenant_id, body.user_id)).rowcount
+    return {"moved": n}
 
 
 class BlockIn(BaseModel):

@@ -144,7 +144,8 @@ MIGRATIONS = [("lessons", "source_meta", "TEXT NOT NULL DEFAULT '{}'"),   # Phas
               ("card_reviews", "failures", "INTEGER NOT NULL DEFAULT 0"),
               ("card_reviews", "first_reviewed_at", "REAL"),
               ("shares", "perms", "TEXT"),                                     # brief section 10
-              ("shares", "items", "TEXT")]
+              ("shares", "items", "TEXT"),
+              ("lessons", "tenant_id", "INTEGER NOT NULL DEFAULT 1")]                # brief section 12
 
 
 # Brief section 12: the lecture's own text and what was generated from it are encrypted at rest, like
@@ -264,6 +265,17 @@ class Access:
     def __init__(self, conn):
         self.conn = conn
         self._groups: dict[int, list[int]] = {}
+        self._tenants: dict[int, int | None] = {}
+
+    def tenant_of(self, user_id: int) -> int | None:
+        """The user's organisation, from the users service (cached for the request; None if it can't say)."""
+        if user_id not in self._tenants:
+            try:
+                rows = http.get_json("users", "/internal/users", params={"ids": str(user_id)})
+                self._tenants[user_id] = rows[0]["tenant_id"] if rows else None
+            except http.ServiceUnavailable:
+                self._tenants[user_id] = None     # fail closed: no shared access while users is down
+        return self._tenants[user_id]
 
     def groups_of(self, user_id: int) -> list[int]:
         if user_id not in self._groups:
@@ -277,6 +289,8 @@ class Access:
         if lesson["owner_id"] == user_id:
             return OWNER
         if user_id in _seen:  # A shared with B who shared back with A: a cycle creates no access
+            return None
+        if self.tenant_of(user_id) != lesson.get("tenant_id", 1):   # brief section 12: never across organisations
             return None
         groups = self.groups_of(user_id)
         rows = db.all_(self.conn, f"""SELECT permission, perms, items, from_user_id FROM shares WHERE lesson_id = ? AND
@@ -307,7 +321,7 @@ class Access:
                        user_id, user_id, *groups)
         out = set()
         for r in rows:
-            lesson = db.one(self.conn, "SELECT id, owner_id FROM lessons WHERE id=?", r["id"])
+            lesson = db.one(self.conn, "SELECT id, owner_id, tenant_id FROM lessons WHERE id=?", r["id"])
             g = self.grant(lesson, user_id) if lesson else None
             if g and (item is None or item in g.items) and (need is None or need in g.perms):
                 out.add(r["id"])

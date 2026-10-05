@@ -3,11 +3,14 @@
 Owns accounts, sessions, roles, connection requests and study groups. Issues the RS256 access
 tokens every other service verifies, and rotates refresh tokens with reuse detection.
 """
+import hashlib
 import json
 import logging
+import re
 import secrets
 
 from fastapi import Cookie, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from platform_core import audit, auth, config, db, http, security
@@ -81,10 +84,24 @@ CREATE TABLE IF NOT EXISTS user_blocks (
     blocked_id INTEGER NOT NULL REFERENCES users(id),
     created_at REAL NOT NULL,
     PRIMARY KEY (blocker_id, blocked_id)
+);
+CREATE TABLE IF NOT EXISTS tenants (     -- brief section 12: organisations, each with its own users, courses and content
+    id INTEGER PRIMARY KEY,
+    slug TEXT UNIQUE NOT NULL COLLATE NOCASE,
+    name TEXT NOT NULL,
+    code_hash TEXT,                       -- SHA-256 of the join code; NULL: nobody can join by code
+    created_at REAL NOT NULL
 );""", [("users", "institution", "TEXT NOT NULL DEFAULT ''"),          # brief section 10: the profile
         ("users", "course", "TEXT NOT NULL DEFAULT ''"),
         ("users", "interests", "TEXT NOT NULL DEFAULT '[]'"),
-        ("users", "profile_visibility", "TEXT NOT NULL DEFAULT 'everyone'")])   # everyone | connections
+        ("users", "profile_visibility", "TEXT NOT NULL DEFAULT 'everyone'"),   # everyone | connections
+        ("users", "tenant_id", "INTEGER NOT NULL DEFAULT 1"),                  # brief section 12
+        ("study_groups", "tenant_id", "INTEGER NOT NULL DEFAULT 1"),
+        ("study_groups", "kind", "TEXT NOT NULL DEFAULT 'group'")])            # group | course
+DEFAULT_TENANT = 1
+with db.connect(DB) as _conn:
+    _conn.execute("INSERT OR IGNORE INTO tenants (id, slug, name, created_at) VALUES (1, 'independent', 'Independent learners', ?)",
+                  (db.now(),))
 with db.connect(DB) as _conn:   # the brief's states are pending / accepted / rejected / blocked
     _conn.execute("UPDATE connection_requests SET status='rejected' WHERE status='declined'")
 security.private_key()  # create the token keys before anyone needs them
@@ -132,6 +149,11 @@ class Credentials(BaseModel):
     username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=8, max_length=128)
     display_name: str = Field(default="", max_length=60)
+    org_code: str = Field(default="", max_length=64)       # joins an organisation; empty: independent learner
+
+
+def code_hash(code: str) -> str:
+    return hashlib.sha256(code.strip().upper().encode()).hexdigest()
 
 
 class LoginIn(BaseModel):
@@ -163,15 +185,21 @@ def register(body: Credentials, request: Request, response: Response):
     with db.connect(DB, immediate=True) as conn:
         if db.one(conn, "SELECT id FROM users WHERE username = ?", body.username):
             raise HTTPException(409, "That username is taken")
+        tenant = DEFAULT_TENANT
+        if body.org_code.strip():
+            row = db.one(conn, "SELECT id FROM tenants WHERE code_hash=?", code_hash(body.org_code))
+            if not row:
+                raise HTTPException(400, "No organisation uses that code")
+            tenant = row["id"]
         first = db.one(conn, "SELECT COUNT(*) AS n FROM users")["n"] == 0
         # The first account on a new installation administers it.
         roles = ["admin"] if first else ["learner"]
-        uid = db.insert(conn, """INSERT INTO users (username, display_name, password_hash, roles, created_at)
-                                 VALUES (?,?,?,?,?)""", body.username, body.display_name.strip() or body.username,
-                        security.hash_password(body.password), json.dumps(roles), db.now())
+        uid = db.insert(conn, """INSERT INTO users (username, display_name, password_hash, roles, created_at, tenant_id)
+                                 VALUES (?,?,?,?,?,?)""", body.username, body.display_name.strip() or body.username,
+                        security.hash_password(body.password), json.dumps(roles), db.now(), tenant)
         user = db.one(conn, "SELECT * FROM users WHERE id=?", uid)
         result = _start_session(conn, user, request, response)
-    record(request, "user.register", user, target_type="user", target_id=uid, details={"roles": roles})
+    record(request, "user.register", user, target_type="user", target_id=uid, details={"roles": roles, "tenant": tenant})
     return result
 
 
@@ -246,10 +274,11 @@ def logout(request: Request, response: Response, cc_refresh: str | None = Cookie
 def me(user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
         row = db.one(conn, "SELECT * FROM users WHERE id=?", user.id)
+        tenant = db.one(conn, "SELECT id, slug, name FROM tenants WHERE id=?", row["tenant_id"]) if row else None
     if not row or row["disabled"]:
         raise HTTPException(401, "Please sign in")
     return {**public(row), "profile_visibility": row["profile_visibility"], "roles": roles_of(row),
-            "permissions": sorted(auth.permissions_for(roles_of(row)))}
+            "permissions": sorted(auth.permissions_for(roles_of(row))), "tenant": tenant}
 
 
 class Profile(BaseModel):
@@ -326,7 +355,7 @@ def _people(conn, me: int, rows: list[dict]) -> list[dict]:
 def person(peer_id: int, user: auth.User = Depends(auth.current_user)):
     """A person's profile, as this viewer may see it, with the connection state and what you have in common."""
     with db.connect(DB) as conn:
-        row = db.one(conn, "SELECT * FROM users WHERE id=? AND disabled=0", peer_id)
+        row = db.one(conn, "SELECT * FROM users WHERE id=? AND disabled=0 AND tenant_id=?", peer_id, user.tenant)
         if not row or peer_id in blocking_me(conn, user.id):
             raise HTTPException(404, "User not found")
         out = _people(conn, user.id, [row])[0]
@@ -346,7 +375,8 @@ def _connected_ids(conn, uid: int) -> set[int]:
 def people(user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
         hidden = blocking_me(conn, user.id) | blocked_by_me(conn, user.id)
-        rows = [r for r in db.all_(conn, "SELECT * FROM users WHERE id != ? AND disabled = 0", user.id) if r["id"] not in hidden]
+        rows = [r for r in db.all_(conn, "SELECT * FROM users WHERE id != ? AND disabled = 0 AND tenant_id = ?", user.id, user.tenant)
+                if r["id"] not in hidden]
         out = _people(conn, user.id, rows)
     return sorted(out, key=lambda p: (-p["match"], p["display_name"].lower()))
 
@@ -358,10 +388,10 @@ def search_users(q: str, user: auth.User = Depends(auth.current_user)):
         raise HTTPException(400, "Type at least 2 characters")
     like = "%" + term.replace("%", r"\%").replace("_", r"\_") + "%"
     with db.connect(DB) as conn:
-        rows = db.all_(conn, r"""SELECT * FROM users WHERE id != ? AND disabled = 0 AND
+        rows = db.all_(conn, r"""SELECT * FROM users WHERE id != ? AND disabled = 0 AND tenant_id = ? AND
                                 (username LIKE ? ESCAPE '\' OR display_name LIKE ? ESCAPE '\')
                                 ORDER BY username = ? COLLATE NOCASE DESC, username LIMIT 20""",
-                       user.id, like, like, term)
+                       user.id, user.tenant, like, like, term)
         hidden = blocking_me(conn, user.id)          # whoever blocked me can't be found by me
         return _people(conn, user.id, [r for r in rows if r["id"] not in hidden])
 
@@ -369,10 +399,85 @@ def search_users(q: str, user: auth.User = Depends(auth.current_user)):
 @app.get("/api/users/by-username/{username}")
 def user_by_username(username: str, user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
-        row = db.one(conn, "SELECT * FROM users WHERE username = ? AND disabled = 0", username.lstrip("@"))
+        row = db.one(conn, "SELECT * FROM users WHERE username = ? AND disabled = 0 AND tenant_id = ?", username.lstrip("@"), user.tenant)
         if not row or row["id"] in blocking_me(conn, user.id):
             raise HTTPException(404, f"No user called @{username.lstrip('@')}")
         return _people(conn, user.id, [row])[0]
+
+
+# ================================================================ your own data (brief section 12)
+
+@app.get("/api/me/export")
+def export_me(request: Request, user: auth.User = Depends(auth.current_user)):
+    """Everything the platform holds about you, from every service, as one JSON file."""
+    with db.connect(DB) as conn:
+        row = db.one(conn, "SELECT * FROM users WHERE id=?", user.id)
+        account = {**public(row), "profile_visibility": row["profile_visibility"], "roles": roles_of(row),
+                   "organisation": db.one(conn, "SELECT slug, name FROM tenants WHERE id=?", row["tenant_id"]),
+                   "created_at": row["created_at"], "last_login_at": row["last_login_at"]}
+        social = {
+            "sessions": db.all_(conn, "SELECT created_at, expires_at, revoked_at, ip, user_agent FROM sessions WHERE user_id=? ORDER BY created_at",
+                                user.id),
+            "connection_requests": db.all_(conn, """SELECT r.status, r.created_at, r.responded_at, r.requester_id = ? AS sent_by_me,
+                                                   u.username AS other FROM connection_requests r JOIN users u
+                                                   ON u.id = CASE WHEN r.requester_id = ? THEN r.addressee_id ELSE r.requester_id END
+                                                   WHERE r.requester_id = ? OR r.addressee_id = ?""", user.id, user.id, user.id, user.id),
+            "blocked": db.all_(conn, "SELECT u.username, b.created_at FROM user_blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id=?",
+                               user.id),
+            "groups": db.all_(conn, """SELECT g.name, g.kind, g.owner_id = ? AS owner, m.joined_at FROM group_members m
+                                      JOIN study_groups g ON g.id = m.group_id WHERE m.user_id=?""", user.id, user.id),
+        }
+    out = {"exported_at": db.now(), "account": account, **social}
+    for service in ("learning", "chat"):
+        try:
+            out[service] = http.get_json(service, f"/internal/users/{user.id}/export", timeout=60)
+        except Exception as exc:
+            raise HTTPException(503, f"The {service} service couldn't be reached; try again shortly") from exc
+    record(request, "user.export", user, target_type="user", target_id=user.id)
+    return JSONResponse(out, headers={"Content-Disposition": f'attachment; filename="companion-{user.username}.json"'})
+
+
+class ConfirmIn(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
+@app.delete("/api/me")
+def delete_me(body: ConfirmIn, request: Request, response: Response, user: auth.User = Depends(auth.current_user)):
+    """Delete your account and everything you own or wrote, in every service. The other services go
+    first: if one can't be reached, nothing is deleted here and you can try again."""
+    with db.connect(DB) as conn:
+        row = db.one(conn, "SELECT * FROM users WHERE id=?", user.id)
+        if not row or not security.verify_password(body.password, row["password_hash"]):
+            raise HTTPException(403, "Wrong password")
+        if "admin" in roles_of(row):
+            admins = [r for r in db.all_(conn, "SELECT roles FROM users WHERE disabled=0") if "admin" in roles_of(r)]
+            if len(admins) <= 1:
+                raise HTTPException(400, "You're the only administrator: make someone else an administrator first")
+        owned_groups = [r["id"] for r in db.all_(conn, "SELECT id FROM study_groups WHERE owner_id=?", user.id)]
+    removed = {}
+    try:
+        removed["learning"] = http.post_json("learning", f"/internal/users/{user.id}/delete", {"group_ids": owned_groups}, timeout=300)
+        removed["chat"] = http.post_json("chat", f"/internal/users/{user.id}/delete", timeout=60)
+    except Exception as exc:
+        raise HTTPException(503, "Not every service could be reached, so nothing more was deleted; try again shortly") from exc
+    with db.connect(DB, immediate=True) as conn:
+        sessions = [r["id"] for r in db.all_(conn, "SELECT id FROM sessions WHERE user_id=?", user.id)]
+        if sessions:
+            conn.execute(f"DELETE FROM retired_refresh WHERE session_id IN ({db.placeholders(sessions)})", sessions)
+        if owned_groups:
+            conn.execute(f"DELETE FROM group_members WHERE group_id IN ({db.placeholders(owned_groups)})", owned_groups)
+            conn.execute(f"DELETE FROM study_groups WHERE id IN ({db.placeholders(owned_groups)})", owned_groups)
+        for sql in ("DELETE FROM sessions WHERE user_id=?", "DELETE FROM group_members WHERE user_id=?",
+                    "DELETE FROM connection_requests WHERE requester_id=?1 OR addressee_id=?1",
+                    "DELETE FROM user_blocks WHERE blocker_id=?1 OR blocked_id=?1", "DELETE FROM users WHERE id=?"):
+            conn.execute(sql, (user.id,))
+    # The audit log keeps the security events about this account (who, what, when; never content): its
+    # hash chain can't be edited, and the record of e.g. sign-ins is kept for security.
+    record(request, "user.deleted", user, target_type="user", target_id=user.id,
+           details={k: v for part in removed.values() for k, v in part.items()})
+    response.delete_cookie("cc_access", path="/")
+    response.delete_cookie("cc_refresh", path="/api/auth")
+    return {"ok": True, "removed": removed}
 
 
 # ================================================================ connections
@@ -382,7 +487,8 @@ def request_connection(peer_id: int, request: Request, user: auth.User = Depends
     if peer_id == user.id:
         raise HTTPException(400, "You can't connect with yourself")
     with db.connect(DB) as conn:
-        if not db.one(conn, "SELECT id FROM users WHERE id=? AND disabled=0", peer_id) or peer_id in blocking_me(conn, user.id):
+        if not db.one(conn, "SELECT id FROM users WHERE id=? AND disabled=0 AND tenant_id=?", peer_id, user.tenant) \
+                or peer_id in blocking_me(conn, user.id):
             raise HTTPException(404, "User not found")
         status = connection_status(conn, user.id, peer_id)
         if status == "blocked":
@@ -491,11 +597,12 @@ def pending_requests(user: auth.User = Depends(auth.current_user)):
 class GroupIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     description: str = Field(default="", max_length=300)
+    kind: str = Field(default="group", pattern="^(group|course)$")     # a course is created by an instructor
 
 
-def _require_group(conn, group_id: int) -> dict:
+def _require_group(conn, group_id: int, tenant: int | None = None) -> dict:
     group = db.one(conn, "SELECT * FROM study_groups WHERE id=?", group_id)
-    if not group:
+    if not group or (tenant is not None and group["tenant_id"] != tenant):
         raise HTTPException(404, "Group not found")
     return group
 
@@ -504,10 +611,11 @@ def _require_group(conn, group_id: int) -> dict:
 def list_groups(user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
         groups = db.all_(conn, """
-            SELECT g.id, g.name, g.description, g.created_at, g.owner_id,
+            SELECT g.id, g.name, g.description, g.created_at, g.owner_id, g.kind,
                    (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS members,
                    EXISTS(SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = ?) AS joined
-            FROM study_groups g ORDER BY joined DESC, g.created_at DESC""", user.id)
+            FROM study_groups g WHERE g.tenant_id = ? ORDER BY g.kind = 'course' DESC, joined DESC, g.created_at DESC""",
+                        user.id, user.tenant)
     try:
         shared = http.get_json("learning", "/internal/groups/share-counts",
                                params={"ids": ",".join(str(g["id"]) for g in groups)}) if groups else {}
@@ -520,18 +628,20 @@ def list_groups(user: auth.User = Depends(auth.current_user)):
 
 @app.post("/api/groups")
 def create_group(body: GroupIn, request: Request, user: auth.User = Depends(auth.require("group:create"))):
+    if body.kind == "course" and not user.can("course:create"):
+        raise HTTPException(403, "Only instructors can create courses")
     with db.connect(DB) as conn:
-        gid = db.insert(conn, "INSERT INTO study_groups (name, description, owner_id, created_at) VALUES (?,?,?,?)",
-                        body.name.strip(), body.description.strip(), user.id, db.now())
+        gid = db.insert(conn, "INSERT INTO study_groups (name, description, owner_id, created_at, tenant_id, kind) VALUES (?,?,?,?,?,?)",
+                        body.name.strip(), body.description.strip(), user.id, db.now(), user.tenant, body.kind)
         db.insert(conn, "INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?,?,?)", gid, user.id, db.now())
-    record(request, "group.create", user, target_type="group", target_id=gid)
+    record(request, "group.create", user, target_type="group", target_id=gid, details={"kind": body.kind})
     return {"id": gid}
 
 
 @app.post("/api/groups/{group_id}/join")
 def join_group(group_id: int, request: Request, user: auth.User = Depends(auth.require("group:join"))):
     with db.connect(DB) as conn:
-        _require_group(conn, group_id)
+        _require_group(conn, group_id, user.tenant)
         conn.execute("INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?,?,?)",
                      (group_id, user.id, db.now()))
     record(request, "group.join", user, target_type="group", target_id=group_id)
@@ -549,13 +659,13 @@ def leave_group(group_id: int, request: Request, user: auth.User = Depends(auth.
 @app.get("/api/groups/{group_id}")
 def get_group(group_id: int, user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
-        group = _require_group(conn, group_id)
+        group = _require_group(conn, group_id, user.tenant)
         if not db.one(conn, "SELECT 1 AS x FROM group_members WHERE group_id=? AND user_id=?", group_id, user.id):
             raise HTTPException(403, "Join the group first")
         members = db.all_(conn, """SELECT u.id, u.display_name, u.username FROM group_members m
                                    JOIN users u ON u.id = m.user_id WHERE m.group_id=? ORDER BY m.joined_at""", group_id)
     return {"id": group["id"], "name": group["name"], "description": group["description"], "owner_id": group["owner_id"],
-            "members": members}
+            "kind": group["kind"], "members": members}
 
 
 # ================================================================ administration (RBAC: admin)
@@ -563,7 +673,7 @@ def get_group(group_id: int, user: auth.User = Depends(auth.current_user)):
 @app.get("/api/admin/users")
 def admin_users(user: auth.User = Depends(auth.require("admin:users"))):
     with db.connect(DB) as conn:
-        rows = db.all_(conn, "SELECT id, username, display_name, roles, disabled, created_at, last_login_at FROM users ORDER BY id")
+        rows = db.all_(conn, "SELECT id, username, display_name, roles, disabled, created_at, last_login_at, tenant_id FROM users ORDER BY id")
     for r in rows:
         r["roles"] = db.loads(r["roles"], ["learner"])
     return rows
@@ -590,6 +700,70 @@ def set_roles(user_id: int, body: RolesIn, request: Request, admin: auth.User = 
     record(request, "admin.roles_changed", admin, target_type="user", target_id=user_id,
            details={"from": roles_of(target), "to": roles})
     return {"ok": True, "roles": roles}
+
+
+class TenantIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    slug: str = Field(min_length=2, max_length=40, pattern=r"^[a-z0-9-]+$")
+
+
+def _new_code() -> str:
+    return "-".join(secrets.token_hex(2).upper() for _ in range(3))     # e.g. 4F2A-91C0-7B3E
+
+
+@app.get("/api/admin/tenants")
+def admin_tenants(user: auth.User = Depends(auth.require("admin:users"))):
+    with db.connect(DB) as conn:
+        return db.all_(conn, """SELECT t.id, t.slug, t.name, t.created_at, t.code_hash IS NOT NULL AS joinable,
+                                  (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id) AS users,
+                                  (SELECT COUNT(*) FROM study_groups g WHERE g.tenant_id = t.id AND g.kind = 'course') AS courses
+                                FROM tenants t ORDER BY t.id""")
+
+
+@app.post("/api/admin/tenants")
+def create_tenant(body: TenantIn, request: Request, admin: auth.User = Depends(auth.require("admin:users"))):
+    """A new organisation and its join code. The code is shown once; only its hash is kept."""
+    code = _new_code()
+    with db.connect(DB) as conn:
+        if db.one(conn, "SELECT id FROM tenants WHERE slug=?", body.slug):
+            raise HTTPException(409, "That short name is taken")
+        tid = db.insert(conn, "INSERT INTO tenants (slug, name, code_hash, created_at) VALUES (?,?,?,?)",
+                        body.slug, body.name.strip(), code_hash(code), db.now())
+    record(request, "admin.tenant_created", admin, target_type="tenant", target_id=tid, details={"slug": body.slug})
+    return {"id": tid, "code": code}
+
+
+@app.post("/api/admin/tenants/{tenant_id}/code")
+def new_tenant_code(tenant_id: int, request: Request, admin: auth.User = Depends(auth.require("admin:users"))):
+    code = _new_code()
+    with db.connect(DB) as conn:
+        if not conn.execute("UPDATE tenants SET code_hash=? WHERE id=?", (code_hash(code), tenant_id)).rowcount:
+            raise HTTPException(404, "Organisation not found")
+    record(request, "admin.tenant_code_rotated", admin, target_type="tenant", target_id=tenant_id)
+    return {"code": code}
+
+
+class MoveIn(BaseModel):
+    tenant_id: int
+
+
+@app.put("/api/admin/users/{user_id}/tenant")
+def move_user(user_id: int, body: MoveIn, request: Request, admin: auth.User = Depends(auth.require("admin:users"))):
+    """Move an account to another organisation. It leaves its groups and connections there; its own
+    lessons move with it, and shares across the boundary stop working."""
+    with db.connect(DB) as conn:
+        target = db.one(conn, "SELECT * FROM users WHERE id=?", user_id)
+        if not target or not db.one(conn, "SELECT id FROM tenants WHERE id=?", body.tenant_id):
+            raise HTTPException(404, "User or organisation not found")
+        conn.execute("UPDATE users SET tenant_id=? WHERE id=?", (body.tenant_id, user_id))
+        conn.execute("DELETE FROM group_members WHERE user_id=? AND group_id IN (SELECT id FROM study_groups WHERE tenant_id != ?)",
+                     (user_id, body.tenant_id))
+        conn.execute("DELETE FROM connection_requests WHERE requester_id=? OR addressee_id=?", (user_id, user_id))
+        conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (db.now(), user_id))   # new token, new tenant
+    http.notify("learning", "/internal/tenant-moved", {"user_id": user_id, "tenant_id": body.tenant_id})
+    record(request, "admin.user_moved", admin, target_type="user", target_id=user_id,
+           details={"from": target["tenant_id"], "to": body.tenant_id})
+    return {"ok": True}
 
 
 class DisabledIn(BaseModel):
@@ -622,13 +796,14 @@ def internal_users(ids: str):
         return []
     with db.connect(DB) as conn:
         rows = db.all_(conn, f"SELECT * FROM users WHERE id IN ({db.placeholders(wanted)})", *wanted)
-    return [public(r) for r in rows]
+    return [{**public(r), "tenant_id": r["tenant_id"]} for r in rows]
 
 
 @app.get("/internal/connected", dependencies=[internal])
 def internal_connected(a: int, b: int):
     with db.connect(DB) as conn:
-        return {"connected": connection_status(conn, a, b) == "connected" and not blocked_between(conn, a, b),
+        tenants = {r["tenant_id"] for r in db.all_(conn, "SELECT tenant_id FROM users WHERE id IN (?, ?)", a, b)}
+        return {"connected": connection_status(conn, a, b) == "connected" and not blocked_between(conn, a, b) and len(tenants) == 1,
                 "blocked": blocked_between(conn, a, b)}
 
 

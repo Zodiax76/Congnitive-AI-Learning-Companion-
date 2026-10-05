@@ -465,6 +465,38 @@ def internal_delete_lesson(lesson_id: int):
     return {"ok": True}
 
 
+@app.get("/internal/users/{user_id}/export", dependencies=internal)
+def internal_export(user_id: int):
+    """A learner's lecture chats, group messages and private conversations, decrypted."""
+    with db.connect(DB) as conn:
+        chats = db.all_(conn, "SELECT lesson_id, role, content, created_at FROM lesson_chat WHERE user_id=? ORDER BY id", user_id)
+        groups = db.all_(conn, "SELECT group_id, content, created_at FROM group_messages WHERE user_id=? ORDER BY id", user_id)
+        dms = db.all_(conn, """SELECT CASE WHEN c.user_low = ? THEN c.user_high ELSE c.user_low END AS peer_id,
+                                      m.sender_id, m.body, m.attachment, m.created_at, m.read_at
+                               FROM direct_messages m JOIN conversations c ON c.id = m.conversation_id
+                               WHERE c.user_low = ? OR c.user_high = ? ORDER BY m.id""", user_id, user_id, user_id)
+    for row in chats + groups:
+        row["content"] = crypto.decrypt_text(row["content"])
+    for m in dms:
+        m["body"] = crypto.decrypt_text(m["body"])
+        m["reference"] = json.loads(crypto.decrypt_text(m.pop("attachment"))) if m["attachment"] else None
+        m["sent_by_me"] = m.pop("sender_id") == user_id
+    return {"lecture_chats": chats, "group_messages": groups, "private_messages": dms}
+
+
+@app.post("/internal/users/{user_id}/delete", dependencies=internal)
+def internal_forget(user_id: int):
+    """Erase what a learner wrote. Messages others sent them stay with those others."""
+    with db.connect(DB) as conn:
+        counts = {"lecture_chats": conn.execute("DELETE FROM lesson_chat WHERE user_id=?", (user_id,)).rowcount,
+                  "group_messages": conn.execute("DELETE FROM group_messages WHERE user_id=?", (user_id,)).rowcount,
+                  "private_messages": conn.execute("DELETE FROM direct_messages WHERE sender_id=?", (user_id,)).rowcount}
+        conn.execute("""DELETE FROM conversations WHERE (user_low=? OR user_high=?)
+                        AND NOT EXISTS (SELECT 1 FROM direct_messages m WHERE m.conversation_id = conversations.id)""",
+                     (user_id, user_id))
+    return counts
+
+
 @app.get("/internal/activity", dependencies=internal)
 def internal_activity(user_id: int, since: float):
     with db.connect(DB) as conn:

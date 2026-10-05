@@ -15,7 +15,7 @@ ROLES = ("learner", "instructor", "admin")
 # What each role may do. Roles accumulate: an admin can do everything an instructor can, and so on.
 PERMISSIONS = {
     "learner": {"lesson:create", "lesson:study", "group:create", "group:join", "chat:use", "message:send", "profile:edit"},
-    "instructor": {"group:moderate", "analytics:group"},
+    "instructor": {"group:moderate", "analytics:group", "course:create"},
     "admin": {"admin:users", "admin:audit", "admin:system"},
 }
 
@@ -36,6 +36,7 @@ class User:
     session_id: str
     token: str
     permissions: set[str] = field(default_factory=set)
+    tenant: int = 1          # the organisation (brief section 12); 1 is "Independent learners"
 
     def can(self, permission: str) -> bool:
         return permission in self.permissions
@@ -60,7 +61,8 @@ def current_user(request: Request, cc_access: str | None = Cookie(default=None),
         raise HTTPException(401, "Please sign in")
     roles = [r for r in claims.get("roles", []) if r in ROLES] or ["learner"]
     user = User(id=int(claims["sub"]), username=claims["username"], name=claims.get("name", claims["username"]),
-                roles=roles, session_id=claims.get("sid", ""), token=token, permissions=permissions_for(roles))
+                roles=roles, session_id=claims.get("sid", ""), token=token, permissions=permissions_for(roles),
+                tenant=int(claims.get("tenant", 1)))
     logs.user_id_var.set(user.id)
     return user
 

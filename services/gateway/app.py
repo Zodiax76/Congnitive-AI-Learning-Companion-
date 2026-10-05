@@ -26,8 +26,8 @@ log = logging.getLogger("companion.gateway")
 
 # First match wins. (pattern, service)
 ROUTES = [
-    (r"^/api/auth/", "users"), (r"^/api/me$", "users"), (r"^/api/users/", "users"), (r"^/api/people", "users"),
-    (r"^/api/connections", "users"), (r"^/api/requests/", "users"), (r"^/api/admin/users", "users"),
+    (r"^/api/auth/", "users"), (r"^/api/me$", "users"), (r"^/api/me/export$", "users"), (r"^/api/users/", "users"), (r"^/api/people", "users"),
+    (r"^/api/connections", "users"), (r"^/api/requests/", "users"), (r"^/api/admin/users", "users"), (r"^/api/admin/tenants", "users"),
     (r"^/api/lessons/\d+/chat$", "chat"), (r"^/api/groups/\d+/messages$", "chat"), (r"^/api/messages", "chat"),
     (r"^/api/groups/\d+/lessons$", "learning"),
     (r"^/api/groups", "users"),
