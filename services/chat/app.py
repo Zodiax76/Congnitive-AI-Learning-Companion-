@@ -5,6 +5,7 @@ Message bodies and lecture-chat history are encrypted at rest. A WebSocket hub p
 other services publish through POST /internal/events.
 """
 import asyncio
+import json
 import logging
 import re
 
@@ -27,7 +28,8 @@ CREATE TABLE IF NOT EXISTS lesson_chat (
     user_id INTEGER NOT NULL,
     role TEXT NOT NULL,                 -- user | assistant
     content TEXT NOT NULL,              -- encrypted
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    meta TEXT NOT NULL DEFAULT '{}'     -- an answer's sources and retrieval details
 );
 CREATE INDEX IF NOT EXISTS idx_lesson_chat ON lesson_chat(lesson_id, user_id, id);
 CREATE TABLE IF NOT EXISTS group_messages (
@@ -63,7 +65,7 @@ def _check_db():
         return True, f"{db.one(conn, 'SELECT COUNT(*) AS n FROM direct_messages')['n']} private messages"
 
 
-db.init(DB, SCHEMA)
+db.init(DB, SCHEMA, [("lesson_chat", "meta", "TEXT NOT NULL DEFAULT '{}'")])   # sources: brief section 6
 app = create_app("chat", "Cognitive Companion — chat service", {"database": (_check_db, True)})
 
 
@@ -182,9 +184,14 @@ def _material(lesson_id: int, user: auth.User) -> dict:
 def get_chat(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     _material(lesson_id, user)
     with db.connect(DB) as conn:
-        rows = db.all_(conn, "SELECT role, content, created_at FROM lesson_chat WHERE lesson_id=? AND user_id=? ORDER BY id",
+        rows = db.all_(conn, "SELECT role, content, created_at, meta FROM lesson_chat WHERE lesson_id=? AND user_id=? ORDER BY id",
                        lesson_id, user.id)
-    return [{**r, "content": crypto.decrypt_text(r["content"])} for r in rows]
+    out = []
+    for r in rows:
+        meta = db.loads(r.pop("meta"), {})
+        out.append({**r, "content": crypto.decrypt_text(r["content"]), "sources": meta.get("sources", []),
+                    "covered": meta.get("covered")})
+    return out
 
 
 @app.post("/api/lessons/{lesson_id}/chat")
@@ -195,15 +202,19 @@ def post_chat(lesson_id: int, body: ChatIn, user: auth.User = Depends(auth.requi
             conn, "SELECT role, content FROM lesson_chat WHERE lesson_id=? AND user_id=? ORDER BY id DESC LIMIT 10",
             lesson_id, user.id)][::-1]
     sources = [{"lesson_id": lesson_id, "title": lesson["title"], "segments": lesson["segments"]}]
-    reply, engine = ai.chat(body.message, sources, history, retrieve=_retriever(sources))
-    reply, removed = ground_citations(reply, lesson["segments"])
+    result = ai.answer_question(body.message, sources, history, retrieve=_retriever(sources))
+    reply, removed = ground_citations(result["reply"], lesson["segments"])
+    removed += result["invalid_citations"]
     if removed:
         log.info("removed %s citation(s) not found in lesson %s", removed, lesson_id)
+    meta = {"sources": result["sources"], "covered": result["covered"], "engine": result["engine"],
+            "retrieved": len(result["retrieved"]), "seconds": result["seconds"]}
     with db.connect(DB) as conn:
-        for role, content in (("user", body.message), ("assistant", reply)):
-            db.insert(conn, "INSERT INTO lesson_chat (lesson_id, user_id, role, content, created_at) VALUES (?,?,?,?,?)",
-                      lesson_id, user.id, role, crypto.encrypt_text(content), db.now())
-    return {"reply": reply, "engine": engine, "citations_removed": removed}
+        for role, content, extra in (("user", body.message, {}), ("assistant", reply, meta)):
+            db.insert(conn, "INSERT INTO lesson_chat (lesson_id, user_id, role, content, created_at, meta) VALUES (?,?,?,?,?,?)",
+                      lesson_id, user.id, role, crypto.encrypt_text(content), db.now(), json.dumps(extra))
+    return {"reply": reply, "engine": result["engine"], "citations_removed": removed, "sources": result["sources"],
+            "covered": result["covered"], "retrieved": result["retrieved"], "seconds": result["seconds"]}
 
 
 @app.delete("/api/lessons/{lesson_id}/chat")
@@ -266,8 +277,11 @@ def post_group_message(group_id: int, body: MessageIn, user: auth.User = Depends
         elif not sources:
             reply = "Nobody has shared any material in this group yet — share a lesson and ask again."
         else:
-            reply, _engine = ai.chat(question, sources, [], retrieve=_retriever(sources))
-            reply, _ = ground_citations(reply, [s for src in sources for s in src["segments"]])
+            result = ai.answer_question(question, sources, [], retrieve=_retriever(sources))
+            reply, _ = ground_citations(result["reply"], [s for src in sources for s in src["segments"]])
+            if result["sources"]:   # a group message is plain text: the sources go at the end
+                reply += "\n\nSources: " + " · ".join(
+                    f"{s['title']} {s['loc'] or s['span']}" if len(sources) > 1 else (s["loc"] or s["span"]) for s in result["sources"])
         _post_group(group_id, None, "AI Companion", reply, members)
     return {"ok": True}
 

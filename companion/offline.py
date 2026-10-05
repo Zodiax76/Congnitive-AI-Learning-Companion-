@@ -572,6 +572,48 @@ def answer(question: str, sources: list[dict]) -> str:
     return "\n".join(lines)
 
 
+# Words that say what kind of answer is wanted rather than what it is about.
+QUESTION_WORDS = {stem(w) for w in """work works working mean means meant explain explains describe define definition
+difference differences purpose example examples happen happens role important importance used uses compare
+relate related relationship tell""".split()}
+
+
+def answer_from(question: str, passages: list[dict], sources: list[dict] | None = None) -> str:
+    """Offline RAG answer: the sentences of the retrieved passages that best match the question.
+
+    passages are the numbered sources from rag.build_context; sources (the lessons' segments, when
+    given) let each quote cite the exact line it comes from rather than its passage's start."""
+    q = stems(question) - QUESTION_WORDS or stems(question)   # "how does X work": X is the topic, not "work"
+    candidates = []
+    for p in passages:
+        for sentence in re.split(r"(?<=[.!?])\s+", p["text"]):
+            overlap = len(q & stems(sentence)) - (0.5 if sentence.rstrip().endswith("?") else 0)
+            if overlap > 0 and len(sentence.split()) >= 5:
+                candidates.append((overlap, p["n"], sentence, p))
+    if not candidates:
+        return ("I couldn't find that in the material. Try rephrasing with words the lecture uses, "
+                "or ask about one of the key concepts.")
+    best = max(c[0] for c in candidates)
+    close = [c for c in candidates if c[0] >= max(1, best / 2)]      # drop sentences that match only in passing
+    picked = sorted(close, key=lambda c: (-c[0], c[1]))[:4]
+    lines_by_title = {src["title"]: src["segments"] for src in sources or []}
+
+    def where(sentence: str, passage: dict) -> str:
+        head = sentence[:40].lower()
+        for seg in lines_by_title.get(passage["title"], []):
+            if head and head in seg["text"].lower():
+                return locator(seg)
+        return passage["loc"]
+
+    many = len({p["title"] for _, _, _, p in picked}) > 1
+    lines = ["Here is what the material says:", ""]
+    for _, _, sentence, p in sorted(picked, key=lambda c: c[1]):
+        loc = where(sentence, p)
+        lines.append(f"- {_clean(sentence)} {(loc + ' (' + p['title'] + ')') if many else loc}".rstrip())
+    lines += ["", "*Offline mode quotes the material directly — start the local AI (run.bat) for explained answers.*"]
+    return "\n".join(lines)
+
+
 def evaluate_explanation(term: str, definition: str, context: str, text: str) -> dict:
     """Feynman check: does the learner's explanation cover the ideas around the concept?"""
     own = stems(term)

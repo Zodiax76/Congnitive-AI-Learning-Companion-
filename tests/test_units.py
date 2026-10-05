@@ -253,17 +253,23 @@ def test_no_cloud_ai_code_remains():
             assert "anthropic" not in text and "openai" not in text, source
 
 
-def test_chat_sends_whole_small_material_to_the_model(monkeypatch):
+def test_chat_answers_from_numbered_retrieved_sources(monkeypatch):
+    """RAG (brief section 6): the model sees retrieved passages numbered [S1]..; its [S1] becomes the
+    passage's own locator, and an invented [S9] is removed and counted."""
     seen = {}
 
     def capture(messages, *, schema=None, max_tokens=4096):
         seen["system"] = messages[0]["content"]
-        return "Recursion is a function calling itself [0:00]."
+        return "Recursion is a function calling itself [S1]. It must stop somewhere [S9]."
 
     monkeypatch.setenv("COMPANION_ENGINE", "ollama")
     monkeypatch.setattr(ai, "_generate", capture)
-    reply, engine = ai.chat("what is recursion?", [{"title": "R", "segments": SEGS}], [])
-    assert engine == "ollama" and "[0:00] Recursion is when" in seen["system"] and "base case" in seen["system"]
+    result = ai.answer_question("what is recursion?", [{"title": "R", "segments": SEGS}], [])
+    assert result["engine"] == "ollama" and "<sources>" in seen["system"] and "[S1] (0:00" in seen["system"]
+    assert "Recursion is when a function calls itself" in seen["system"]
+    assert result["reply"] == "Recursion is a function calling itself [0:00]. It must stop somewhere."
+    assert [s["loc"] for s in result["sources"]] == ["[0:00]"] and result["invalid_citations"] == 1
+    assert result["covered"] and result["retrieved"] and result["seconds"]["retrieval"] >= 0
 
 
 def test_hybrid_search_finds_paraphrases():

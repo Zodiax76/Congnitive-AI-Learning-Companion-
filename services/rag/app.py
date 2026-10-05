@@ -9,16 +9,16 @@ search  rank passages for a question by a blend of meaning (cosine similarity of
 """
 import logging
 
-import numpy as np
 from fastapi import Depends
+from prometheus_client import Counter
 from pydantic import BaseModel, Field
 
-from companion import chunking, offline
+from companion import chunking, offline, retrieval
 from platform_core import auth, models, vectors
 from platform_core.service import create_app
 
 log = logging.getLogger("companion.rag")
-SEMANTIC_WEIGHT = 0.6  # share of the score from meaning; the rest from wording
+RAG_QUERIES = Counter("companion_rag_queries_total", "Searches answered by the RAG engine", ["mode"])
 
 
 def _check_store():
@@ -105,10 +105,12 @@ class SearchIn(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     sources: list[Source]
     k: int = Field(default=6, ge=1, le=50)
+    mode: str = Field(default="hybrid", pattern="^(hybrid|dense|bm25)$")
 
 
 @app.post("/internal/search", dependencies=internal)
 def search(body: SearchIn):
+    """Query embedding → vector search (blended with BM25) → the most relevant passages."""
     store = vectors.store()
     candidates, vecs = [], []
     for src in body.sources:
@@ -123,26 +125,15 @@ def search(body: SearchIn):
                 vecs.append(None)
     if not candidates:
         return {"hits": [], "mode": "none"}
-
-    lexical = np.asarray(offline.BM25([c["text"] for c in candidates]).scores(body.question), dtype=np.float32)
-    if lexical.max() > 0:
-        lexical /= lexical.max()
-    semantic = np.zeros(len(candidates), dtype=np.float32)
-    mode = "keywords"
+    query = None
     if any(v is not None for v in vecs) and models.embedder().available():
         try:
-            q = models.embedder().embed([body.question])[0]
-            semantic = np.asarray([float(np.dot(v, q)) if v is not None and len(v) == len(q) else 0.0 for v in vecs],
-                                  dtype=np.float32).clip(0, None)
-            if semantic.max() > 0:
-                semantic /= semantic.max()
-                mode = "hybrid"
+            query = models.embedder().embed([body.question])[0]
         except models.ModelError as exc:
             log.warning("query embedding failed, keyword search only: %s", exc)
-    weight = SEMANTIC_WEIGHT if mode == "hybrid" else 0.0
-    scores = weight * semantic + (1 - weight) * lexical
-    ranked = np.argsort(-scores)[: body.k]
-    return {"hits": [{**candidates[i], "score": round(float(scores[i]), 4)} for i in ranked if scores[i] > 0], "mode": mode}
+    hits, mode = retrieval.rank(body.question, candidates, vecs, query, k=body.k, mode=body.mode)
+    RAG_QUERIES.labels(mode=mode).inc()
+    return {"hits": hits, "mode": "keywords" if mode == "bm25" and body.mode != "bm25" else mode}
 
 
 @app.get("/internal/stats", dependencies=internal)

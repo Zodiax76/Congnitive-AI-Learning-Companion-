@@ -832,17 +832,28 @@ async function tabChat(panel, L) {
   const concepts = L.analysis.concepts.slice(0, 3).map((c) => c.term);
   const suggestions = ["Summarise this in 5 bullet points", ...concepts.map((c) => `Explain ${c} with a simple example`), "What should I revise first?"];
   panel.innerHTML = `<div class="chat">
-      <div class="row spread"><span class="small muted">Ask anything about this material. Answers cite where it's covered.</span>
+      <div class="row spread"><span class="small muted">Ask anything about this material. Answers come from the passages retrieved for your question, and cite them.</span>
         <button class="ghost small" id="clear-chat">Clear</button></div>
       <div class="log" id="chat-log"></div>
       <div class="suggest">${suggestions.map((s) => `<button type="button">${esc(s)}</button>`).join("")}</div>
       <form id="chat-form"><input name="m" placeholder="Ask about the lecture…" autocomplete="off" required><button class="primary">Send</button></form>
     </div>`;
   const log = $("#chat-log");
-  const add = (role, content, into = log) => {
+  // "Sources: ▶ 12:32–13:40 · ▶ 15:12" for a lecture, "Sources: Page 14 · Page 16" for a document.
+  const sourcesHtml = (sources, covered) => {
+    if (covered === false) return `<div class="sources small muted">Not covered by the material: nothing retrieved was close to the question.</div>`;
+    if (!sources?.length) return "";
+    return `<div class="sources small"><b>Sources:</b> ${sources.map((src) => {
+      const timed = src.timestamp_start !== null && src.timestamp_start !== undefined;
+      const label = timed ? `▶ ${esc(src.span)}` : esc(src.span.replace(/^p\. /, "Page ").replace(/^pp\. /, "Pages "));
+      const attrs = timed ? `data-t="${src.timestamp_start}"` : src.page ? `data-page="${src.page}"` : "";
+      return `<span class="ts src" ${attrs} title="${esc(src.topic || "")}">${label}</span>`;
+    }).join(" · ")}</div>`;
+  };
+  const add = (role, content, into = log, sources = null, covered = null) => {
     const div = document.createElement("div");
     div.className = `msg ${role === "user" ? "user" : "ai"}`;
-    div.innerHTML = role === "user" ? text(content) : `<div class="md">${md(content)}</div>`;
+    div.innerHTML = role === "user" ? text(content) : `<div class="md">${md(content)}</div>${sourcesHtml(sources, covered)}`;
     into.appendChild(div); log.scrollTop = log.scrollHeight; return div;
   };
   const send = async (message) => {
@@ -851,7 +862,7 @@ async function tabChat(panel, L) {
     pending.innerHTML = `<span class="spinner"></span> Thinking…`;
     try {
       const r = await api(`/api/lessons/${L.id}/chat`, { json: { message } });
-      pending.innerHTML = `<div class="md">${md(r.reply)}</div>`;
+      pending.innerHTML = `<div class="md">${md(r.reply)}</div>${sourcesHtml(r.sources, r.covered)}`;
     } catch (err) { pending.innerHTML = `<span class="error">${esc(err.message)}</span>`; }
     log.scrollTop = log.scrollHeight;
   };

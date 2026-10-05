@@ -1,0 +1,182 @@
+"""Evaluate the RAG pipeline on the datasets in evaluation/datasets (brief §6).
+
+    python tools/evaluate_rag.py                        local AI if it's running, else offline
+    python tools/evaluate_rag.py --engine offline       retrieval and the extractive engine only
+    python tools/evaluate_rag.py --no-embed             BM25 only, no embedding model
+    python tools/evaluate_rag.py --judge                also have the local model judge each claim
+
+Each dataset's material is chunked and embedded exactly as the RAG service does it, then:
+1. retrieval is measured for each mode (bm25, dense, hybrid) on its own, independent of generation;
+2. every question is answered by the full pipeline (hybrid retrieval → context → model → citations),
+   and the answers are measured.
+Results go to evaluation/results/rag-<engine>-<date>.json and a Markdown summary beside it.
+"""
+import argparse
+import json
+import os
+import platform
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+
+def load_material(source: str) -> tuple[str, str, list[dict]]:
+    """(title, source_type, segments) for a dataset's source."""
+    if source.startswith("sample:"):
+        from services.learning.pipeline import sample_segments
+
+        title, segs = sample_segments(source.split(":", 1)[1])
+        return title, "sample", segs
+    if source == "pdf:tests/sample_docs.py:lecture_notes_pdf":
+        from companion import pdfdoc
+        from sample_docs import lecture_notes_pdf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notes.pdf"
+            path.write_bytes(lecture_notes_pdf())
+            segs, _ = pdfdoc.extract(path)
+        return "Computer Networks: Transport Layer", "pdf", segs
+    raise SystemExit(f"unknown dataset source {source}")
+
+
+def run(args) -> dict:
+    from companion import ai, chunking, evaluation as ev, retrieval
+    from platform_core import models
+
+    if args.engine != "auto":
+        os.environ["COMPANION_ENGINE"] = args.engine
+    embedder = models.embedder()
+    embed = embedder.embed if (not args.no_embed and embedder.available()) else None
+    engine = ai.engine_name()
+    sim = ev.Similarity(embed)
+    report = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "engine": engine,
+              "model": models.llm().name if engine == "ollama" else "offline heuristics",
+              "embedding_model": embedder.name if embed else None, "k": args.k,
+              "support_measure": "embedding cosine >= %.2f" % ev.SUPPORT_COSINE if embed else "stem F1 >= %.2f" % ev.SUPPORT_F1,
+              "machine": {"platform": platform.platform(), "processor": platform.processor(), "python": platform.python_version()},
+              "datasets": []}
+    files = sorted((ROOT / "evaluation" / "datasets").glob("*.json"))
+    for f in files:
+        data = json.loads(f.read_text(encoding="utf-8"))
+        if args.only and data["name"] not in args.only:
+            continue
+        title, source_type, segs = load_material(data["source"])
+        t0 = time.time()
+        chunks, structure = chunking.analyse(segs, source_type, 1, f"doc-{data['name']}", embed=embed)
+        passages = [{"title": title, "lesson_id": 1, **chunking.public(c)} for c in chunks]
+        vectors = list(embed([chunking.embedding_text(c) for c in chunks])) if embed else [None] * len(chunks)
+        index_seconds = time.time() - t0
+        print(f"{data['name']}: {len(passages)} passages ({structure['segmentation']}, {structure['method']}) "
+              f"in {index_seconds:.1f}s", flush=True)
+        questions = data["questions"]
+        in_scope = [q for q in questions if q["kind"] != "out_of_scope"]
+
+        # 1. retrieval on its own
+        modes = ["bm25"] + (["dense", "hybrid"] if embed else [])
+        retrieval_rows = {m: [] for m in modes}
+        for q in in_scope:
+            qv = embed([q["question"]])[0] if embed else None
+            for m in modes:
+                t = time.time()
+                hits, _ = retrieval.rank(q["question"], passages, vectors, qv, k=args.k, mode=m)
+                row = ev.retrieval_metrics(hits, q["evidence"], args.k)
+                row.update(id=q["id"], kind=q["kind"], seconds=time.time() - t,
+                           context_relevance=ev.context_relevance(q["question"], hits, sim))
+                retrieval_rows[m].append(row)
+        summary_retrieval = {m: {k: ev.mean(r[k] for r in rows) for k in
+                                 ("precision", "recall", "hit", "mrr", "context_precision", "context_relevance")}
+                             | {"paraphrase_recall": ev.mean(r["recall"] for r in rows if r["kind"] == "paraphrase")}
+                             for m, rows in retrieval_rows.items()}
+
+        # 2. the full pipeline
+        mode = "hybrid" if embed else "bm25"
+
+        def retriever(question, k):
+            qv = embed([question])[0] if embed else None
+            return retrieval.rank(question, passages, vectors, qv, k=k, mode=mode)[0]
+
+        answers = []
+        sources = [{"lesson_id": 1, "title": title, "segments": segs}]
+        for q in questions:
+            t = time.time()
+            result = ai.answer_question(q["question"], sources, [], retrieve=retriever, k=args.k, with_text=True)
+            row = ev.answer_metrics(result, q, sim)
+            row.update(id=q["id"], kind=q["kind"], question=q["question"], reply=result["reply"], engine=result["engine"],
+                       seconds=round(time.time() - t, 2), retrieval_seconds=result["seconds"]["retrieval"],
+                       generation_seconds=result["seconds"]["generation"],
+                       cited=[s["loc"] for s in result["sources"]], invalid_citations=result["invalid_citations"])
+            if args.judge and q["kind"] != "out_of_scope" and engine == "ollama":
+                context = "\n\n".join(p["text"] for p in result["retrieved"])
+                verdicts = ev.judge_claims(q["question"], result["reply"], context)
+                row["judge"] = verdicts
+                row["judge_supported"] = (sum(v["verdict"] == "supported" for v in verdicts) / len(verdicts)) if verdicts else None
+            answers.append(row)
+            print(f"  {q['id']} {row.get('faithfulness')} {row['seconds']}s", flush=True)
+        scoped = [a for a in answers if a["kind"] != "out_of_scope"]
+        oos = [a for a in answers if a["kind"] == "out_of_scope"]
+        summary_answers = {
+            "faithfulness": ev.mean(a["faithfulness"] for a in scoped),
+            "hallucination_rate": ev.mean(float(a["hallucinated"]) for a in scoped),
+            "correctness": ev.mean(a["correctness"] for a in scoped),
+            "key_term_recall": ev.mean(a["key_term_recall"] for a in scoped),
+            "citation_precision": ev.mean(a["citation_precision"] for a in scoped),
+            "citation_support": ev.mean(a["citation_support"] for a in scoped),
+            "false_abstention_rate": ev.mean(float(a["false_abstention"]) for a in scoped),
+            "abstention_accuracy": ev.mean(float(a["correct_abstention"]) for a in oos),
+            "judge_supported": ev.mean(a.get("judge_supported") for a in scoped),
+            "mean_seconds": ev.mean(a["seconds"] for a in answers),
+            "mean_retrieval_seconds": ev.mean(a["retrieval_seconds"] for a in answers),
+            "mean_generation_seconds": ev.mean(a["generation_seconds"] for a in answers),
+        }
+        report["datasets"].append({"name": data["name"], "title": title, "passages": len(passages),
+                                   "segmentation": structure["segmentation"], "index_seconds": round(index_seconds, 2),
+                                   "questions": len(questions), "in_scope": len(in_scope), "out_of_scope": len(oos),
+                                   "retrieval": summary_retrieval, "pipeline_mode": mode, "answers": summary_answers,
+                                   "retrieval_rows": retrieval_rows, "answer_rows": answers})
+    report["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    return report
+
+
+def markdown(report: dict) -> str:
+    lines = [f"# RAG evaluation — {report['engine']} ({report['model']})", "",
+             f"{report['started']} · embedding model: {report['embedding_model'] or 'none (BM25 only)'} · k = {report['k']} · "
+             f"support measured by {report['support_measure']}", ""]
+    for d in report["datasets"]:
+        lines += [f"## {d['name']} — {d['title']}", "",
+                  f"{d['passages']} passages ({d['segmentation']} segmentation), {d['in_scope']} questions with evidence, "
+                  f"{d['out_of_scope']} out of scope.", "", "### Retrieval (independent of generation)", "",
+                  "| Mode | Precision@k | Recall@k | Hit@k | MRR | Context precision | Context relevance | Paraphrase recall |",
+                  "|---|---|---|---|---|---|---|---|"]
+        for m, r in d["retrieval"].items():
+            lines.append(f"| {m} | {r['precision']} | {r['recall']} | {r['hit']} | {r['mrr']} | {r['context_precision']} | "
+                         f"{r['context_relevance']} | {r['paraphrase_recall']} |")
+        a = d["answers"]
+        lines += ["", f"### Answers (full pipeline, {d['pipeline_mode']} retrieval)", "", "| Metric | Value |", "|---|---|"]
+        for k, v in a.items():
+            lines.append(f"| {k.replace('_', ' ')} | {v} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--engine", choices=["auto", "ollama", "offline"], default="auto")
+    parser.add_argument("--no-embed", action="store_true")
+    parser.add_argument("--judge", action="store_true")
+    parser.add_argument("--k", type=int, default=6)
+    parser.add_argument("--only", nargs="*")
+    parser.add_argument("--out", default=str(ROOT / "evaluation" / "results"))
+    args = parser.parse_args()
+    report = run(args)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    stem = f"rag-{report['engine']}-{'embed' if report['embedding_model'] else 'bm25'}-{time.strftime('%Y%m%d-%H%M')}"
+    (out / f"{stem}.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
+    (out / f"{stem}.md").write_text(markdown(report), encoding="utf-8")
+    print(markdown(report))
+    print(f"\nWritten: {out / stem}.json and .md")

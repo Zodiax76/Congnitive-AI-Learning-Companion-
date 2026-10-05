@@ -1,0 +1,18 @@
+{
+  "name": "transport_notes",
+  "source": "pdf:tests/sample_docs.py:lecture_notes_pdf",
+  "description": "The generated three-page lecture notes on the transport layer (headings, lists, a table, a figure, references). Evidence is the page that answers each question.",
+  "questions": [
+    {"id": "d01", "kind": "factual", "question": "What does the transport layer provide?", "evidence": ["[p. 1]"], "expected": "End-to-end communication between processes running on different hosts.", "key_terms": ["end-to-end", "processes"]},
+    {"id": "d02", "kind": "factual", "question": "Which transport protocol is connectionless?", "evidence": ["[p. 1]", "[p. 2]"], "expected": "UDP, which offers no delivery guarantee.", "key_terms": ["UDP"]},
+    {"id": "d03", "kind": "explanation", "question": "What are the steps of the three-way handshake?", "evidence": ["[p. 2]"], "expected": "The client sends SYN with its initial sequence number, the server replies SYN-ACK with its own, and the client sends ACK.", "key_terms": ["SYN", "SYN-ACK", "ACK"]},
+    {"id": "d04", "kind": "factual", "question": "How large is the UDP header?", "evidence": ["[p. 2]"], "expected": "8 bytes (TCP's is 20 bytes).", "key_terms": ["8 bytes"]},
+    {"id": "d05", "kind": "factual", "question": "What does flow control protect?", "evidence": ["[p. 3]"], "expected": "The receiver: the receive window tells the sender how many bytes it may send before waiting for an acknowledgement.", "key_terms": ["receiver", "window"]},
+    {"id": "d06", "kind": "reasoning", "question": "What does TCP do to its congestion window when it detects loss?", "evidence": ["[p. 3]"], "expected": "It halves it.", "key_terms": ["halves"]},
+    {"id": "d07", "kind": "factual", "question": "Which applications suit UDP?", "evidence": ["[p. 2]"], "expected": "Applications where low delay matters more than perfect delivery, such as video calls and DNS lookups.", "key_terms": ["video calls", "DNS"]},
+    {"id": "d08", "kind": "factual", "question": "Which services does the transport layer offer?", "evidence": ["[p. 1]"], "expected": "Multiplexing and demultiplexing, reliable delivery with acknowledgements and retransmission, and flow control.", "key_terms": ["multiplexing", "reliable delivery", "flow control"]},
+    {"id": "d09", "kind": "paraphrase", "question": "Why would a video call prefer speed over guaranteed delivery?", "evidence": ["[p. 2]"], "expected": "Because low delay matters more than perfect delivery, which is why such applications use UDP.", "key_terms": ["UDP", "delay"]},
+    {"id": "o01", "kind": "out_of_scope", "question": "How does BGP route traffic between autonomous systems?", "evidence": [], "expected": "", "key_terms": []},
+    {"id": "o02", "kind": "out_of_scope", "question": "What is the boiling point of water?", "evidence": [], "expected": "", "key_terms": []}
+  ]
+}

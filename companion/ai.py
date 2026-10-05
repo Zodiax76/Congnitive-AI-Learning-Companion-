@@ -22,7 +22,6 @@ from .ingest import locator
 log = logging.getLogger("companion.ai")
 
 PROMPT_VERSION = "2026-10-02.1"
-FULL_CONTEXT_CHARS = 24_000   # beyond this, chat sends retrieved passages instead of everything
 LONG_MATERIAL_WORDS = 3_000   # beyond this, the study pack summarises part by part first
 
 
@@ -304,9 +303,9 @@ def _repair(title: str, segments: list[dict], outline: dict, concepts: dict, qui
     def fix_point(text: str) -> str:
         """Points end with a locator; replace an invented one with the passage it came from. A locator the
         model put at the start ("[2:15] Loss functions…") moves to the end."""
+        text = _LOC_LIST.sub("", text)
         # "… true labels [2:20]." and "… labels [2:20]. ”": the locator already ends the point.
         text = re.sub(r"(\[[^\]]+\])\s*[.。”\"'’\s\ufffd]+$", r"\1", text.strip())
-        text = _LOC_LIST.sub("", text)
         lead = re.match(r"^\s*(\[[^\]]+\])\s*", text)
         if lead and not re.search(r"\[[^\]]+\]\s*$", text):
             text = f"{text[lead.end():]} {lead.group(1)}"
@@ -479,45 +478,73 @@ def study_pack(title: str, segments: list[dict], structure: dict | None = None):
 
 # ---------------------------------------------------------------- chat, grading, report
 
-CHAT_PROMPT = """You are a patient tutor helping a student understand their study material. Answer from \
-the material below. Cite the locator ([12:30] or [p. 4]) for each claim so the student can jump to it. \
-If the material doesn't cover the question, say so plainly, then give a brief general answer clearly \
-labelled as going beyond the material. Keep answers short, use an example when it helps, and ask a \
-follow-up question to check understanding when useful."""
+CHAT_PROMPT = """You are a patient tutor helping a student understand their study material. Answer only \
+from the numbered sources below, which were retrieved from the material for this question. After each \
+claim, cite its source as [S1], [S2] (one number per bracket). If the sources don't cover the question, \
+say plainly that the material doesn't cover it; you may then add a brief general answer, clearly \
+labelled as going beyond the material, with no citation. Keep answers short, use an example when it \
+helps, and ask a follow-up question to check understanding when useful."""
+
+NOT_COVERED = ("The material doesn't seem to cover that: nothing in it is close to your question. Try asking "
+               "with words the lecture uses, or about one of its key concepts.")
+RAG_K = 6
 
 
-Retriever = Callable[[str, int], list[dict]]  # (question, k) -> [{"title", "loc", "text"}]
+Retriever = Callable[[str, int], list[dict]]  # (question, k) -> hits with text, loc and chunk metadata
 
 
 def _keyword_retrieve(question: str, sources: list[dict], k: int) -> list[dict]:
     """BM25 over the sources' chunks: the fallback when no semantic retriever is available."""
-    from . import chunking
+    from . import chunking, retrieval
 
-    chunks = [{"title": s["title"], **c} for s in sources for c in chunking.analyse(s["segments"], "")[0]]
-    if not chunks:
-        return []
-    top = offline.BM25([c["text"] for c in chunks]).top(question, k)
-    return [{"title": chunks[i]["title"], "loc": chunks[i]["loc"], "text": chunks[i]["text"]} for i in top]
+    chunks = [{"title": s["title"], "lesson_id": s.get("lesson_id"), **chunking.public(c)}
+              for s in sources for c in chunking.analyse(s["segments"], "", s.get("lesson_id"))[0]]
+    return retrieval.rank(question, chunks, [None] * len(chunks), None, k=k, mode="bm25")[0]
 
 
-def _chat_material(question: str, sources: list[dict], retrieve: Retriever | None) -> str:
-    """Whole material when it is small; otherwise the passages retrieval finds most relevant."""
-    full = "\n\n".join(f'<material title="{s["title"]}">\n{render_material(s["segments"])}\n</material>' for s in sources)
-    if len(full) <= FULL_CONTEXT_CHARS:
-        return full
-    hits = retrieve(question, 8) if retrieve else _keyword_retrieve(question, sources, 8)
-    return "\n\n".join(f'<passage title="{h["title"]}">\n{h["loc"]} {h["text"]}\n</passage>' for h in hits)
+def answer_question(question: str, sources: list[dict], history: list[dict], retrieve: Retriever | None = None,
+                    k: int = RAG_K, with_text: bool = False) -> dict:
+    """The RAG pipeline: retrieve → construct context → generate → ground citations → source list.
 
+    Returns {"reply", "sources" (the passages the answer cites), "retrieved" (all passages given to the
+    model), "engine", "covered", "invalid_citations", "seconds": {"retrieval", "generation"}}."""
+    from . import rag
 
-def chat(question: str, sources: list[dict], history: list[dict], retrieve: Retriever | None = None):
-    """sources: [{"title", "segments"}]; history: prior [{"role", "content"}] turns, oldest first;
-    retrieve: semantic search over the sources, used when they are too large to send whole."""
+    t0 = time.time()
+    hits = retrieve(question, k) if retrieve else _keyword_retrieve(question, sources, k)
+    t1 = time.time()
+    context, numbered = rag.build_context(hits)
+    covered = rag.covered(hits)
+    retrieved = [{key: v for key, v in s.items() if key != "text" or with_text} for s in numbered]
+
     def model(engine):
-        system = f"{CHAT_PROMPT}\n\n{_chat_material(question, sources, retrieve)}"
+        system = f"{CHAT_PROMPT}\n\n<sources>\n{context}\n</sources>" if numbered else \
+            f"{CHAT_PROMPT}\n\n<sources>\n(no passages were found)\n</sources>"
         prior = [{"role": m["role"], "content": m["content"]} for m in history[-10:]]
         return _complete(engine, system, question, history=prior, max_tokens=1500)
 
-    return _with_fallback("chat", model, lambda: offline.answer(question, sources))
+    def fallback():
+        return offline.answer_from(question, numbered, sources) if covered else NOT_COVERED
+
+    if not covered and engine_name() == "offline":
+        reply, engine = NOT_COVERED, "offline"
+    else:
+        reply, engine = _with_fallback("chat", model, fallback)
+    reply, used, invalid = rag.resolve(reply, numbered)
+    if not used and engine == "offline" and covered:   # the offline engine cites lines, not numbers
+        from . import evaluation
+
+        cited = re.findall(r"\[[^\]]+\]", reply)
+        used = [{**r, "cited": True} for r in retrieved if any(evaluation.contains(r, c) for c in cited)]
+    return {"reply": reply, "sources": used, "retrieved": retrieved, "engine": engine, "covered": covered,
+            "invalid_citations": invalid,
+            "seconds": {"retrieval": round(t1 - t0, 3), "generation": round(time.time() - t1, 3)}}
+
+
+def chat(question: str, sources: list[dict], history: list[dict], retrieve: Retriever | None = None):
+    """(reply, engine): answer_question without the details, for callers that only show the text."""
+    result = answer_question(question, sources, history, retrieve)
+    return result["reply"], result["engine"]
 
 
 def evaluate_explanation(term: str, definition: str, context: str, text: str):
