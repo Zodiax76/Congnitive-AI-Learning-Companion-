@@ -14,12 +14,17 @@ Retrieval is measured on its own, before any generation:
 
 Answers are measured against the retrieved context and the expected answer:
     faithfulness       share of the answer's sentences supported by the retrieved context
-    hallucinated       the answer contains at least one unsupported sentence
+    unsupported_sentence  the answer contains at least one sentence the context does not support (called
+                       "hallucinated" before section 14; the brief's classes are hallucination_class)
     correctness        similarity of the answer to the expected answer
     key_term_recall    share of the expected key terms the answer contains
     citation_precision share of cited sources that contain the evidence
     citation_support   share of cited sentences that their own cited passage supports
     abstained          the answer says the material doesn't cover the question
+    context_recall     share of the expected answer's sentences that the retrieved context supports (RAGAS's
+                       context recall: did retrieval bring what a correct answer needs?)
+    hallucination_class  the brief's class for the answer: Supported / Partially Supported / Unsupported /
+                       Hallucinated (textmetrics.hallucination_class)
 
 "Supported" means a sentence matches some context sentence closely enough. By default that is
 word overlap (stem F1 ≥ 0.45), or embedding cosine ≥ 0.75 when an embedding model is given. A
@@ -30,7 +35,7 @@ import re
 
 import numpy as np
 
-from . import chapters, offline
+from . import chapters, offline, textmetrics
 
 SUPPORT_F1 = 0.45
 SUPPORT_COSINE = 0.75
@@ -139,8 +144,9 @@ def _plain(text: str) -> str:
     return re.sub(r"\[[^\]]*\]", "", text).strip()
 
 
-def answer_metrics(result: dict, question: dict, sim: Similarity) -> dict:
-    """Metrics for one answer. result: ai.answer_question's output (with "retrieved" holding text)."""
+def answer_metrics(result: dict, question: dict, sim: Similarity, evidence_text: str = "") -> dict:
+    """Metrics for one answer. result: ai.answer_question's output (with "retrieved" holding text).
+    evidence_text: the source passages that answer the question, wherever retrieval found them."""
     reply = result["reply"]
     abstained = bool(ABSTAIN.search(reply)) or result.get("covered") is False
     if question["kind"] == "out_of_scope":
@@ -170,11 +176,16 @@ def answer_metrics(result: dict, question: dict, sim: Similarity) -> dict:
     expected = question.get("expected", "")
     lower = reply.lower()
     terms = question.get("key_terms", [])
+    needed = textmetrics._sentences(expected) or ([expected] if expected else [])
+    recall = sim.matrix(needed, context).max(axis=1) if needed and context else np.zeros(len(needed))
+    evidence = " ".join([evidence_text] + [p["text"] for p in result["retrieved"]])
     return {
+        "context_recall": float(np.mean([r >= sim.threshold for r in recall])) if needed else None,
+        "hallucination_class": None if abstained else textmetrics.hallucination_class(claims, supported, evidence, question.get("question", "")),
         "abstained": abstained, "false_abstention": abstained,
         "claims": len(claims), "supported_claims": sum(supported),
         "faithfulness": sum(supported) / len(claims) if claims else (0.0 if not abstained else None),
-        "hallucinated": any(not s for s in supported),
+        "unsupported_sentence": any(not s for s in supported),
         "correctness": sim.one(_plain(reply), expected) if expected else None,
         "key_term_recall": (sum(1 for t in terms if all(offline.stem(w) in _stems(lower) or w.lower() in lower
                                                         for w in t.split())) / len(terms)) if terms else None,

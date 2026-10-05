@@ -44,6 +44,52 @@ def load_material(source: str) -> tuple[str, str, list[dict]]:
     raise SystemExit(f"unknown dataset source {source}")
 
 
+def evidence_text(passages: list[dict], q: dict) -> str:
+    """The source evidence for a question: every passage that contains one of its locators."""
+    from companion import evaluation as ev
+    return "\n".join(p["text"] for p in passages if any(ev.contains(p, e) for e in q.get("evidence", [])))
+
+
+def summarise_answers(rows: list[dict]) -> dict:
+    from companion import evaluation as ev, textmetrics
+    scoped = [a for a in rows if a["kind"] != "out_of_scope"]
+    oos = [a for a in rows if a["kind"] == "out_of_scope"]
+    classes = [a.get("hallucination_class") for a in scoped]
+    return {
+        "faithfulness": ev.mean(a["faithfulness"] for a in scoped),
+        "unsupported_sentence_rate": ev.mean(float(a["unsupported_sentence"]) for a in scoped),
+        "correctness": ev.mean(a["correctness"] for a in scoped),
+        "key_term_recall": ev.mean(a["key_term_recall"] for a in scoped),
+        "context_recall": ev.mean(a.get("context_recall") for a in scoped),
+        "citation_precision": ev.mean(a["citation_precision"] for a in scoped),
+        "citation_support": ev.mean(a["citation_support"] for a in scoped),
+        "false_abstention_rate": ev.mean(float(a["false_abstention"]) for a in scoped),
+        "abstention_accuracy": ev.mean(float(a["correct_abstention"]) for a in oos),
+        "general_answer_cited_rate": ev.mean(float(a.get("general_answer_cited", False)) for a in oos),
+        "judge_supported": ev.mean(a.get("judge_supported") for a in scoped),
+        "hallucination_classes": {c: classes.count(c) for c in textmetrics.CLASSES} | {"Declined": classes.count(None)},
+        "mean_seconds": ev.mean(a.get("seconds") for a in rows),
+        "mean_retrieval_seconds": ev.mean(a.get("retrieval_seconds") for a in rows),
+        "mean_generation_seconds": ev.mean(a.get("generation_seconds") for a in rows),
+    }
+
+
+def hallucination_csv(report: dict) -> str:
+    """The brief's hallucination dataset: Question, Expected Answer, Source Evidence, AI Answer, and its class."""
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["dataset", "id", "question", "expected_answer", "source_evidence", "ai_answer", "class", "faithfulness"])
+    for d in report["datasets"]:
+        for a in d["answer_rows"]:
+            if a["kind"] == "out_of_scope":
+                continue
+            w.writerow([d["name"], a["id"], a["question"], a.get("expected", ""), a.get("evidence_text", ""), a["reply"],
+                        a.get("hallucination_class") or "Declined", a.get("faithfulness")])
+    return buf.getvalue()
+
+
 def run(args) -> dict:
     from companion import ai, chunking, evaluation as ev, graph as kg, offline, retrieval
     from platform_core import models
@@ -115,8 +161,9 @@ def run(args) -> dict:
             t = time.time()
             result = ai.answer_question(q["question"], sources, [], retrieve=retriever, k=args.k, with_text=True,
                                         graph=lesson_graph, graph_expand=args.graph)
-            row = ev.answer_metrics(result, q, sim)
+            row = ev.answer_metrics(result, q, sim, evidence_text(passages, q))
             row.update(id=q["id"], kind=q["kind"], question=q["question"], reply=result["reply"], engine=result["engine"],
+                       expected=q.get("expected", ""), evidence_text=evidence_text(passages, q),
                        seconds=round(time.time() - t, 2), retrieval_seconds=result["seconds"]["retrieval"],
                        generation_seconds=result["seconds"]["generation"],
                        cited=[s["loc"] for s in result["sources"]], invalid_citations=result["invalid_citations"])
@@ -127,22 +174,8 @@ def run(args) -> dict:
                 row["judge_supported"] = (sum(v["verdict"] == "supported" for v in verdicts) / len(verdicts)) if verdicts else None
             answers.append(row)
             print(f"  {q['id']} {row.get('faithfulness')} {row['seconds']}s", flush=True)
-        scoped = [a for a in answers if a["kind"] != "out_of_scope"]
         oos = [a for a in answers if a["kind"] == "out_of_scope"]
-        summary_answers = {
-            "faithfulness": ev.mean(a["faithfulness"] for a in scoped),
-            "hallucination_rate": ev.mean(float(a["hallucinated"]) for a in scoped),
-            "correctness": ev.mean(a["correctness"] for a in scoped),
-            "key_term_recall": ev.mean(a["key_term_recall"] for a in scoped),
-            "citation_precision": ev.mean(a["citation_precision"] for a in scoped),
-            "citation_support": ev.mean(a["citation_support"] for a in scoped),
-            "false_abstention_rate": ev.mean(float(a["false_abstention"]) for a in scoped),
-            "abstention_accuracy": ev.mean(float(a["correct_abstention"]) for a in oos),
-            "judge_supported": ev.mean(a.get("judge_supported") for a in scoped),
-            "mean_seconds": ev.mean(a["seconds"] for a in answers),
-            "mean_retrieval_seconds": ev.mean(a["retrieval_seconds"] for a in answers),
-            "mean_generation_seconds": ev.mean(a["generation_seconds"] for a in answers),
-        }
+        summary_answers = summarise_answers(answers)
         report["datasets"].append({"name": data["name"], "title": title, "passages": len(passages),
                                    "segmentation": structure["segmentation"], "index_seconds": round(index_seconds, 2),
                                    "questions": len(questions), "in_scope": len(in_scope), "out_of_scope": len(oos),
@@ -176,20 +209,10 @@ def rescore(args) -> dict:
             _context, numbered = rag.build_context(hits)
             result = {"reply": row["reply"], "retrieved": numbered, "covered": not ev.ABSTAIN.search(row["reply"]) or None,
                       "sources": [n for n in numbered if n["loc"] in row.get("cited", [])]}
-            row.update(ev.answer_metrics(result, q, sim))
-        scoped = [a for a in d["answer_rows"] if a["kind"] != "out_of_scope"]
-        oos = [a for a in d["answer_rows"] if a["kind"] == "out_of_scope"]
-        d["answers"].update({
-            "faithfulness": ev.mean(a["faithfulness"] for a in scoped),
-            "hallucination_rate": ev.mean(float(a["hallucinated"]) for a in scoped),
-            "correctness": ev.mean(a["correctness"] for a in scoped),
-            "key_term_recall": ev.mean(a["key_term_recall"] for a in scoped),
-            "citation_precision": ev.mean(a["citation_precision"] for a in scoped),
-            "citation_support": ev.mean(a["citation_support"] for a in scoped),
-            "false_abstention_rate": ev.mean(float(a["false_abstention"]) for a in scoped),
-            "abstention_accuracy": ev.mean(float(a["correct_abstention"]) for a in oos),
-            "general_answer_cited_rate": ev.mean(float(a["general_answer_cited"]) for a in oos),
-        })
+            row.update(ev.answer_metrics(result, q, sim, evidence_text(passages, q)))
+            row.update(expected=q.get("expected", ""), evidence_text=evidence_text(passages, q))
+        d["answers"].update({k: v for k, v in summarise_answers(d["answer_rows"]).items()
+                             if not k.startswith("mean_") and (k != "judge_supported" or v is not None)})
     old["rescored"] = time.strftime("%Y-%m-%d %H:%M:%S")
     return old
 
@@ -210,7 +233,11 @@ def markdown(report: dict) -> str:
         a = d["answers"]
         lines += ["", f"### Answers (full pipeline, {d['pipeline_mode']} retrieval)", "", "| Metric | Value |", "|---|---|"]
         for k, v in a.items():
-            lines.append(f"| {k.replace('_', ' ')} | {v} |")
+            if k != "hallucination_classes":
+                lines.append(f"| {k.replace('_', ' ')} | {v} |")
+        if a.get("hallucination_classes"):
+            lines += ["", "### Hallucination classes (brief §14)", "", "| Class | Answers |", "|---|---|"]
+            lines += [f"| {c} | {n} |" for c, n in a["hallucination_classes"].items()]
         lines.append("")
     return "\n".join(lines)
 
@@ -232,5 +259,6 @@ if __name__ == "__main__":
     stem = f"rag-{report['engine']}-{'embed' if report['embedding_model'] else 'bm25'}-{time.strftime('%Y%m%d-%H%M')}"
     (out / f"{stem}.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
     (out / f"{stem}.md").write_text(markdown(report), encoding="utf-8")
+    (out / f"{stem}-hallucination.csv").write_text(hallucination_csv(report), encoding="utf-8")
     print(markdown(report))
     print(f"\nWritten: {out / stem}.json and .md")

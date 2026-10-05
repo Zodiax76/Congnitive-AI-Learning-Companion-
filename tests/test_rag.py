@@ -132,9 +132,9 @@ def test_answer_metrics_catch_unsupported_claims():
                 "retrieved": context, "sources": context, "covered": True}
     sim = ev.Similarity()
     good, bad = ev.answer_metrics(faithful, q, sim), ev.answer_metrics(invented, q, sim)
-    assert good["faithfulness"] == 1.0 and not good["hallucinated"] and good["citation_precision"] == 1.0
+    assert good["faithfulness"] == 1.0 and not good["unsupported_sentence"] and good["citation_precision"] == 1.0
     assert good["citation_support"] == 1.0 and good["key_term_recall"] == 1.0
-    assert bad["faithfulness"] == 0.5 and bad["hallucinated"]
+    assert bad["faithfulness"] == 0.5 and bad["unsupported_sentence"]
     declined = ev.answer_metrics({"reply": rag_not_covered(), "retrieved": [], "sources": [], "covered": False},
                                  {"kind": "out_of_scope", "evidence": []}, sim)
     assert declined["abstained"] and declined["correct_abstention"] and not declined["general_answer_cited"]
