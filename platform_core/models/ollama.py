@@ -1,20 +1,44 @@
-"""Ollama providers: the project's own local instance (port 11435 by default)."""
+"""Ollama providers: the project's own local instance (port 11435 by default).
+
+Brief section 12: lecture text must not leave the machine. A host that isn't local (privacy.is_local)
+counts as unavailable, so the platform falls back to its offline engine instead of sending anything,
+unless COMPANION_ALLOW_REMOTE_AI=1 says a remote host is intended.
+"""
+import logging
 import time
 
 import httpx
 import numpy as np
 
-from .. import config, metrics
+from .. import config, metrics, privacy
 from .base import Embedder, LanguageModel, ModelError
 
 SEED = 42           # fixed seed + low temperature: the same input gives the same output
 TEMPERATURE = 0.2
 
 _tags_cache: dict[str, tuple[float, dict]] = {}
+log = logging.getLogger("companion.models")
+_warned: set[str] = set()
+
+
+def permitted(host: str) -> bool:
+    if privacy.is_local(host) or privacy.remote_allowed():
+        return True
+    if host not in _warned:
+        _warned.add(host)
+        log.warning("refusing model host %s: not local (set COMPANION_ALLOW_REMOTE_AI=1 if intended)", host)
+    return False
+
+
+def _guard(host: str) -> None:
+    if not permitted(host):
+        raise ModelError(f"model host {host} is not local; lecture text is not sent off this machine")
 
 
 def installed(host: str) -> dict[str, str]:
-    """{model name: digest} on an Ollama instance, or {} when it isn't running. Cached 10 s."""
+    """{model name: digest} on an Ollama instance, or {} when it isn't running or isn't local. Cached 10 s."""
+    if not permitted(host):
+        return {}
     cached = _tags_cache.get(host)
     if cached and time.time() - cached[0] < 10:
         return cached[1]
@@ -56,6 +80,7 @@ class OllamaLLM(LanguageModel):
                 "options": {"temperature": TEMPERATURE, "seed": SEED, "num_ctx": num_ctx, "num_predict": max_tokens}}
         if schema:
             body["format"] = schema  # Ollama constrains decoding to this JSON schema
+        _guard(self.host)
         try:
             with metrics.Timer(metrics.MODEL_SECONDS, kind="llm", model=self.name):
                 r = httpx.post(f"{self.host}/api/chat", json=body, timeout=httpx.Timeout(1800, connect=5))
@@ -85,6 +110,7 @@ class OllamaEmbedder(Embedder):
     def embed(self, texts: list[str]) -> np.ndarray:
         if not self.name:
             raise ModelError("no embedding model configured")
+        _guard(self.host)
         vectors = []
         try:
             with metrics.Timer(metrics.MODEL_SECONDS, kind="embed", model=self.name):
