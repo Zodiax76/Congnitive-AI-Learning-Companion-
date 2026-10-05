@@ -21,7 +21,7 @@ from platform_core import audit, auth, crypto, db, http, queue, storage
 from platform_core.service import client_ip, create_app
 
 from . import pipeline, store
-from .store import LEVEL_HELP, LEVELS, Access
+from .store import ITEM_HELP, ITEMS, LEGACY, PERM_HELP, PERMS, Access, Grant
 
 log = logging.getLogger("companion.learning")
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
@@ -169,6 +169,18 @@ def _summary_row(conn, acc: Access, lesson: dict, user_id: int, names: dict) -> 
     }
 
 
+def shared_analysis(analysis: dict, g: Grant) -> dict:
+    """The study kit, cut to the items a share covers. Difficulty and study time always show."""
+    out = {k: analysis[k] for k in ("difficulty", "difficulty_reason", "study_minutes", "topics") if k in analysis}
+    if "summary" in g.items:
+        out.update({k: v for k, v in analysis.items() if k not in ("graph", "relations")})
+    if "graph" in g.items:
+        out.update({k: analysis[k] for k in ("graph", "relations", "concepts", "glossary") if k in analysis})
+    out.setdefault("concepts", [])
+    out.setdefault("sections", [])
+    return out
+
+
 def _source_card(meta: dict) -> dict:
     """The few source facts a library card shows."""
     return {k: meta[k] for k in ("thumbnail", "duration", "pages", "channel", "kind", "transcript_source") if meta.get(k)}
@@ -204,9 +216,13 @@ def get_lesson(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     for ch in analysis.get("sections", []):   # what practice each chapter links to
         ch["question_count"] = sum(1 for q in questions if q["chapter_id"] == ch.get("id"))
         ch["card_count"] = card_chapters.get(ch.get("id"), 0)
-    return {**row, "source_ref": lesson["source_ref"] if lesson["source_type"] == "youtube" else "",
-            "segments": db.loads(lesson["segments"], []), "analysis": analysis,
-            "notes_md": lesson["notes_md"], "quiz": questions, "flashcard_count": cards,
+    g: Grant = lesson["grant"]
+    lecture = "lecture" in g.items
+    return {**row, "source_ref": lesson["source_ref"] if lesson["source_type"] == "youtube" and lecture else "",
+            "segments": db.loads(lesson["segments"], []) if lecture else [], "analysis": shared_analysis(analysis, g),
+            "notes_md": lesson["notes_md"] if "notes" in g.items else "", "quiz": questions if "quiz" in g.items else [],
+            "flashcard_count": cards if "flashcards" in g.items else 0,
+            "perms": sorted(g.perms, key=PERMS.index), "items": sorted(g.items, key=ITEMS.index),
             "concept_mastery": list(mastery.values()), "provenance": db.loads(lesson["provenance"], {}),
             "source_sha256": lesson["source_sha256"], "source_meta": db.loads(lesson["source_meta"], {}),
             "structure": db.loads(lesson["structure"], {})}
@@ -216,7 +232,7 @@ def get_lesson(lesson_id: int, user: auth.User = Depends(auth.current_user)):
 def lesson_passages(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     """The search passages (chunks) the lesson was indexed as, with their metadata."""
     with db.connect(DB) as conn:
-        lesson = Access(conn).load(lesson_id, user.id)
+        lesson = Access(conn).load(lesson_id, user.id, item="lecture")
     try:
         stored = http.get_json("rag", f"/internal/index/{lesson_id}/passages")
     except Exception:
@@ -231,7 +247,7 @@ def lesson_passages(lesson_id: int, user: auth.User = Depends(auth.current_user)
 def delete_lesson(lesson_id: int, request: Request, user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
         lesson = Access(conn).load(lesson_id, user.id)
-        if lesson["access"] != "owner":
+        if not lesson["grant"].owner:
             raise HTTPException(403, "Only the owner can delete a lesson")
         for sql in ("DELETE FROM quiz_attempts WHERE question_id IN (SELECT id FROM quiz_questions WHERE lesson_id=?)",
                     "DELETE FROM quiz_questions WHERE lesson_id=?",
@@ -307,8 +323,8 @@ def build_report(conn, lesson: dict, user: auth.User) -> dict:
     }
 
 
-def _ready(conn, lesson_id: int, user: auth.User) -> dict:
-    lesson = Access(conn).load(lesson_id, user.id)
+def _ready(conn, lesson_id: int, user: auth.User, need: str = "view", item: str = "report") -> dict:
+    lesson = Access(conn).load(lesson_id, user.id, need=need, item=item)
     if lesson["status"] != "ready":
         raise HTTPException(409, "This lesson is still being processed")
     return lesson
@@ -323,7 +339,7 @@ def lesson_report(lesson_id: int, user: auth.User = Depends(auth.current_user)):
 @app.get("/api/lessons/{lesson_id}/report.pdf")
 def lesson_report_pdf(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
-        lesson = _ready(conn, lesson_id, user)
+        lesson = _ready(conn, lesson_id, user, need="download")
         report = build_report(conn, lesson, user)
     return Response(exports.report_pdf(report), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{_safe_name(lesson["title"])}_report.pdf"'})
@@ -332,7 +348,7 @@ def lesson_report_pdf(lesson_id: int, user: auth.User = Depends(auth.current_use
 @app.get("/api/lessons/{lesson_id}/flashcards.apkg")
 def lesson_anki(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
-        lesson = _ready(conn, lesson_id, user)
+        lesson = _ready(conn, lesson_id, user, need="download", item="flashcards")
         cards = db.all_(conn, "SELECT id, concept, front, back FROM flashcards WHERE lesson_id=? ORDER BY id", lesson_id)
     return Response(exports.anki_deck(lesson_id, lesson["title"], cards), media_type="application/octet-stream",
                     headers={"Content-Disposition": f'attachment; filename="{_safe_name(lesson["title"])}.apkg"'})
@@ -343,7 +359,7 @@ def lesson_transcript(lesson_id: int, fmt: str, user: auth.User = Depends(auth.c
     if fmt not in ("srt", "txt"):
         raise HTTPException(404, "Use transcript.srt or transcript.txt")
     with db.connect(DB) as conn:
-        lesson = Access(conn).load(lesson_id, user.id)
+        lesson = Access(conn).load(lesson_id, user.id, need="download", item="lecture")
     segments = db.loads(lesson["segments"], [])
     if fmt == "srt" and not any(s.get("start") is not None for s in segments):
         raise HTTPException(400, "This material has no timestamps; download transcript.txt instead")
@@ -354,7 +370,7 @@ def lesson_transcript(lesson_id: int, fmt: str, user: auth.User = Depends(auth.c
 @app.get("/api/lessons/{lesson_id}/notes.md")
 def download_notes(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     with db.connect(DB) as conn:
-        lesson = Access(conn).load(lesson_id, user.id)
+        lesson = Access(conn).load(lesson_id, user.id, need="download", item="notes")
     return PlainTextResponse(lesson["notes_md"], media_type="text/markdown",
                              headers={"Content-Disposition": f'attachment; filename="{_safe_name(lesson["title"])}.md"'})
 
@@ -369,7 +385,7 @@ MEDIA_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", "
 def lesson_media(lesson_id: int, range: str | None = Header(default=None), user: auth.User = Depends(auth.current_user)):
     """The uploaded original, decrypted on the fly. Supports byte ranges so video seeking works."""
     with db.connect(DB) as conn:
-        lesson = Access(conn).load(lesson_id, user.id)
+        lesson = Access(conn).load(lesson_id, user.id, item="lecture")
     if lesson["source_type"] not in ("audio", "video", "pdf"):
         raise HTTPException(404, "No media for this lesson")
     files, key = storage.store(), lesson["source_ref"]
@@ -407,7 +423,7 @@ def attempt(question_id: int, body: AttemptIn, user: auth.User = Depends(auth.re
         q = db.one(conn, "SELECT * FROM quiz_questions WHERE id=?", question_id)
         if not q:
             raise HTTPException(404, "Question not found")
-        Access(conn).load(q["lesson_id"], user.id)
+        Access(conn).load(q["lesson_id"], user.id, need="interact", item="quiz")
     result = {"answer_index": q["answer_index"], "answer_text": q["answer_text"], "explanation": q["explanation"]}
     if q["qtype"] in practice.TEXT:
         if not (body.answer or "").strip():
@@ -439,7 +455,7 @@ def due_cards(lesson_id: int, chapter: str | None = None, bloom: str | None = No
     """Cards due now: new cards plus reviews whose interval has elapsed, most overdue first.
     Optionally only one chapter's cards, or one cognitive level's."""
     with db.connect(DB) as conn:
-        Access(conn).load(lesson_id, user.id)
+        Access(conn).load(lesson_id, user.id, need="interact", item="flashcards")
         cards = db.all_(conn, f"""
             SELECT f.id, f.concept, f.front, f.back, f.bloom, f.chapter_id, f.loc, r.due_at, r.reps, r.interval_days
             FROM flashcards f LEFT JOIN card_reviews r ON r.card_id = f.id AND r.user_id = ?
@@ -464,7 +480,7 @@ def review_card(card_id: int, body: ReviewIn, user: auth.User = Depends(auth.req
         card = db.one(conn, "SELECT * FROM flashcards WHERE id=?", card_id)
         if not card:
             raise HTTPException(404, "Card not found")
-        Access(conn).load(card["lesson_id"], user.id)
+        Access(conn).load(card["lesson_id"], user.id, need="interact", item="flashcards")
         state = db.one(conn, "SELECT * FROM card_reviews WHERE user_id=? AND card_id=?", user.id, card_id)
         ease, interval, reps = learning.sm2(state["ease"] if state else 2.5, state["interval_days"] if state else 0,
                                             state["reps"] if state else 0, grade)
@@ -501,7 +517,7 @@ def _deck(conn, user_id: int, lesson_ids: list[int]) -> tuple[list[dict], dict, 
 def deck_stats(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     """This lesson's deck: due, new, learning, young, mastered, retention, the week's forecast."""
     with db.connect(DB) as conn:
-        Access(conn).load(lesson_id, user.id)
+        Access(conn).load(lesson_id, user.id, item="flashcards")
         return srs.stats(*_deck(conn, user.id, [lesson_id]))
 
 
@@ -510,7 +526,7 @@ def todays_review(limit: int = 50, user: auth.User = Depends(auth.current_user))
     """Today's review across every lesson the learner can study: the numbers and the due cards."""
     with db.connect(DB) as conn:
         acc = Access(conn)
-        ids = sorted(acc.visible_ids(user.id))
+        ids = sorted(acc.visible_ids(user.id, item="flashcards", need="interact"))
         ready = [r["id"] for r in db.all_(conn, f"SELECT id FROM lessons WHERE status='ready' AND id IN ({db.placeholders(ids)})", *ids)] if ids else []
         stats = srs.stats(*_deck(conn, user.id, ready)) if ready else srs.stats([], {}, [])
         titles = {r["id"]: r["title"] for r in db.all_(conn, f"SELECT id, title FROM lessons WHERE id IN ({db.placeholders(ready)})", *ready)} if ready else {}
@@ -541,7 +557,7 @@ def adaptive_next(lesson_id: int, last: int | None = None, user: auth.User = Dep
     """Adaptive practice (brief section 7): the next question up Bloom's taxonomy, why it was chosen,
     and the learner's ladder for every concept."""
     with db.connect(DB) as conn:
-        lesson = Access(conn).load(lesson_id, user.id)
+        lesson = Access(conn).load(lesson_id, user.id, need="interact", item="quiz")
         questions = db.all_(conn, f"SELECT {PUBLIC_QUESTION} FROM quiz_questions WHERE lesson_id=? ORDER BY id", lesson_id)
         attempts = db.all_(conn, """SELECT a.question_id, a.correct, a.created_at FROM quiz_attempts a
                                     JOIN quiz_questions q ON q.id = a.question_id WHERE a.user_id=? AND q.lesson_id=?""",
@@ -560,7 +576,7 @@ def adaptive_next(lesson_id: int, last: int | None = None, user: auth.User = Dep
 def bloom_profile(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     """Per Bloom level: how many questions, how many answered, how many right (latest answer each)."""
     with db.connect(DB) as conn:
-        Access(conn).load(lesson_id, user.id)
+        Access(conn).load(lesson_id, user.id, item="quiz")
         rows = db.all_(conn, """
             SELECT q.bloom, COUNT(DISTINCT q.id) AS questions, COUNT(a.id) AS answered, COALESCE(SUM(a.correct), 0) AS correct
             FROM quiz_questions q LEFT JOIN quiz_attempts a ON a.question_id = q.id AND a.user_id = ? AND a.id IN (
@@ -581,7 +597,7 @@ class ExplainIn(BaseModel):
 def explain_back(lesson_id: int, body: ExplainIn, user: auth.User = Depends(auth.require("lesson:study"))):
     """Feynman technique: the learner explains a concept in their own words and gets graded."""
     with db.connect(DB) as conn:
-        lesson = Access(conn).load(lesson_id, user.id)
+        lesson = Access(conn).load(lesson_id, user.id, need="interact", item="summary")
     analysis = db.loads(lesson["analysis"], {})
     concept = next((c for c in analysis.get("concepts", []) + analysis.get("glossary", [])
                     if c["term"].lower() == body.concept.lower()), None)
@@ -604,71 +620,111 @@ def explain_back(lesson_id: int, body: ExplainIn, user: auth.User = Depends(auth
 class ShareIn(BaseModel):
     group_id: int | None = None
     user_id: int | None = None
-    permission: str = Field(default="view", pattern="^(view|reshare|edit)$")
+    # Either the permissions and items themselves (brief section 10), or a level as before.
+    perms: list[str] | None = None
+    items: list[str] | None = None
+    permission: str | None = Field(default=None, pattern="^(view|reshare|edit)$")
     note: str = Field(default="", max_length=300)
+
+
+def requested(perms, items, permission) -> Grant:
+    perms = set(perms) if perms is not None else set(LEGACY[permission or "view"])
+    items = set(items) if items is not None else set(ITEMS)
+    unknown = (perms - set(PERMS)) | (items - set(ITEMS))
+    if unknown:
+        raise HTTPException(422, f"Unknown permission or item: {', '.join(sorted(unknown))}")
+    if not items:
+        raise HTTPException(422, "Share at least one item")
+    return Grant(perms | {"view"}, items)
+
+
+def _check_within(want: Grant, mine: Grant) -> None:
+    """A sharer passes on at most what they hold themselves."""
+    extra_p, extra_i = want.perms - mine.perms, want.items - mine.items
+    if extra_p or extra_i:
+        what = ", ".join(sorted(extra_p | extra_i))
+        raise HTTPException(403, f"You can't grant {what}: it isn't yours to give (you have {mine.label} access)")
+
+
+def _grant_row(g: Grant) -> tuple[str, str, str]:
+    return g.label, json.dumps(sorted(g.perms, key=PERMS.index)), json.dumps(sorted(g.items, key=ITEMS.index))
 
 
 @app.post("/api/lessons/{lesson_id}/share")
 def share_lesson(lesson_id: int, body: ShareIn, request: Request, user: auth.User = Depends(auth.current_user)):
     if (body.group_id is None) == (body.user_id is None):
         raise HTTPException(400, "Share with exactly one group or one person")
+    want = requested(body.perms, body.items, body.permission)
     with db.connect(DB) as conn:
         lesson = Access(conn).load(lesson_id, user.id, need="reshare")
         if lesson["status"] != "ready":
             raise HTTPException(400, "Wait until the lesson has finished processing")
-        if LEVELS[body.permission] > min(LEVELS[lesson["access"]], LEVELS["edit"]):
-            raise HTTPException(403, f"You can't grant {body.permission} access; you have {lesson['access']} access")
+        _check_within(want, lesson["grant"])
         if body.group_id is not None:
             if body.group_id not in http.get_json("users", f"/internal/users/{user.id}/groups"):
                 raise HTTPException(403, "Join the group first")
         elif not http.get_json("users", "/internal/connected", params={"a": user.id, "b": body.user_id})["connected"]:
             raise HTTPException(403, "Connect with this person before sharing directly")
+        label, perms, items = _grant_row(want)
         existing = db.one(conn, """SELECT id FROM shares WHERE lesson_id=? AND from_user_id=? AND group_id IS ? AND to_user_id IS ?""",
                           lesson_id, user.id, body.group_id, body.user_id)
         if existing:
-            conn.execute("UPDATE shares SET permission=?, note=? WHERE id=?", (body.permission, body.note, existing["id"]))
+            conn.execute("UPDATE shares SET permission=?, perms=?, items=?, note=? WHERE id=?",
+                         (label, perms, items, body.note, existing["id"]))
         else:
-            db.insert(conn, """INSERT INTO shares (lesson_id, from_user_id, group_id, to_user_id, permission, note, created_at)
-                               VALUES (?,?,?,?,?,?,?)""", lesson_id, user.id, body.group_id, body.user_id,
-                      body.permission, body.note, db.now())
+            db.insert(conn, """INSERT INTO shares (lesson_id, from_user_id, group_id, to_user_id, permission, perms, items, note, created_at)
+                               VALUES (?,?,?,?,?,?,?,?,?)""", lesson_id, user.id, body.group_id, body.user_id,
+                      label, perms, items, body.note, db.now())
+    shared = "everything" if want.items == set(ITEMS) else ", ".join(sorted(want.items, key=ITEMS.index))
     note = f" — {body.note}" if body.note else ""
-    announcement = f"📚 shared “{lesson['title']}” ({body.permission} access){note}"
+    announcement = f"📚 shared “{lesson['title']}” ({shared}; {', '.join(sorted(want.perms, key=PERMS.index))}){note}"
     if body.group_id is not None:
         http.notify("chat", "/internal/group-messages", {"group_id": body.group_id, "user_id": user.id, "content": announcement})
     else:
         http.notify("chat", "/internal/direct-messages", {"sender_id": user.id, "recipient_id": body.user_id,
                                                            "body": announcement + f" — open it from your Library (lesson #{lesson_id})"})
     record(request, "share.grant", user, target_type="lesson", target_id=lesson_id,
-           details={"group_id": body.group_id, "user_id": body.user_id, "permission": body.permission})
-    return {"ok": True}
+           details={"group_id": body.group_id, "user_id": body.user_id, "perms": sorted(want.perms), "items": sorted(want.items)})
+    return {"ok": True, "permission": label}
 
 
 @app.get("/api/lessons/{lesson_id}/access")
 def lesson_access(lesson_id: int, user: auth.User = Depends(auth.current_user)):
-    """Who can open this lesson and how. The owner sees every grant; others see the ones they made."""
+    """Who can open this lesson and what they may do. The owner sees every grant; others see the ones they made."""
+    from .store import share_grant
+
     with db.connect(DB) as conn:
         lesson = Access(conn).load(lesson_id, user.id)
         rows = db.all_(conn, "SELECT * FROM shares WHERE lesson_id = ? ORDER BY created_at", lesson_id)
-    if lesson["access"] != "owner":
+    g: Grant = lesson["grant"]
+    if not g.owner:
         rows = [r for r in rows if r["from_user_id"] == user.id]
     names = {}
     try:
         ids = {r["from_user_id"] for r in rows} | {r["to_user_id"] for r in rows if r["to_user_id"]}
         for u in (http.get_json("users", "/internal/users", params={"ids": ",".join(map(str, ids))}) if ids else []):
             names[u["id"]] = u
-        groups = {g["id"]: g["name"] for g in http.call("users", "GET", "/api/groups", user_token=user.token).json()}
+        groups = {gr["id"]: gr["name"] for gr in http.call("users", "GET", "/api/groups", user_token=user.token).json()}
     except Exception:
         groups = {}
-    grants = [{"id": r["id"], "permission": r["permission"], "note": r["note"], "created_at": r["created_at"],
-               "from_user_id": r["from_user_id"], "granted_by": names.get(r["from_user_id"], {}).get("display_name", "?"),
-               "group_id": r["group_id"], "group_name": groups.get(r["group_id"], f"group #{r['group_id']}") if r["group_id"] else None,
-               "to_user_id": r["to_user_id"], "user_name": names.get(r["to_user_id"], {}).get("display_name"),
-               "username": names.get(r["to_user_id"], {}).get("username")} for r in rows]
-    return {"your_access": lesson["access"], "levels": LEVEL_HELP, "grants": grants}
+    grants = []
+    for r in rows:
+        sg = share_grant(r)
+        grants.append({"id": r["id"], "permission": r["permission"], "perms": sorted(sg.perms, key=PERMS.index),
+                       "items": sorted(sg.items, key=ITEMS.index), "note": r["note"], "created_at": r["created_at"],
+                       "from_user_id": r["from_user_id"], "granted_by": names.get(r["from_user_id"], {}).get("display_name", "?"),
+                       "group_id": r["group_id"],
+                       "group_name": groups.get(r["group_id"], f"group #{r['group_id']}") if r["group_id"] else None,
+                       "to_user_id": r["to_user_id"], "user_name": names.get(r["to_user_id"], {}).get("display_name"),
+                       "username": names.get(r["to_user_id"], {}).get("username")})
+    return {"your_access": g.label, "your_perms": sorted(g.perms, key=PERMS.index), "your_items": sorted(g.items, key=ITEMS.index),
+            "perms": PERM_HELP, "items": ITEM_HELP, "grants": grants}
 
 
 class PermissionIn(BaseModel):
-    permission: str = Field(pattern="^(view|reshare|edit)$")
+    perms: list[str] | None = None
+    items: list[str] | None = None
+    permission: str | None = Field(default=None, pattern="^(view|reshare|edit)$")
 
 
 def _own_share(conn, share_id: int, user_id: int) -> dict:
@@ -684,14 +740,62 @@ def _own_share(conn, share_id: int, user_id: int) -> dict:
 
 @app.put("/api/shares/{share_id}")
 def change_permission(share_id: int, body: PermissionIn, request: Request, user: auth.User = Depends(auth.current_user)):
+    from .store import share_grant
+
+    want = requested(body.perms, body.items, body.permission)
     with db.connect(DB) as conn:
         share = _own_share(conn, share_id, user.id)
         if not share["is_owner"]:
-            raise HTTPException(403, "Only the owner can change permission levels")
-        conn.execute("UPDATE shares SET permission=? WHERE id=?", (body.permission, share_id))
+            raise HTTPException(403, "Only the owner can change what a share allows")
+        before = share_grant(share)
+        label, perms, items = _grant_row(want)
+        conn.execute("UPDATE shares SET permission=?, perms=?, items=? WHERE id=?", (label, perms, items, share_id))
     record(request, "share.change", user, target_type="share", target_id=share_id,
-           details={"lesson_id": share["lesson_id"], "from": share["permission"], "to": body.permission})
-    return {"ok": True}
+           details={"lesson_id": share["lesson_id"], "from": sorted(before.perms | before.items), "to": sorted(want.perms | want.items)})
+    return {"ok": True, "permission": label}
+
+
+@app.post("/api/lessons/{lesson_id}/copy")
+def copy_lesson(lesson_id: int, request: Request, user: auth.User = Depends(auth.require("lesson:create"))):
+    """Copy a shared lesson into your own library: the items you were given, without anyone's progress."""
+    with db.connect(DB) as conn:
+        lesson = Access(conn).load(lesson_id, user.id, need="copy")
+        if lesson["status"] != "ready":
+            raise HTTPException(400, "Wait until the lesson has finished processing")
+        g: Grant = lesson["grant"]
+        source_ref, source_type = lesson["source_ref"], lesson["source_type"]
+        if "lecture" not in g.items:
+            source_ref, source_type = "", "text"
+        elif source_type not in ("youtube", "sample") and source_ref:   # its own encrypted copy, so deleting either is safe
+            files = storage.store()
+            new_key = re.sub(r"(\.\w+)$", f"-copy{int(time.time() * 1000)}\\1", source_ref)
+            with files.decrypted_copy(source_ref, suffix=Path(source_ref).suffix) as plain:
+                files.save(new_key, plain)
+            source_ref = new_key
+        analysis = shared_analysis(db.loads(lesson["analysis"], {}), g)
+        new_id = db.insert(conn, """INSERT INTO lessons (owner_id, title, source_type, source_ref, status, status_detail, engine,
+                                    segments, analysis, notes_md, provenance, source_sha256, indexed_chunks, source_meta, structure,
+                                    created_at) VALUES (?,?,?,?, 'ready', '', ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)""",
+                           user.id, f"{lesson['title']} (copy)"[:200], source_type, source_ref, lesson["engine"],
+                           lesson["segments"] if "lecture" in g.items else "[]", json.dumps(analysis),
+                           lesson["notes_md"] if "notes" in g.items else "",
+                           json.dumps({**db.loads(lesson["provenance"], {}), "copied_from": lesson_id}),
+                           lesson["source_sha256"], lesson["source_meta"] if "lecture" in g.items else "{}",
+                           lesson["structure"], db.now())
+        if "quiz" in g.items:
+            conn.execute("""INSERT INTO quiz_questions (lesson_id, concept, question, options, answer_index, explanation, bloom,
+                            qtype, difficulty, answer_text, accept, chapter_id, loc)
+                            SELECT ?, concept, question, options, answer_index, explanation, bloom, qtype, difficulty,
+                                   answer_text, accept, chapter_id, loc FROM quiz_questions WHERE lesson_id=?""", (new_id, lesson_id))
+        if "flashcards" in g.items:
+            conn.execute("""INSERT INTO flashcards (lesson_id, concept, front, back, bloom, chapter_id, loc)
+                            SELECT ?, concept, front, back, bloom, chapter_id, loc FROM flashcards WHERE lesson_id=?""",
+                         (new_id, lesson_id))
+    if "lecture" in g.items:   # the copy gets its own search index
+        queue.enqueue("lesson.index", {"lesson_id": new_id, "then_generate": False}, dedupe_key=f"index:{new_id}")
+    record(request, "lesson.copy", user, target_type="lesson", target_id=new_id,
+           details={"from": lesson_id, "items": sorted(g.items)})
+    return {"id": new_id}
 
 
 @app.delete("/api/shares/{share_id}")
@@ -850,11 +954,79 @@ def internal_share_counts(ids: str = ""):
 
 @app.get("/internal/lessons/{lesson_id}/material", dependencies=[internal])
 def internal_material(lesson_id: int, user_id: int):
-    """A lesson's text for the chat service, after checking the user may read it."""
+    """A lesson's text for the chat service, after checking the user may chat with it."""
     with db.connect(DB) as conn:
-        lesson = Access(conn).load(lesson_id, user_id)
+        lesson = Access(conn).load(lesson_id, user_id, need="interact", item="lecture")
     return {"lesson_id": lesson_id, "title": lesson["title"], "status": lesson["status"],
             "segments": db.loads(lesson["segments"], []), "graph": _lesson_graph(lesson)}
+
+
+ORDINALS = {w: i for i, w in enumerate(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
+                                          "ninth", "tenth"], start=1)}
+_ORDINAL = re.compile(r"\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,2}(?:st|nd|rd|th))"
+                      r"\s+(?:key\s+)?(?:concept|term|idea)\b", re.I)
+_LOC = re.compile(r"^\[?\s*(?:(\d{1,2}(?::\d{2}){1,2})|p(?:age|\.)?\s*(\d{1,4}))\s*\]?$", re.I)
+
+
+def ordinal_concept(text: str) -> int | None:
+    """"the third concept from the lecture" → 3."""
+    m = _ORDINAL.search(text or "")
+    if not m:
+        return None
+    word = m.group(1).lower()
+    return ORDINALS.get(word) or int(re.sub(r"\D", "", word))
+
+
+def normal_loc(loc: str) -> str:
+    """'18:42', '[18:42]', 'p. 14', 'page 14' → the locator form the browser links: '[18:42]' or '[p. 14]'."""
+    if not loc.strip():
+        return ""
+    m = _LOC.match(loc.strip())
+    if not m:
+        raise HTTPException(422, "A reference points at a time like 18:42 or a page like p. 14")
+    return f"[{m.group(1)}]" if m.group(1) else f"[p. {int(m.group(2))}]"
+
+
+@app.get("/internal/lessons/{lesson_id}/reference", dependencies=[internal])
+def internal_reference(lesson_id: int, user_id: int, loc: str = "", concept: str = "", text: str = ""):
+    """What a private message points at (brief section 10.2): a lesson, and a moment or page in it, or
+    one of its concepts. The sender must be able to open the lesson. Without a concept or a locator,
+    "the third concept" in the message picks the lesson's third concept."""
+    with db.connect(DB) as conn:
+        lesson = Access(conn).load(lesson_id, user_id)
+    g: Grant = lesson["grant"]
+    concepts = shared_analysis(db.loads(lesson["analysis"], {}), g).get("concepts", [])
+    found = None
+    if concept.strip():
+        found = next((c for c in concepts if c["term"].lower() == concept.strip().lower()), None)
+        if not found:
+            raise HTTPException(422, f"“{concept.strip()}” isn't one of this lesson's concepts")
+    elif not loc.strip() and (n := ordinal_concept(text)):
+        found = concepts[n - 1] if n <= len(concepts) else None
+    loc = normal_loc(loc) or (found or {}).get("loc", "")
+    return {"lesson_id": lesson_id, "title": lesson["title"], "loc": loc, "concept": found["term"] if found else "",
+            "kind": "page" if loc.startswith("[p") else "timestamp" if loc else ""}
+
+
+class BlockIn(BaseModel):
+    blocker_id: int
+    blocked_id: int
+
+
+@app.post("/internal/blocked", dependencies=[internal])
+def internal_blocked(body: BlockIn):
+    """Someone blocked someone: what the blocker shared with them directly is withdrawn."""
+    with db.connect(DB) as conn:
+        n = conn.execute("DELETE FROM shares WHERE from_user_id=? AND to_user_id=?", (body.blocker_id, body.blocked_id)).rowcount
+    return {"withdrawn": n}
+
+
+@app.get("/internal/lessons/visible", dependencies=[internal])
+def internal_visible(user_id: int, ids: str = ""):
+    """Which of these lessons the user can open: a reference in a message only links for someone it's shared with."""
+    with db.connect(DB) as conn:
+        mine = Access(conn).visible_ids(user_id)
+    return {"visible": sorted(set(_ids(ids)) & mine)}
 
 
 def _lesson_graph(lesson: dict) -> dict:
@@ -871,7 +1043,7 @@ def _lesson_graph(lesson: dict) -> dict:
 def library_graph(user: auth.User = Depends(auth.current_user)):
     """One knowledge graph over every ready lesson the learner can study, concepts merged by name."""
     with db.connect(DB) as conn:
-        ids = sorted(Access(conn).visible_ids(user.id))
+        ids = sorted(Access(conn).visible_ids(user.id, item="graph"))
         lessons = db.all_(conn, f"SELECT id, title, status, analysis, segments FROM lessons WHERE status='ready' "
                                 f"AND id IN ({db.placeholders(ids)})", *ids) if ids else []
     merged = kg.merge([({"id": l["id"], "title": l["title"]}, _lesson_graph(l)) for l in lessons])

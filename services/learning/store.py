@@ -106,7 +106,9 @@ CREATE TABLE IF NOT EXISTS shares (
     from_user_id INTEGER NOT NULL,
     group_id INTEGER,
     to_user_id INTEGER,
-    permission TEXT NOT NULL DEFAULT 'view',   -- view | reshare | edit
+    permission TEXT NOT NULL DEFAULT 'view',   -- view | reshare | edit: the summary; perms/items are the detail
+    perms TEXT,                                 -- JSON list of PERMS; NULL for shares made before section 10
+    items TEXT,                                 -- JSON list of ITEMS; NULL means everything
     note TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL
 );
@@ -132,7 +134,9 @@ MIGRATIONS = [("lessons", "source_meta", "TEXT NOT NULL DEFAULT '{}'"),   # Phas
               ("card_reviews", "reviews", "INTEGER NOT NULL DEFAULT 0"),      # brief section 8
               ("card_reviews", "successes", "INTEGER NOT NULL DEFAULT 0"),
               ("card_reviews", "failures", "INTEGER NOT NULL DEFAULT 0"),
-              ("card_reviews", "first_reviewed_at", "REAL")]
+              ("card_reviews", "first_reviewed_at", "REAL"),
+              ("shares", "perms", "TEXT"),                                     # brief section 10
+              ("shares", "items", "TEXT")]
 
 
 def init():
@@ -182,19 +186,54 @@ def explanation_text(row: dict) -> str:
     return crypto.decrypt_text(row["text"])
 
 
-# ---------------------------------------------------------------- permissions
+# ---------------------------------------------------------------- permissions (brief section 10)
 
-LEVELS = {"view": 1, "reshare": 2, "edit": 3, "owner": 4}
-LEVEL_HELP = {"view": "study it", "reshare": "study it and share it on", "edit": "study, share, rename and regenerate it"}
+# What a share allows, and what it covers. The owner controls both; a sharer can pass on at most
+# what they hold themselves.
+PERMS = ["view", "interact", "copy", "download", "reshare", "edit"]
+PERM_HELP = {"view": "open it and read what is shared", "interact": "take its quizzes, review its flashcards, chat with it",
+             "copy": "copy it into their own library", "download": "download its report, notes, deck and transcript",
+             "reshare": "share it on (never with more than they have)", "edit": "rename and regenerate it"}
+ITEMS = ["lecture", "summary", "notes", "report", "flashcards", "quiz", "graph"]
+ITEM_HELP = {"lecture": "the recording or document and its transcript", "summary": "summaries, chapters, concepts and glossary",
+             "notes": "the study notes", "report": "the lecture report", "flashcards": "the flashcards",
+             "quiz": "the quiz", "graph": "the knowledge graph"}
+# Shares made before section 10 had one level; these are the flags each level always meant.
+LEGACY = {"view": {"view", "interact", "download"}, "reshare": {"view", "interact", "download", "reshare"},
+          "edit": {"view", "interact", "download", "reshare", "edit"}}
+LEVELS = {"view": 1, "reshare": 2, "edit": 3, "owner": 4}          # the one-word summary of a grant
+
+
+class Grant:
+    """What one learner may do with one lesson: a set of permissions and a set of items."""
+
+    def __init__(self, perms, items, owner=False):
+        self.perms, self.items, self.owner = set(perms), set(items), owner
+
+    @property
+    def label(self) -> str:
+        return "owner" if self.owner else "edit" if "edit" in self.perms else "reshare" if "reshare" in self.perms else "view"
+
+    def __or__(self, other: "Grant") -> "Grant":
+        return Grant(self.perms | other.perms, self.items | other.items, self.owner or other.owner)
+
+
+OWNER = Grant(PERMS, ITEMS, owner=True)
+
+
+def share_grant(row: dict) -> Grant:
+    perms = set(json.loads(row["perms"])) if row.get("perms") else set(LEGACY.get(row["permission"], {"view"}))
+    items = set(json.loads(row["items"])) if row.get("items") else set(ITEMS)
+    return Grant(perms | {"view"}, items)
 
 
 class Access:
     """Effective access to lessons, resolved per request.
 
-    A grant counts only while the person who made it still holds reshare access (or owns the
-    lesson), and never exceeds the grantor's own level, so revoking or downgrading someone, or
-    their leaving the group they got it through, withdraws everything they passed on. Group
-    memberships come from the users service and are cached for the request.
+    A grant counts only while the person who made it still holds reshare (or owns the lesson), and
+    never exceeds what that person holds, so revoking or narrowing someone, or their leaving the group
+    they got it through, withdraws everything they passed on. Several grants to one learner add up.
+    Group memberships come from the users service and are cached for the request.
     """
 
     def __init__(self, conn):
@@ -209,26 +248,32 @@ class Access:
                 self._groups[user_id] = []  # fail closed: no group-based access while users is down
         return self._groups[user_id]
 
-    def level(self, lesson: dict, user_id: int, _seen: frozenset = frozenset()) -> str | None:
+    def grant(self, lesson: dict, user_id: int, _seen: frozenset = frozenset()) -> Grant | None:
         if lesson["owner_id"] == user_id:
-            return "owner"
+            return OWNER
         if user_id in _seen:  # A shared with B who shared back with A: a cycle creates no access
             return None
         groups = self.groups_of(user_id)
-        rows = db.all_(self.conn, f"""SELECT permission, from_user_id FROM shares WHERE lesson_id = ? AND
+        rows = db.all_(self.conn, f"""SELECT permission, perms, items, from_user_id FROM shares WHERE lesson_id = ? AND
                                      (to_user_id = ? {f'OR group_id IN ({db.placeholders(groups)})' if groups else ''})""",
                        lesson["id"], user_id, *groups)
         best = None
         for r in rows:
-            grantor = self.level(lesson, r["from_user_id"], _seen | {user_id})
-            if not grantor or LEVELS[grantor] < LEVELS["reshare"]:
+            grantor = self.grant(lesson, r["from_user_id"], _seen | {user_id})
+            if not grantor or "reshare" not in grantor.perms:
                 continue
-            level = min(r["permission"], "edit" if grantor == "owner" else grantor, key=LEVELS.get)
-            if best is None or LEVELS[level] > LEVELS[best]:
-                best = level
+            given = share_grant(r)
+            effective = Grant(given.perms & grantor.perms, given.items & grantor.items)
+            if not effective.items:          # narrowed to nothing: no access at all
+                continue
+            best = effective if best is None else best | effective
         return best
 
-    def visible_ids(self, user_id: int) -> set[int]:
+    def level(self, lesson: dict, user_id: int) -> str | None:
+        g = self.grant(lesson, user_id)
+        return g.label if g else None
+
+    def visible_ids(self, user_id: int, item: str | None = None, need: str | None = None) -> set[int]:
         groups = self.groups_of(user_id)
         rows = db.all_(self.conn, f"""
             SELECT id FROM lessons WHERE owner_id = ?
@@ -238,16 +283,19 @@ class Access:
         out = set()
         for r in rows:
             lesson = db.one(self.conn, "SELECT id, owner_id FROM lessons WHERE id=?", r["id"])
-            if lesson and self.level(lesson, user_id):
+            g = self.grant(lesson, user_id) if lesson else None
+            if g and (item is None or item in g.items) and (need is None or need in g.perms):
                 out.add(r["id"])
         return out
 
-    def load(self, lesson_id: int, user_id: int, need: str = "view") -> dict:
+    def load(self, lesson_id: int, user_id: int, need: str = "view", item: str | None = None) -> dict:
         lesson = db.one(self.conn, "SELECT * FROM lessons WHERE id=?", lesson_id)
-        level = self.level(lesson, user_id) if lesson else None
-        if not level:
+        g = self.grant(lesson, user_id) if lesson else None
+        if not g:
             raise HTTPException(404, "Lesson not found")
-        if LEVELS[level] < LEVELS[need]:
+        if need == "owner" and not g.owner or need != "owner" and need not in g.perms:
             raise HTTPException(403, f"You need {need} permission for this — ask the owner")
-        lesson["access"] = level
+        if item and item not in g.items:
+            raise HTTPException(403, f"The {item} of this lesson isn't shared with you")
+        lesson["access"], lesson["grant"] = g.label, g
         return lesson

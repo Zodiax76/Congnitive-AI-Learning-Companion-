@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS direct_messages (
     sender_id INTEGER NOT NULL,
     body TEXT NOT NULL,                 -- encrypted
     created_at REAL NOT NULL,
-    read_at REAL
+    read_at REAL,
+    attachment TEXT                     -- encrypted JSON: a reference to learning material, or NULL
 );
 CREATE INDEX IF NOT EXISTS idx_dm ON direct_messages(conversation_id, id);
 """
@@ -65,7 +66,8 @@ def _check_db():
         return True, f"{db.one(conn, 'SELECT COUNT(*) AS n FROM direct_messages')['n']} private messages"
 
 
-db.init(DB, SCHEMA, [("lesson_chat", "meta", "TEXT NOT NULL DEFAULT '{}'")])   # sources: brief section 6
+db.init(DB, SCHEMA, [("lesson_chat", "meta", "TEXT NOT NULL DEFAULT '{}'"),    # sources: brief section 6
+                     ("direct_messages", "attachment", "TEXT")])                 # material references: section 10.2
 app = create_app("chat", "Cognitive Companion — chat service", {"database": (_check_db, True)})
 
 
@@ -319,11 +321,12 @@ def _conversation(conn, a: int, b: int, create: bool = False) -> int | None:
     return None
 
 
-def send_direct(sender: int, recipient: int, body: str) -> int:
+def send_direct(sender: int, recipient: int, body: str, attachment: dict | None = None) -> int:
     with db.connect(DB) as conn:
         conv = _conversation(conn, sender, recipient, create=True)
-        mid = db.insert(conn, "INSERT INTO direct_messages (conversation_id, sender_id, body, created_at) VALUES (?,?,?,?)",
-                        conv, sender, crypto.encrypt_text(body), db.now())
+        mid = db.insert(conn, """INSERT INTO direct_messages (conversation_id, sender_id, body, created_at, attachment)
+                                 VALUES (?,?,?,?,?)""", conv, sender, crypto.encrypt_text(body), db.now(),
+                        crypto.encrypt_text(json.dumps(attachment)) if attachment else None)
     hub.publish([recipient], {"type": "dm", "from": sender})
     return mid
 
@@ -341,6 +344,8 @@ def conversations(user: auth.User = Depends(auth.current_user)):
         rows = db.all_(conn, """
             SELECT c.id, CASE WHEN c.user_low = ? THEN c.user_high ELSE c.user_low END AS peer_id,
                    (SELECT body FROM direct_messages WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1) AS last_body,
+                   (SELECT attachment IS NOT NULL FROM direct_messages WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1)
+                       AS last_ref,
                    (SELECT MAX(created_at) FROM direct_messages WHERE conversation_id = c.id) AS last_at,
                    (SELECT COUNT(*) FROM direct_messages WHERE conversation_id = c.id AND sender_id != ? AND read_at IS NULL) AS unread
             FROM conversations c WHERE c.user_low = ? OR c.user_high = ? ORDER BY last_at DESC""",
@@ -348,7 +353,8 @@ def conversations(user: auth.User = Depends(auth.current_user)):
     people = _users({r["peer_id"] for r in rows})
     return [{"peer_id": r["peer_id"], "username": people.get(r["peer_id"], {}).get("username", "?"),
              "display_name": people.get(r["peer_id"], {}).get("display_name", "Unknown"),
-             "last_body": crypto.decrypt_text(r["last_body"]), "last_at": r["last_at"], "unread": r["unread"]} for r in rows]
+             "last_body": crypto.decrypt_text(r["last_body"]) or ("📎 a lesson reference" if r["last_ref"] else ""),
+             "last_at": r["last_at"], "unread": r["unread"]} for r in rows]
 
 
 @app.get("/api/messages/unread")
@@ -360,6 +366,44 @@ def unread_count(user: auth.User = Depends(auth.current_user)):
     return {"messages": n}
 
 
+class RefIn(BaseModel):
+    lesson_id: int
+    loc: str = Field(default="", max_length=20)          # 18:42, p. 14
+    concept: str = Field(default="", max_length=200)
+
+
+class DirectMessageIn(BaseModel):
+    content: str = Field(default="", max_length=4000)
+    ref: RefIn | None = None
+
+
+def _reference(user_id: int, ref: RefIn, text: str = "") -> dict:
+    """The reference as the learning service resolves it for the sender, who must be able to open the lesson."""
+    response = http.call("learning", "GET", f"/internal/lessons/{ref.lesson_id}/reference", check=False,
+                         params={"user_id": user_id, "loc": ref.loc, "concept": ref.concept, "text": text})
+    if response.status_code in (403, 404, 422):
+        raise HTTPException(response.status_code, response.json().get("detail", "Lesson not found"))
+    response.raise_for_status()
+    return response.json()
+
+
+@app.get("/api/messages/reference")
+def preview_reference(lesson_id: int, loc: str = "", concept: str = "", text: str = "",
+                      user: auth.User = Depends(auth.current_user)):
+    """What a message would attach, so the composer can show it before sending."""
+    return _reference(user.id, RefIn(lesson_id=lesson_id, loc=loc[:20], concept=concept[:200]), text[:4000])
+
+
+def _visible(user_id: int, lesson_ids: set[int]) -> set[int]:
+    if not lesson_ids:
+        return set()
+    try:
+        return set(http.get_json("learning", "/internal/lessons/visible",
+                                 params={"user_id": user_id, "ids": ",".join(map(str, lesson_ids))})["visible"])
+    except Exception:          # learning is down: show the reference, just not as a link
+        return set()
+
+
 @app.get("/api/messages/{peer_id}")
 def direct_thread(peer_id: int, after: int = 0, user: auth.User = Depends(auth.current_user)):
     peer = _users({peer_id}).get(peer_id)
@@ -367,22 +411,34 @@ def direct_thread(peer_id: int, after: int = 0, user: auth.User = Depends(auth.c
         raise HTTPException(404, "User not found")
     with db.connect(DB) as conn:
         conv = _conversation(conn, user.id, peer_id)
-        rows = db.all_(conn, "SELECT id, sender_id, body, created_at, read_at FROM direct_messages WHERE conversation_id=? AND id>? "
-                             "ORDER BY id LIMIT 500", conv, after) if conv else []
+        rows = db.all_(conn, "SELECT id, sender_id, body, created_at, read_at, attachment FROM direct_messages "
+                             "WHERE conversation_id=? AND id>? ORDER BY id LIMIT 500", conv, after) if conv else []
         if conv:
             conn.execute("UPDATE direct_messages SET read_at=? WHERE conversation_id=? AND sender_id=? AND read_at IS NULL",
                          (db.now(), conv, peer_id))
+    messages = []
+    for r in rows:
+        ref = json.loads(crypto.decrypt_text(r.pop("attachment"))) if r["attachment"] else None
+        messages.append({**r, "body": crypto.decrypt_text(r["body"]), "ref": ref})
+    visible = _visible(user.id, {m["ref"]["lesson_id"] for m in messages if m["ref"]})
+    for m in messages:
+        if m["ref"]:
+            m["ref"]["available"] = m["ref"]["lesson_id"] in visible
     return {"peer": {k: peer[k] for k in ("id", "username", "display_name")}, "can_send": _connected(user.id, peer_id),
-            "messages": [{**r, "body": crypto.decrypt_text(r["body"])} for r in rows]}
+            "messages": messages}
 
 
 @app.post("/api/messages/{peer_id}")
-def send_message(peer_id: int, body: MessageIn, request: Request, user: auth.User = Depends(auth.require("message:send"))):
+def send_message(peer_id: int, body: DirectMessageIn, request: Request, user: auth.User = Depends(auth.require("message:send"))):
+    if not body.content.strip() and not body.ref:
+        raise HTTPException(422, "Write a message or attach a lesson reference")
     if not _connected(user.id, peer_id):
         raise HTTPException(403, "You can only message people you're connected with")
-    mid = send_direct(user.id, peer_id, body.content)
+    ref = _reference(user.id, body.ref, body.content) if body.ref else None
+    mid = send_direct(user.id, peer_id, body.content.strip(), ref)
     audit.record(DB, "message.direct", actor_id=user.id, actor=user.username, target_type="user", target_id=peer_id,
-                 ip=client_ip(request), details={"message_id": mid})  # metadata only, never the content
+                 ip=client_ip(request), details={"message_id": mid, "lesson_id": ref["lesson_id"] if ref else None})
+    # metadata only, never the content
     return {"id": mid}
 
 

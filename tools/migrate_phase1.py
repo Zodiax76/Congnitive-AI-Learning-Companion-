@@ -117,7 +117,7 @@ def migrate() -> str:
 
         # ---- chat service (everything encrypted)
         for c in rows("lesson_chat"):
-            chat.execute("INSERT INTO lesson_chat VALUES (?,?,?,?,?,?)", (c["id"], c["lesson_id"], c["user_id"], c["role"],
+            chat.execute("INSERT INTO lesson_chat (id, lesson_id, user_id, role, content, created_at) VALUES (?,?,?,?,?,?)", (c["id"], c["lesson_id"], c["user_id"], c["role"],
                                                                          crypto.encrypt_text(c["content"]), c["created_at"]))
         for m in rows("group_messages"):
             author = names.get(m["user_id"], "AI Companion") if m["user_id"] else "AI Companion"
@@ -126,7 +126,7 @@ def migrate() -> str:
         for c in rows("conversations"):
             chat.execute("INSERT INTO conversations VALUES (?,?,?,?)", (c["id"], c["user_low"], c["user_high"], c["created_at"]))
         for d in rows("direct_messages"):
-            chat.execute("INSERT INTO direct_messages VALUES (?,?,?,?,?,?)", (d["id"], d["conversation_id"], d["sender_id"],
+            chat.execute("INSERT INTO direct_messages (id, conversation_id, sender_id, body, created_at, read_at) VALUES (?,?,?,?,?,?)", (d["id"], d["conversation_id"], d["sender_id"],
                                                                              crypto.encrypt_text(d["body"]), d["created_at"], d["read_at"]))
         counts = {t: len(rows(t)) for t in ("users", "lessons", "shares", "direct_messages", "group_messages", "lesson_chat")}
 
