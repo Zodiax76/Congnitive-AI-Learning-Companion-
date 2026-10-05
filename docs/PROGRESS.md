@@ -23,7 +23,7 @@ platform (ports 8200–8205) went through it in a browser.
 | 10 | User & collaboration system | ✅ shares name their items (lecture, summaries, notes, report, flashcards, quiz, graph) and permissions (view, interact, copy, download, reshare, edit), enforced per endpoint and bounded on reshare; copy to your own library; pending / accepted / rejected / blocked connections; profiles with institution, course, interests and visibility; lesson references (lecture + timestamp or page + concept) in private messages | [Collaboration](phase-10/COLLABORATION.md) |
 | 11 | Personal learning dashboard | ✅ the brief's six tiles (lectures, study hours, quiz accuracy, flashcard retention, topics completed, reviews due), recent lectures and quizzes, upcoming reviews, learning progress, weak concepts, recommended revision; analytics for all nine tracked measures; study time now measured | [Dashboard](phase-11/DASHBOARD.md) |
 | 12 | Security & privacy architecture | ✅ every brief data-protection item mapped to a control and a test; lecture transcripts and study kits now encrypted at rest; the six data classes as a checked inventory and a Privacy page; AI hosts must be local (enforced); organisations (tenants) with their own users, courses and content; download all my data; delete my account everywhere | [Security & privacy](phase-12/SECURITY_AND_PRIVACY.md) |
-| 13 | Export & interoperability | ⏳ planned | |
+| 13 | Export & interoperability | ✅ study guide PDF with the brief's sections (title, summary, chapters, key concepts, glossary, questions, references as an index linking each cited moment); Anki deck and Anki-importable text with front, back, tags, source, chapter, difficulty | [Export](phase-13/EXPORT.md) |
 | 14 | AI evaluation & research validation | ⏳ planned | |
 | 15 | Enterprise observability | ⏳ planned | |
 | 16 | Testing & quality assurance | ⏳ planned | |
@@ -64,6 +64,8 @@ any of them can be reversed.
 - **§10 Blocking withdraws what the blocker shared directly** with the blocked person, but not what the blocked person
   shared with them (the blocker can revoke it if they want). Withdrawal is a best-effort call from the users service
   to the learning service; if learning is down at that moment, the share stays until revoked.
+- **§13 A flashcard's difficulty comes from its Bloom level** (cards have none of their own): remember/understand easy,
+  apply/analyze medium, evaluate/create hard. The Anki note type is a new "v2" one, since Anki fixes a note type's fields.
 - **§12 Lecture text is encrypted; quiz/flashcard text and the search index are not.** Encrypting the index would stop the
   vector database searching it; the derived questions and cards are protected by access control. Documented as the main gap.
 - **§12 A model host that isn't local is refused**, falling back to the offline engine, unless `COMPANION_ALLOW_REMOTE_AI=1`.

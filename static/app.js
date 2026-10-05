@@ -496,6 +496,7 @@ function drawLessonShell() {
           <span class="chip" title="${esc(shareSummary(L))}">${ACCESS_LABEL[L.access]}</span>`}
           ${ready ? ` · ${esc(a.difficulty)} · ~${a.study_minutes} min ${engineBadge(L.engine)}` : ""}</div></div>
       <div class="row">
+        ${ready && can(L, "download") && has(L, "summary") ? `<a class="btn" href="/api/lessons/${L.id}/study-guide.pdf">⬇ Study guide</a>` : ""}
         ${ready && can(L, "download") && has(L, "report") ? `<a class="btn" href="/api/lessons/${L.id}/report.pdf">⬇ PDF report</a>` : ""}
         ${ready && !L.mine && can(L, "copy") ? `<button id="copy" title="Copy what's shared with you into your own library">⧉ Copy to my library</button>` : ""}
         ${can(L, "edit") ? `<button id="rename">✎ Rename</button><button id="regen" title="Run extraction and analysis again">↻ Regenerate</button>` : ""}
@@ -882,8 +883,10 @@ async function tabReport(panel, L) {
   panel.innerHTML = `
     <div class="row" style="margin-bottom:14px">
       ${!can(L, "download") ? `<span class="small muted">Downloads aren't part of what's shared with you.</span>` : `
-      <a class="btn primary" href="/api/lessons/${L.id}/report.pdf">⬇ Lecture report (PDF)</a>
-      ${has(L, "flashcards") ? `<a class="btn" href="/api/lessons/${L.id}/flashcards.apkg" title="Import into Anki: File → Import">⬇ Anki deck (${L.flashcard_count} cards)</a>` : ""}
+      ${has(L, "summary") ? `<a class="btn primary" href="/api/lessons/${L.id}/study-guide.pdf" title="Title, summary, chapters, key concepts, glossary, questions and references">⬇ Study guide (PDF)</a>` : ""}
+      <a class="btn" href="/api/lessons/${L.id}/report.pdf">⬇ Lecture report (PDF)</a>
+      ${has(L, "flashcards") ? `<a class="btn" href="/api/lessons/${L.id}/flashcards.apkg" title="Import into Anki: File → Import. Fields: front, back, source, chapter, difficulty; tags for concept, Bloom level, chapter and difficulty">⬇ Anki deck (${L.flashcard_count} cards)</a>
+        <a class="btn" href="/api/lessons/${L.id}/flashcards.txt" title="The same cards as a tab-separated file: Anki imports it, and it opens in a spreadsheet">⬇ Cards (.txt)</a>` : ""}
       ${has(L, "notes") ? `<a class="btn" href="/api/lessons/${L.id}/notes.md">⬇ Notes (.md)</a>` : ""}
       ${hasTimes && has(L, "lecture") ? `<a class="btn" href="/api/lessons/${L.id}/transcript.srt">⬇ Subtitles (.srt)</a>` : ""}
       ${has(L, "lecture") ? `<a class="btn" href="/api/lessons/${L.id}/transcript.txt">⬇ Transcript (.txt)</a>` : ""}`}
