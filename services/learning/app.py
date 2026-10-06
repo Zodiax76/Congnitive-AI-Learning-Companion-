@@ -1355,6 +1355,33 @@ def library_graph(user: auth.User = Depends(auth.current_user)):
             "edge_types": kg.EDGE_TYPES, "node_kinds": kg.NODE_KINDS}
 
 
+@app.get("/api/graph/tree")
+def graph_tree(lesson_id: int | None = None, user: auth.User = Depends(auth.current_user)):
+    """The knowledge map as trees: each lesson (its main topic) → its topics → key concepts → terms,
+    with the links that cross branches, and which ideas several lessons share."""
+    with db.connect(DB) as conn:
+        ids = sorted(Access(conn).visible_ids(user.id, item="graph"))
+        if lesson_id is not None:
+            if lesson_id not in ids:
+                raise HTTPException(404, "Lesson not found")
+            ids = [lesson_id]
+        lessons = db.all_(conn, f"SELECT id, title, status, analysis, segments, created_at FROM lessons WHERE status='ready' "
+                                f"AND id IN ({db.placeholders(ids)}) ORDER BY created_at DESC", *ids) if ids else []
+    trees = [kg.tree(_lesson_graph(l), {"id": l["id"], "title": l["title"]}) for l in lessons]
+    seen: dict[str, list[dict]] = {}
+
+    def walk(n, tree):
+        if n["kind"] not in ("lesson", "topic", "group"):
+            entry = seen.setdefault(n["label"].lower(), [])
+            if not any(x["id"] == tree["lesson_id"] for x in entry):
+                entry.append({"id": tree["lesson_id"], "title": tree["title"]})
+        for c in n["children"]:
+            walk(c, tree)
+    for t in trees:
+        walk(t["root"], t)
+    return {"lessons": trees, "shared": {k: v for k, v in seen.items() if len(v) > 1}, "edge_types": kg.EDGE_TYPES}
+
+
 @app.get("/internal/groups/{group_id}/material", dependencies=[internal])
 def internal_group_material(group_id: int):
     with db.connect(DB) as conn:

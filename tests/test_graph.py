@@ -1,5 +1,6 @@
 """Brief §9: knowledge graph — typed nodes and edges, library graph, graph-aided retrieval."""
 from companion import chunking, graph, offline
+from companion import graph as graph_module
 from services.learning.pipeline import sample_segments
 
 
@@ -112,3 +113,62 @@ def test_chat_lists_related_concepts_and_expansion_is_opt_in(new_user, monkeypat
     r = client.post(f"/api/lessons/{lesson['id']}/chat", json={"message": "Why is overfitting a problem?"}).json()
     assert r["graph_terms"] and seen[-1].startswith("Why is overfitting a problem? ")
     assert client.get(f"/api/lessons/{lesson['id']}/chat").json()[-1]["related"] == r["related"]
+
+
+# ---------------------------------------------------------------- the tree view (knowledge map)
+
+def _walk(n, depth=0, out=None):
+    out = [] if out is None else out
+    out.append((depth, n))
+    for c in n["children"]:
+        _walk(c, depth + 1, out)
+    return out
+
+
+def test_tree_puts_each_idea_once_under_lesson_topic_concept():
+    graph = {"nodes": [
+        {"id": "topic:c1", "label": "Basics", "kind": "topic", "chapter_id": "c1", "loc": "[0:00]"},
+        {"id": "topic:c2", "label": "Training", "kind": "topic", "chapter_id": "c2", "loc": "[3:00]"},
+        {"id": "model", "label": "model", "kind": "concept", "chapter_id": "c1", "loc": "[0:30]", "importance": 5},
+        {"id": "loss function", "label": "loss function", "kind": "concept", "chapter_id": "c2", "loc": "[3:10]"},
+        {"id": "regression", "label": "regression", "kind": "term", "chapter_id": "c1", "loc": "[1:00]"},
+        {"id": "mse", "label": "mse", "kind": "term", "chapter_id": "c2", "loc": "[3:30]"},
+        {"id": "noise", "label": "noise", "kind": "term", "chapter_id": "c2", "loc": "[4:00]"},
+        {"id": "orphan", "label": "orphan", "kind": "term", "loc": ""}],
+        "edges": [{"source": "model", "target": "topic:c1", "relation": "part of"},
+                  {"source": "mse", "target": "loss function", "relation": "example of"},
+                  {"source": "regression", "target": "model", "relation": "related to"},
+                  {"source": "noise", "target": "model", "relation": "related to"},     # loose and across chapters: not a branch
+                  {"source": "loss function", "target": "model", "relation": "depends on"}]}
+    t = graph_module.tree(graph, {"id": 7, "title": "Intro"})
+    rows = _walk(t["root"])
+    labels = [n["label"] for _, n in rows]
+    assert sorted(labels) == sorted(["Intro", "Basics", "Training", "model", "loss function", "regression", "mse", "noise",
+                                     "Other ideas", "orphan"])                       # every idea exactly once
+    parent = {c["label"]: n["label"] for _, n in rows for c in n["children"]}
+    assert parent["Basics"] == parent["Training"] == "Intro"                         # lesson → topics, in lecture order
+    assert [c["label"] for c in t["root"]["children"]][:2] == ["Basics", "Training"]
+    assert parent["model"] == "Basics" and parent["loss function"] == "Training"     # concepts under their topic
+    assert parent["mse"] == "loss function"                                          # terms under their concept
+    assert parent["regression"] == "model"                                           # a loose link within the chapter
+    assert parent["noise"] == "Training"                                             # …but not across chapters
+    assert parent["orphan"] == "Other ideas"
+    assert {"source": "loss function", "target": "model", "relation": "depends on"} in t["links"]   # cross-links kept
+    assert not any(l["relation"] == "example of" and l["source"] == "mse" for l in t["links"])     # tree edges aren't repeated
+    assert t["root"]["size"] == len(rows) and t["topics"] == 2 and t["ideas"] == 6
+
+
+def test_tree_endpoint_for_the_library_and_one_lesson(new_user):
+    from conftest import ready_sample
+    client, other = new_user("map"), new_user("map")
+    lesson = ready_sample(client)
+    ready_sample(client)
+    data = client.get("/api/graph/tree").json()
+    assert len(data["lessons"]) == 2 and data["lessons"][0]["root"]["kind"] == "lesson"
+    assert "overfitting" in data["shared"] and len(data["shared"]["overfitting"]) == 2      # the same idea in both lessons
+    one = client.get(f"/api/graph/tree?lesson_id={lesson['id']}").json()
+    assert [t["lesson_id"] for t in one["lessons"]] == [lesson["id"]]
+    topics = one["lessons"][0]["root"]["children"]
+    assert topics and all(t["kind"] in ("topic", "group") for t in topics) and any(t["children"] for t in topics)
+    assert other.get(f"/api/graph/tree?lesson_id={lesson['id']}").status_code == 404   # not someone else's
+    assert other.get("/api/graph/tree").json()["lessons"] == []

@@ -33,7 +33,7 @@ ROUTES = [
     (r"^/api/groups", "users"),
     (r"^/api/lessons", "learning"), (r"^/api/quiz/", "learning"), (r"^/api/cards/", "learning"),
     (r"^/api/shares/", "learning"), (r"^/api/progress", "learning"), (r"^/api/system/", "learning"),
-    (r"^/api/reviews/", "learning"), (r"^/api/graph$", "learning"),
+    (r"^/api/reviews/", "learning"), (r"^/api/graph(/tree)?$", "learning"),
     (r"^/api/dashboard$", "learning"), (r"^/api/study-time$", "learning"),   # brief section 11
     (r"^/api/admin/queue", "learning"),
 ]

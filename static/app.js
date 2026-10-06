@@ -815,6 +815,49 @@ function legacyGraph(a) {
 }
 
 /** Draw a typed knowledge graph into `box`: nodes coloured by kind, edges filterable by type. */
+/** Wheel / pinch zoom, drag to pan and +/−/reset buttons for an SVG drawn with a viewBox. */
+function svgPanZoom(svg, bar) {
+  const base = svg.viewBox.baseVal, home = { x: base.x, y: base.y, w: base.width, h: base.height };
+  const vb = { ...home };
+  const apply = () => { svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); $(".pz-level", bar).textContent = `${Math.round(100 * home.w / vb.w)}%`; };
+  const zoomAt = (f, cx, cy) => {               // f > 1 zooms in; (cx, cy) in 0..1 of the view
+    const w = Math.min(home.w * 4, Math.max(home.w / 6, vb.w / f)), h = w * home.h / home.w;
+    vb.x += (vb.w - w) * cx; vb.y += (vb.h - h) * cy; vb.w = w; vb.h = h; apply();
+  };
+  svg.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = svg.getBoundingClientRect();
+    zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  }, { passive: false });
+  const pts = new Map();
+  let drag = null, pinch = null;
+  svg.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".node")) return;           // clicks on nodes still select them
+    pts.set(e.pointerId, e); svg.setPointerCapture(e.pointerId);
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), w: vb.w }; drag = null; }
+    else drag = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y };
+  });
+  svg.addEventListener("pointermove", (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, e);
+    const r = svg.getBoundingClientRect();
+    if (pinch && pts.size === 2) {
+      const [a, b] = [...pts.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      zoomAt(vb.w / (pinch.w * pinch.d / d), ((a.clientX + b.clientX) / 2 - r.left) / r.width, ((a.clientY + b.clientY) / 2 - r.top) / r.height);
+    } else if (drag) {
+      vb.x = drag.vx - (e.clientX - drag.x) * vb.w / r.width; vb.y = drag.vy - (e.clientY - drag.y) * vb.h / r.height; apply();
+    }
+  });
+  const end = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; drag = null; };
+  svg.addEventListener("pointerup", end); svg.addEventListener("pointercancel", end);
+  bar.onclick = (e) => {
+    const a = e.target.closest("[data-pz]")?.dataset.pz;
+    if (a === "in") zoomAt(1.25, 0.5, 0.5); else if (a === "out") zoomAt(1 / 1.25, 0.5, 0.5);
+    else if (a === "reset") { Object.assign(vb, home); apply(); }
+  };
+  apply();
+}
+
 function drawGraph(box, graph, { intro = "", lessonLinks = false } = {}) {
   const shown = new Set(EDGE_TYPES);
   const draw = () => {
@@ -848,32 +891,376 @@ function drawGraph(box, graph, { intro = "", lessonLinks = false } = {}) {
         <ul class="small" style="margin:6px 0 0">${links.map((e) => `<li>${esc(label[e.source])} <i>${esc(e.relation)}</i> ${esc(label[e.target])}</li>`).join("")}</ul>`;
     };
     $$(".graph .node", box).forEach((g) => { g.onclick = () => show(g.dataset.id); g.onkeydown = (e) => { if (e.key === "Enter") show(g.dataset.id); }; });
+    svgPanZoom($(".graph", box), $(".pz-bar", box));
   };
   const kinds = [...new Set(graph.nodes.map((n) => n.kind))];
   box.innerHTML = `${intro ? `<p class="muted small">${intro}</p>` : ""}
     <div class="row graph-legend small">${kinds.map((k) => `<span><i class="dot kind-${esc(k)}"></i>${esc(KIND_LABEL[k] || k)}</span>`).join("")}</div>
     <div class="row graph-filters small">${EDGE_TYPES.filter((t) => graph.edges.some((e) => e.relation === t)).map((t) =>
       `<label><input type="checkbox" data-rel="${esc(t)}" checked> ${esc(t)} (${graph.edges.filter((e) => e.relation === t).length})</label>`).join("")}</div>
+    <div class="row pz-bar small"><button data-pz="in" aria-label="Zoom in">+</button><button data-pz="out" aria-label="Zoom out">−</button>
+      <button data-pz="reset" class="pz-level" title="Back to the whole graph">100%</button>
+      <span class="muted">scroll or pinch to zoom · drag the background to move</span></div>
     <div class="graph-area"></div>
     <div class="graph-info concept" style="margin-top:10px"><span class="muted small">Select a node to see its definition and links.</span></div>`;
   $$("[data-rel]", box).forEach((c) => c.onchange = () => { c.checked ? shown.add(c.dataset.rel) : shown.delete(c.dataset.rel); draw(); });
   draw();
 }
 
-function tabGraph(panel, L) {
-  const graph = L.analysis.graph?.nodes?.length ? L.analysis.graph : legacyGraph(L.analysis);
-  if (!graph.edges.length) { panel.innerHTML = `<div class="empty">No concept links were found in this material.</div>`; return; }
-  drawGraph(panel, graph, { intro: "How the ideas in this material connect: what depends on what, what is part of or an example of what, " +
-    "what you need first (prerequisite of), and what contrasts. Click a node for its definition." });
+// ------------------------------------------------------------------ knowledge map: a tree you can explore
+
+const KM = { row: 40, gap: 64, pad: 14, maxLabel: 230, h: 28 };
+const KM_KIND = { lesson: "Main topic", topic: "Topic", concept: "Key concept", term: "Term", group: "Group", person: "Person", technology: "Technology" };
+let kmCtx;
+
+function kmWidth(s) {
+  kmCtx = kmCtx || document.createElement("canvas").getContext("2d");
+  kmCtx.font = `600 13px ${getComputedStyle(document.body).fontFamily}`;
+  return Math.ceil(kmCtx.measureText(s).width);
+}
+
+function kmFit(s, max) {
+  if (kmWidth(s) <= max) return s;
+  let t = s;
+  while (t.length > 3 && kmWidth(t + "…") > max) t = t.slice(0, -1);
+  return t + "…";
+}
+
+function kmIndex(root) {
+  const idx = new Map();
+  const walk = (n, parent, depth) => { idx.set(n.id, { node: n, parent, depth }); n.children.forEach((c) => walk(c, n, depth + 1)); };
+  walk(root, null, 0);
+  return idx;
+}
+
+/** Tidy left-to-right tree layout: leaves on rows, parents centred on their children, columns as wide as their widest box. */
+function kmLayout(root, open) {
+  const items = [], widest = [];
+  let row = 0;
+  const place = (n, depth) => {
+    const label = kmFit(n.label, KM.maxLabel);
+    const w = kmWidth(label) + KM.pad * 2 + (n.children.length ? 26 : 0);
+    const it = { n, depth, label, w, kids: [] };
+    items.push(it);
+    widest[depth] = Math.max(widest[depth] || 0, w);
+    const kids = open.has(n.id) ? n.children : [];
+    if (!kids.length) { it.y = row++ * KM.row; return it; }
+    it.kids = kids.map((c) => place(c, depth + 1));
+    it.y = (it.kids[0].y + it.kids[it.kids.length - 1].y) / 2;
+    return it;
+  };
+  place(root, 0);
+  const colX = [0];
+  for (let d = 1; d < widest.length; d++) colX[d] = colX[d - 1] + widest[d - 1] + KM.gap;
+  items.forEach((it) => { it.x = colX[it.depth]; });
+  return items;
+}
+
+/**
+ * The knowledge map. data: GET /api/graph/tree. Each lesson is a main topic; its tree opens to topics,
+ * key concepts and terms. Click a box to open and select it, drag to pan, scroll or pinch to zoom,
+ * arrow keys to walk the tree; links that cross branches show for the selected idea.
+ */
+function knowledgeMap(box, data, { single = false } = {}) {
+  const lessons = data.lessons;
+  if (!lessons.length) { box.innerHTML = `<div class="empty">The map fills in as your lessons are analysed.</div>`; return; }
+  const opened = new Map();            // lesson id → the set of open boxes, kept while you switch lessons
+  const st = { li: 0, sel: null, k: 1, x: 24, y: 24, links: true };
+  const allLabels = lessons.flatMap((t, li) => [...kmIndex(t.root).values()].filter((v) => v.depth > 0 && v.node.kind !== "group")
+    .map((v) => ({ li, id: v.node.id, label: v.node.label, lesson: t.title })));
+  box.innerHTML = `<div class="kmap ${single ? "single" : ""}">
+    ${single ? "" : `<aside class="kmap-topics"><h3>Main topics</h3><p class="small muted">Each lesson is a main topic. Choose one to open its map.</p>
+      <div class="kmap-list">${lessons.map((t, i) => `<button class="kmap-lesson" data-li="${i}">
+        <b>${esc(t.title)}</b><span class="small muted">${t.topics} topic${t.topics === 1 ? "" : "s"} · ${t.ideas} ideas</span></button>`).join("")}</div>
+      ${Object.keys(data.shared || {}).length ? `<p class="small muted">${Object.keys(data.shared).length} idea${Object.keys(data.shared).length === 1 ? " is" : "s are"} in more than one lesson: they are marked ◆.</p>` : ""}</aside>`}
+    <section class="kmap-main">
+      <div class="kmap-bar">
+        <input class="kmap-search" list="kmap-terms-${single ? "l" : "a"}" placeholder="Find an idea…" aria-label="Find an idea">
+        <datalist id="kmap-terms-${single ? "l" : "a"}">${allLabels.map((a) => `<option value="${esc(a.label)}">${single ? "" : esc(a.lesson)}</option>`).join("")}</datalist>
+        <div class="kmap-tools">
+          <button data-act="in" title="Zoom in" aria-label="Zoom in">+</button><button data-act="out" title="Zoom out" aria-label="Zoom out">−</button>
+          <button data-act="reset" class="kmap-zoom" title="Zoom level: click for 100%">100%</button>
+          <button data-act="fit" title="Fit the map to the view">Fit</button>
+          <button data-act="full" title="Full screen (Esc to leave)" aria-label="Full screen">⛶</button>
+          <button data-act="expand" title="Open every branch">Expand all</button><button data-act="collapse" title="Back to topics">Collapse</button>
+          <label class="check small" title="Draw the links that cross branches (depends on, contrasts with…) for the selected idea"><input type="checkbox" class="kmap-links" checked> Cross-links</label>
+        </div>
+      </div>
+      <nav class="kmap-crumbs small" aria-label="Path"></nav>
+      <div class="kmap-canvas" tabindex="0" aria-label="Knowledge map. Arrow keys move between ideas, Enter opens or closes a branch.">
+        <svg><defs><marker id="km-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z"/></marker></defs><g class="vp"><g class="km-links"></g><g class="km-x"></g><g class="km-nodes"></g></g></svg>
+      </div>
+      <p class="small muted kmap-hint">Click a box to open it · drag to move · scroll or pinch to zoom · arrow keys walk the tree</p>
+    </section>
+    <aside class="kmap-info"></aside></div>`;
+
+  const svg = $("svg", box), vp = $(".vp", box), gLinks = $(".km-links", box), gX = $(".km-x", box), gNodes = $(".km-nodes", box);
+  const canvas = $(".kmap-canvas", box);
+  const els = new Map();               // node id → its <g>, kept between draws so moves animate
+  let tree, idx, items, at;
+
+  const view = () => {
+    vp.setAttribute("transform", `translate(${st.x},${st.y}) scale(${st.k})`);
+    $(".kmap-zoom", box).textContent = `${Math.round(st.k * 100)}%`;
+  };
+  const openSet = () => opened.get(tree.lesson_id);
+
+  function pick(li, keepView = false) {
+    st.li = li; tree = lessons[li]; idx = kmIndex(tree.root); st.sel = null;
+    if (!opened.has(tree.lesson_id)) opened.set(tree.lesson_id, new Set([tree.root.id, ...tree.root.children.map((c) => c.id)]));
+    els.forEach((g) => g.remove()); els.clear();
+    $$(".kmap-lesson", box).forEach((b) => b.classList.toggle("active", +b.dataset.li === li));
+    draw(); if (!keepView) fit(); info();
+  }
+
+  function draw() {
+    items = kmLayout(tree.root, openSet());
+    at = new Map(items.map((it) => [it.n.id, it]));
+    const path = new Set();
+    for (let id = st.sel; id; id = idx.get(id)?.parent?.id) path.add(id);
+    gLinks.innerHTML = items.flatMap((p) => p.kids.map((c) => {
+      const x1 = p.x + p.w, y1 = p.y, x2 = c.x, y2 = c.y, m = (x1 + x2) / 2;
+      return `<path class="${path.has(c.n.id) ? "onpath" : ""}" d="M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}"/>`;
+    })).join("");
+    const live = new Set();
+    for (const it of items) {
+      const n = it.n, id = n.id;
+      live.add(id);
+      let g = els.get(id);
+      if (!g) {
+        g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        g.dataset.id = id;
+        const from = at.get(idx.get(id)?.parent?.id);           // grow out of the parent
+        g.style.transform = `translate(${from ? from.x + from.w - 20 : it.x}px, ${(from ? from.y : it.y) - KM.h / 2}px)`;
+        g.style.opacity = "0";
+        gNodes.appendChild(g); els.set(id, g);
+      }
+      const isOpen = openSet().has(id), shared = (data.shared || {})[n.label.toLowerCase()];
+      g.setAttribute("class", `tnode kind-${n.kind}${st.sel === id ? " sel" : ""}${path.has(id) ? " onpath" : ""}`);
+      g.innerHTML = `<title>${esc(n.label)}${n.definition ? " — " + esc(n.definition) : ""}</title>
+        <rect width="${it.w}" height="${KM.h}" rx="${KM.h / 2}"/>
+        <text x="${KM.pad}" y="${KM.h / 2 + 4.5}">${shared ? "◆ " : ""}${esc(it.label)}</text>
+        ${n.children.length ? `<g class="tg" transform="translate(${it.w - 16},${KM.h / 2})"><circle r="9"/>
+          <text y="4" text-anchor="middle">${isOpen ? "−" : n.children.length > 9 ? "9+" : n.children.length}</text></g>` : ""}`;
+      requestAnimationFrame(() => { g.style.transform = `translate(${it.x}px, ${it.y - KM.h / 2}px)`; g.style.opacity = "1"; });
+    }
+    for (const [id, g] of els) if (!live.has(id)) { g.remove(); els.delete(id); }
+    crossLinks(); crumbs();
+  }
+
+  function crossLinks() {
+    if (!st.sel || !st.links) { gX.innerHTML = ""; return; }
+    gX.innerHTML = tree.links.filter((l) => (l.source === st.sel || l.target === st.sel) && at.has(l.source) && at.has(l.target)).map((l) => {
+      const a = at.get(l.source), b = at.get(l.target);
+      const x1 = a.x + a.w / 2, y1 = a.y, x2 = b.x + b.w / 2, y2 = b.y, bend = Math.max(40, Math.abs(y2 - y1) / 3);
+      const cx = Math.max(a.x + a.w, b.x + b.w) + bend, cy = (y1 + y2) / 2;
+      return `<g class="xl rel-${l.relation.replace(/ /g, "-")}"><path d="M${x1},${y1} Q${cx},${cy} ${x2},${y2}" marker-end="url(#km-arrow)"/>
+        ${l.relation === "related to" ? "" : `<text x="${(x1 + 2 * cx + x2) / 4}" y="${cy - 4}">${esc(l.relation)}</text>`}</g>`;
+    }).join("");
+  }
+
+  function crumbs() {
+    const trail = [];
+    for (let id = st.sel || tree.root.id; id; id = idx.get(id)?.parent?.id) trail.unshift(idx.get(id).node);
+    $(".kmap-crumbs", box).innerHTML = trail.map((n, i) => i === trail.length - 1 ? `<b>${esc(n.label)}</b>`
+      : `<a href="#" data-goto="${esc(n.id)}">${esc(n.label)}</a>`).join(" › ");
+  }
+
+  function info() {
+    const panel = $(".kmap-info", box), lid = tree.lesson_id;
+    const n = st.sel ? idx.get(st.sel).node : tree.root;
+    const parent = st.sel ? idx.get(st.sel).parent : null;
+    const jump = (loc) => {
+      const bare = (loc || "").replace(/^\[|\]$/g, "");
+      if (!bare) return "";
+      const page = /^p/.test(bare), t = page ? "" : `data-jump-t="${parseTime(bare)}"`, p = page ? `data-jump-page="${esc(bare.replace(/\D/g, ""))}"` : "";
+      return `<a class="btn" href="#/lesson/${lid}" ${t} ${p}>▶ Open ${page ? "at " + esc(bare) : "at " + esc(bare)}</a>`;
+    };
+    const label = (id) => idx.get(id)?.node.label || id;
+    const rels = tree.links.filter((l) => l.source === n.id || l.target === n.id);
+    const shared = (data.shared || {})[n.label.toLowerCase()];
+    panel.innerHTML = `<span class="chip kind-chip kind-${n.kind}">${KM_KIND[n.kind] || n.kind}</span>
+      <h3 style="margin:6px 0">${esc(n.label)}</h3>
+      ${n.kind === "lesson" ? `<p class="small muted">${tree.topics} topics · ${tree.ideas} ideas · ${tree.links.length} cross-links.
+          Open a topic to see its key concepts; select an idea for its definition and links.</p>`
+        : n.definition ? `<p>${esc(n.definition)}</p>` : `<p class="small muted">No definition was found in the material.</p>`}
+      <div class="row">${jump(n.loc)}${n.kind === "lesson" ? `<a class="btn" href="#/lesson/${lid}">Open the lesson</a>` : ""}</div>
+      ${parent ? `<h4>Part of</h4><a href="#" data-goto="${esc(parent.id)}">${esc(parent.label)}</a>` : ""}
+      ${n.children.length ? `<h4>${n.kind === "lesson" ? "Topics" : "Includes"} (${n.children.length})</h4>
+        <div class="kmap-chips">${n.children.map((c) => `<a href="#" class="chip" data-goto="${esc(c.id)}">${esc(c.label)}</a>`).join("")}</div>` : ""}
+      ${rels.length ? `<h4>Linked ideas</h4><ul class="kmap-rels small">${rels.map((l) => {
+          const out = l.source === n.id, other = out ? l.target : l.source;
+          return `<li>${out ? "" : `<a href="#" data-goto="${esc(other)}">${esc(label(other))}</a> `}<i>${esc(l.relation)}</i>${out ? ` <a href="#" data-goto="${esc(other)}">${esc(label(other))}</a>` : ` ${esc(n.label)}`}</li>`;
+        }).join("")}</ul>` : ""}
+      ${shared ? `<h4>Also in</h4>${shared.filter((s) => s.id !== lid).map((s) => `<a href="#" data-also="${s.id}" data-label="${esc(n.label)}">${esc(s.title)}</a>`).join("<br>")}` : ""}
+      ${n.kind !== "lesson" && n.kind !== "group" ? `<div class="row" style="margin-top:12px">
+        <a class="btn small-btn" href="#/lesson/${lid}/adaptive">Practise</a><a class="btn small-btn" href="#/lesson/${lid}/cards">Flashcards</a>
+        <a class="btn small-btn" href="#/lesson/${lid}/chat">Ask about it</a></div>` : ""}`;
+  }
+
+  function select(id, { center = true } = {}) {
+    if (!idx.has(id)) return;
+    for (let p = idx.get(id).parent; p; p = idx.get(p.id).parent) openSet().add(p.id);   // open the way to it
+    st.sel = id;
+    draw(); info();
+    if (center) focusOn(id);
+  }
+
+  function toggle(id) {
+    const s = openSet();
+    if (s.has(id)) {                  // closing also closes what's inside, so reopening starts tidy
+      const close = (n) => { s.delete(n.id); n.children.forEach(close); };
+      close(idx.get(id).node);
+    } else s.add(id);
+    draw();
+  }
+
+  function focusOn(id) {
+    const it = at.get(id), r = canvas.getBoundingClientRect();
+    if (!it) return;
+    const sx = (it.x + it.w / 2) * st.k + st.x, sy = it.y * st.k + st.y;
+    if (sx < 60 || sx > r.width - 60 || sy < 40 || sy > r.height - 40) {
+      st.x = r.width / 2 - (it.x + it.w / 2) * st.k; st.y = r.height / 2 - it.y * st.k;
+      vp.classList.add("glide"); view(); setTimeout(() => vp.classList.remove("glide"), 400);
+    }
+  }
+
+  function fit() {
+    const r = canvas.getBoundingClientRect();
+    const w = Math.max(...items.map((it) => it.x + it.w)) + 20, top = Math.min(...items.map((it) => it.y)) - KM.h, bottom = Math.max(...items.map((it) => it.y)) + KM.h;
+    st.k = Math.max(0.6, Math.min(1.15, (r.width - 40) / w, (r.height - 40) / (bottom - top)));   // below ~60% text gets too small: pan instead
+    st.x = Math.max(20, (r.width - w * st.k) / 2); st.y = (r.height - (bottom + top) * st.k) / 2;
+    vp.classList.add("glide"); view(); setTimeout(() => vp.classList.remove("glide"), 400);
+  }
+
+  function zoom(f, px, py) {
+    const r = canvas.getBoundingClientRect(), k = Math.max(0.3, Math.min(2.6, st.k * f));
+    px = px ?? r.width / 2; py = py ?? r.height / 2;
+    st.x = px - (px - st.x) * (k / st.k); st.y = py - (py - st.y) * (k / st.k); st.k = k; view();
+  }
+
+  // ---- events
+  box.addEventListener("click", (e) => {
+    const goto = e.target.closest("[data-goto]"), also = e.target.closest("[data-also]"), lesson = e.target.closest(".kmap-lesson");
+    if (goto) { e.preventDefault(); select(goto.dataset.goto); return; }
+    if (also) {
+      e.preventDefault();
+      const li = lessons.findIndex((t) => t.lesson_id === +also.dataset.also);
+      pick(li); const hit = allLabels.find((a) => a.li === li && a.label.toLowerCase() === also.dataset.label.toLowerCase());
+      if (hit) select(hit.id); return;
+    }
+    if (lesson) { pick(+lesson.dataset.li); return; }
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    if (act === "in") zoom(1.2); else if (act === "out") zoom(1 / 1.2); else if (act === "fit") fit();
+    else if (act === "reset") zoom(1 / st.k);
+    else if (act === "full") {
+      const main = $(".kmap-main", box);
+      document.fullscreenElement ? document.exitFullscreen() : main.requestFullscreen?.().then(() => setTimeout(fit, 150));
+    }
+    else if (act === "expand") { idx.forEach((v) => v.node.children.length && openSet().add(v.node.id)); draw(); fit(); }
+    else if (act === "collapse") { opened.set(tree.lesson_id, new Set([tree.root.id])); st.sel = null; draw(); fit(); info(); }
+  });
+  $(".kmap-links", box).onchange = (e) => { st.links = e.target.checked; crossLinks(); };
+  $(".kmap-search", box).addEventListener("change", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    if (!q) return;
+    const hit = allLabels.find((a) => a.label.toLowerCase() === q && a.li === st.li) || allLabels.find((a) => a.label.toLowerCase() === q)
+      || allLabels.find((a) => a.label.toLowerCase().includes(q));
+    if (!hit) { toast(`“${e.target.value}” isn't in your map`); return; }
+    if (hit.li !== st.li) pick(hit.li, true);
+    select(hit.id);
+  });
+
+  // pan (drag), zoom (wheel / pinch), select and open (click)
+  const pointers = new Map();
+  let drag = null, pinch = null;
+  svg.addEventListener("pointerdown", (e) => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    svg.setPointerCapture(e.pointerId);
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: st.k }; drag = null;
+    } else drag = { x: e.clientX, y: e.clientY, sx: st.x, sy: st.y, moved: false, target: e.target };
+  });
+  svg.addEventListener("pointermove", (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pointers.size === 2) {
+      const [a, b] = [...pointers.values()], r = canvas.getBoundingClientRect();
+      zoom((pinch.k * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d) / st.k, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+    } else if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; canvas.classList.add("panning"); }
+      if (drag.moved) { st.x = drag.sx + dx; st.y = drag.sy + dy; view(); }
+    }
+  });
+  const release = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = null;
+    canvas.classList.remove("panning");
+    if (drag && !drag.moved && e.type === "pointerup") {
+      const node = drag.target.closest?.(".tnode");
+      if (node) {
+        const id = node.dataset.id, n = idx.get(id).node;
+        if (drag.target.closest(".tg")) toggle(id);
+        else { if (n.children.length && !openSet().has(id)) openSet().add(id); select(id, { center: false }); }
+        canvas.focus({ preventScroll: true });
+      }
+    }
+    drag = null;
+  };
+  svg.addEventListener("pointerup", release);
+  svg.addEventListener("pointercancel", release);
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+
+  canvas.addEventListener("keydown", (e) => {
+    const id = st.sel || tree.root.id, v = idx.get(id), n = v.node, sibs = v.parent ? v.parent.children : [n], i = sibs.indexOf(n);
+    const go = { ArrowRight: () => (n.children.length ? (openSet().has(id) ? select(n.children[0].id) : (openSet().add(id), select(id))) : null),
+                 ArrowLeft: () => (n.children.length && openSet().has(id) ? toggle(id) : v.parent && select(v.parent.id)),
+                 ArrowDown: () => sibs[i + 1] && select(sibs[i + 1].id), ArrowUp: () => sibs[i - 1] && select(sibs[i - 1].id),
+                 Enter: () => n.children.length && toggle(id), " ": () => n.children.length && toggle(id),
+                 Home: () => select(tree.root.id), "+": () => zoom(1.2), "-": () => zoom(1 / 1.2), f: () => fit() }[e.key];
+    if (go) { e.preventDefault(); go(); }
+  });
+
+  pick(0);
+}
+
+function graphViews(box, mapData, network, intro) {
+  box.innerHTML = `<div class="row spread" style="margin-bottom:10px"><p class="muted small" style="margin:0;flex:1">${intro}</p>
+      <div class="seg" role="tablist"><button class="active" data-view="map" role="tab">Map</button><button data-view="net" role="tab">Network</button></div></div>
+    <div class="graph-view"></div>`;
+  const area = $(".graph-view", box);
+  const show = async (v) => {
+    $$("[data-view]", box).forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+    if (v === "map") knowledgeMap(area, mapData, { single: mapData.lessons.length === 1 && !!mapData.single });
+    else { const g = await network(); g.edges.length ? drawGraph(area, g, { lessonLinks: !mapData.single }) : (area.innerHTML = `<div class="empty">No concept links were found.</div>`); }
+  };
+  $$("[data-view]", box).forEach((b) => b.onclick = () => show(b.dataset.view));
+  show("map");
+}
+
+async function tabGraph(panel, L) {
+  const data = await api(`/api/graph/tree?lesson_id=${L.id}`);
+  data.single = true;
+  graphViews(panel, data, async () => (L.analysis.graph?.nodes?.length ? L.analysis.graph : legacyGraph(L.analysis)),
+    "The ideas in this material as a tree: topics, their key concepts, and the terms that belong to them. " +
+    "Select an idea for its definition, the moment it's explained, and how it links to the rest.");
 }
 
 async function renderGraph() {
-  app.innerHTML = `<h1>Your knowledge graph</h1><div class="card" id="kg"><div class="empty"><span class="spinner"></span></div></div>`;
-  const g = await api("/api/graph");
+  app.innerHTML = `<h1>Knowledge map</h1><div class="card" id="kg"><div class="empty"><span class="spinner"></span></div></div>`;
+  const data = await api("/api/graph/tree");
   const box = $("#kg");
-  if (!g.edges.length) { box.innerHTML = `<div class="empty">The graph fills in as your lessons are analysed.</div>`; return; }
-  drawGraph(box, g, { lessonLinks: true, intro: `Every concept from your ${g.lessons.length} lesson${g.lessons.length === 1 ? "" : "s"}, ` +
-    `joined where lessons share them (${g.shared_concepts} shared, drawn larger). Click a node to see which lessons cover it.` });
+  if (!data.lessons.length) { box.innerHTML = `<div class="empty">The map fills in as your lessons are analysed.</div>`; return; }
+  graphViews(box, data, () => api("/api/graph"),
+    `${data.lessons.length} main topic${data.lessons.length === 1 ? "" : "s"}: one per lesson. Choose one, then open its branches; ` +
+    `the Network view shows every idea at once.`);
 }
 
 async function tabReport(panel, L) {

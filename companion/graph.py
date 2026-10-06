@@ -208,3 +208,92 @@ def expand_query(question: str, graph: dict, per_term: int = 2) -> tuple[str, li
     for t in named:
         extra += [x for x in neighbours(graph, t, limit=per_term) if x not in extra and x not in named]
     return (f"{question} {' '.join(extra)}" if extra else question), named
+
+
+# ---------------------------------------------------------------- the tree view
+
+TREE_LINKS = ["part of", "example of", "depends on", "prerequisite of", "related to"]   # strongest first
+
+
+def _time(loc: str) -> float:
+    """[12:34] or [p. 4] → a number to sort by (pages after times); no locator sorts last."""
+    import re as _re
+    m = _re.search(r"(\d+):(\d+)(?::(\d+))?", loc or "")
+    if m:
+        a, b, c = int(m.group(1)), int(m.group(2)), m.group(3)
+        return a * 3600 + b * 60 + int(c) if c else a * 60 + b
+    m = _re.search(r"p\.?\s*(\d+)", loc or "")
+    return 1e6 + int(m.group(1)) if m else 1e9
+
+
+def tree(graph: dict, lesson: dict) -> dict:
+    """One lesson's graph as a tree: lesson → topics (its chapters) → key concepts → terms.
+
+    Each idea appears once. A concept hangs under its topic (a "part of" edge, or its chapter). A term
+    hangs under the concept it is most strongly linked to (part of, example of, depends on,
+    prerequisite of, related to), else under its topic. Ideas linked to nothing go under "Other ideas".
+    Every edge that isn't a branch of the tree is kept in "links", so the view can draw it across."""
+    nodes = {n["id"]: n for n in graph.get("nodes", [])}
+    topics = sorted((n for n in nodes.values() if n.get("kind") == "topic"), key=lambda n: _time(n.get("loc", "")))
+    by_chapter = {t.get("chapter_id"): t["id"] for t in topics if t.get("chapter_id")}
+    parent: dict[str, str] = {}
+    used: set[tuple] = set()
+
+    def rank(e):
+        return TREE_LINKS.index(e["relation"]) if e["relation"] in TREE_LINKS else len(TREE_LINKS)
+
+    edges = sorted(graph.get("edges", []), key=lambda e: (rank(e), -e.get("weight", 1)))
+    # 1. concepts (and anything a "part of" edge places) under topics
+    for e in edges:
+        a, b = e["source"], e["target"]
+        if e["relation"] == "part of" and b in nodes and nodes[b].get("kind") == "topic" and a in nodes and a not in parent \
+                and nodes[a].get("kind") != "topic" and nodes[a].get("kind") != "term":
+            parent[a] = b
+            used.add((a, b, e["relation"]))
+    for n in nodes.values():
+        if n.get("kind") not in ("topic", "term") and n["id"] not in parent and by_chapter.get(n.get("chapter_id")):
+            parent[n["id"]] = by_chapter[n["chapter_id"]]
+    # 2. terms under the concept they're most strongly linked to
+    concepts = {i for i, n in nodes.items() if n.get("kind") not in ("topic", "term")}
+    for e in edges:
+        if e["relation"] not in TREE_LINKS:
+            continue
+        for child, head in ((e["source"], e["target"]), (e["target"], e["source"])):
+            loose = e["relation"] == "related to"   # a loose link only places a term within its own chapter
+            if child in nodes and nodes[child].get("kind") == "term" and child not in parent and head in concepts \
+                    and not (loose and nodes[child].get("chapter_id") != nodes[head].get("chapter_id")):
+                parent[child] = head
+                used.add((e["source"], e["target"], e["relation"]))
+                break
+    # 3. the rest under their topic, or "Other ideas"
+    for n in nodes.values():
+        if n.get("kind") != "topic" and n["id"] not in parent:
+            parent[n["id"]] = by_chapter.get(n.get("chapter_id")) or "other"
+
+    def node(n):
+        return {"id": n["id"], "label": n.get("label", n["id"]), "kind": n.get("kind", "term"),
+                "definition": n.get("definition", ""), "loc": n.get("loc", ""), "importance": n.get("importance", 1),
+                "lessons": n.get("lessons", [{"id": lesson["id"], "title": lesson["title"]}]), "children": []}
+
+    built = {i: node(n) for i, n in nodes.items()}
+    root = {"id": f"lesson:{lesson['id']}", "label": lesson["title"], "kind": "lesson", "lesson_id": lesson["id"],
+            "definition": "", "loc": "", "children": [built[t["id"]] for t in topics]}
+    other = {"id": f"other:{lesson['id']}", "label": "Other ideas", "kind": "group", "definition": "", "loc": "", "children": []}
+    for child, head in parent.items():
+        (built[head]["children"] if head in built else other["children"]).append(built[child])
+    if other["children"]:
+        root["children"].append(other)
+
+    def order(n):
+        n["children"].sort(key=lambda c: (c["kind"] == "group", {"topic": 0, "concept": 1, "term": 3}.get(c["kind"], 2),
+                                          _time(c.get("loc", "")), c["label"].lower()))
+        for c in n["children"]:
+            order(c)
+        n["size"] = 1 + sum(c["size"] for c in n["children"])
+    order(root)
+    links = [{"source": e["source"], "target": e["target"], "relation": e["relation"]}
+             for e in graph.get("edges", []) if (e["source"], e["target"], e["relation"]) not in used
+             and not (e["relation"] == "part of" and parent.get(e["source"]) == e["target"])
+             and e["source"] in nodes and e["target"] in nodes]
+    return {"lesson_id": lesson["id"], "title": lesson["title"], "root": root, "links": links,
+            "topics": len(topics), "ideas": len(nodes) - len(topics)}

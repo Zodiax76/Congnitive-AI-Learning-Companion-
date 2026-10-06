@@ -97,3 +97,55 @@ the original terms, or uses only typed edges, would be the next thing to try.
 Live in Chromium: the lesson graph showed 24 nodes with *related to (20)*, *part of (12)* and
 *prerequisite of (12)* filters; the library graph joined 2 lessons with 22 shared nodes drawn; and
 chat answers listed related concepts. No console errors, and no horizontal scrolling at 390 px.
+
+## The knowledge map (tree view)
+
+Added after review. The force-directed network drew every idea at once, and on real lessons the
+labels piled on top of each other. The Graph page and each lesson's Knowledge graph tab now open on
+a **map**: a tree you explore. The network stays one click away as the **Network** view.
+
+```
+Main topic (the lesson) → its topics (chapters) → key concepts → terms
+```
+
+**How each idea is placed** (`graph.tree`, served by `GET /api/graph/tree`). Each idea appears once:
+
+- **Concepts** hang under their topic, through a "part of" edge or their chapter.
+- **Terms** hang under the concept they are most strongly linked to: part of, example of, depends
+  on, prerequisite of, then related to. A loose "related to" only places a term within its own
+  chapter.
+- **Anything else** goes under its topic, or under "Other ideas".
+- **Cross-links.** Every edge that isn't a branch of the tree is kept, and drawn as a curved, dashed
+  line when one of its ideas is selected. Typed links are labelled; the many "related to" links are
+  drawn faintly.
+
+**In the browser:**
+
+- **Main topics.** One card per lesson, with its number of topics and ideas.
+- **Opening branches.** Click a box to open and select it; the badge on a box opens or closes it
+  and shows how many ideas are inside. Expand all and Collapse do the whole tree.
+- **Zoom and pan:**
+  - scroll or pinch to zoom;
+  - the level is shown, and clicking it returns to 100%;
+  - drag to pan, Fit to frame the tree, full screen (Esc to leave).
+  The Network view zooms and pans the same way.
+- **Keyboard.** The arrow keys walk the tree (← parent or close, → open or first child, ↑↓
+  siblings), Enter opens or closes, and Home goes to the main topic.
+- **Search.** Find any idea; the map opens the path to it, in whichever lesson it is.
+- **Details panel:**
+  - the idea's definition;
+  - **▶ Open at 2:20**, which opens the lesson at that moment or page;
+  - what it is part of and what it includes;
+  - its linked ideas (each clickable);
+  - the other lessons that share it (marked ◆ on the map);
+  - Practise, Flashcards and Ask-about-it shortcuts.
+- **Movement and layout.** Boxes slide into place as branches open and close. Labels sit inside
+  their boxes, so they never overlap. It works in light and dark themes and at phone width.
+
+**Tests:**
+- in `tests/test_graph.py`: placement of each idea, ordering, kept cross-links, the endpoint for
+  the library and for one lesson, and access;
+- in `tests/test_legacy_lessons.py`: lessons from earlier versions.
+
+It was also checked live in Chromium: branches, selection, search, keys, zoom, pan, both views, the
+lesson tab and phone width, with no console errors.

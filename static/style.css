@@ -313,3 +313,70 @@ table.privacy { width: 100%; margin-bottom: 8px; }
 .trace-bar { position: relative; height: 12px; background: var(--surface-2); border-radius: 6px; }
 .trace-bar > div { position: absolute; top: 0; bottom: 0; border-radius: 6px; min-width: 3px; }
 @media (max-width: 720px) { .trace-row { grid-template-columns: minmax(0, 1fr); } }
+
+/* The knowledge map (tree view) */
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: transparent; padding: 6px 14px; }
+.seg button.active { background: var(--accent); color: var(--accent-text); }
+.kmap { display: grid; grid-template-columns: 230px minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
+.kmap.single { grid-template-columns: minmax(0, 1fr) 280px; }
+.kmap-topics h3 { margin: 0 0 4px; }
+.kmap-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.kmap-lesson { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px 12px;
+  border-radius: 10px; border: 1px solid var(--border); background: var(--surface); white-space: normal; }
+.kmap-lesson:hover { border-color: var(--accent); }
+.kmap-lesson.active { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); background: var(--accent-2); }
+.kmap-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+.kmap-search { flex: 1; min-width: 160px; }
+.kmap-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.kmap-tools button { padding: 6px 10px; }
+.kmap-crumbs { margin: 4px 0 8px; min-height: 1.3em; overflow-wrap: anywhere; }
+.kmap-canvas { position: relative; height: min(68vh, 640px); border-radius: 12px; background: var(--surface-2); overflow: hidden;
+  touch-action: none; cursor: grab; outline: none; border: 1px solid var(--border); }
+.kmap-canvas:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.kmap-canvas.panning { cursor: grabbing; }
+.kmap-canvas svg { width: 100%; height: 100%; display: block; user-select: none; }
+.kmap-canvas .vp.glide { transition: transform .35s ease; }
+.km-links path { fill: none; stroke: var(--border); stroke-width: 1.6; opacity: .9; animation: km-in .3s ease; }
+.km-links path.onpath { stroke: var(--accent); stroke-width: 2.4; }
+@keyframes km-in { from { opacity: 0; } }
+.tnode { transition: transform .38s cubic-bezier(.2, .8, .2, 1), opacity .3s; cursor: pointer; }
+.tnode rect { fill: var(--surface); stroke: var(--km, var(--accent)); stroke-width: 1.6; }
+.tnode text { font-size: 13px; font-weight: 600; fill: var(--text); pointer-events: none; }
+.tnode:hover rect { stroke-width: 2.6; }
+.tnode.onpath rect { stroke-width: 2.4; }
+.tnode.sel rect { fill: var(--km, var(--accent)); stroke-width: 3; }
+.tnode.sel > text { fill: #fff; }
+.tnode .tg circle { fill: var(--km, var(--accent)); stroke: var(--surface); stroke-width: 2; }
+.tnode .tg text { font-size: 10px; fill: #fff; font-weight: 700; }
+.tnode.sel .tg circle { fill: #fff; } .tnode.sel .tg text { fill: var(--km, var(--accent)); }
+.tnode.kind-lesson { --km: #6366f1; } .tnode.kind-lesson rect { fill: #6366f1; } .tnode.kind-lesson > text { fill: #fff; }
+.tnode.kind-topic { --km: #d97706; } .tnode.kind-concept { --km: var(--accent); } .tnode.kind-term { --km: #8a92a8; }
+.tnode.kind-group { --km: #8a92a8; } .tnode.kind-group rect { stroke-dasharray: 4 3; }
+.tnode.kind-person { --km: #db2777; } .tnode.kind-technology { --km: #059669; }
+.km-x path { fill: none; stroke: #e11d48; stroke-width: 1.6; stroke-dasharray: 5 4; opacity: .85; animation: km-in .3s ease; }
+.km-x text { font-size: 10.5px; fill: #e11d48; font-weight: 600; paint-order: stroke; stroke: var(--surface-2); stroke-width: 3px; }
+.km-x .rel-related-to path { stroke: #8a92a8; stroke-width: 1; opacity: .45; }   /* many and loose: drawn faintly, unlabelled */
+.km-x .rel-depends-on path, .km-x .rel-prerequisite-of path { stroke: #d97706; } .km-x .rel-depends-on text, .km-x .rel-prerequisite-of text { fill: #d97706; }
+.km-x .rel-example-of path { stroke: #059669; } .km-x .rel-example-of text { fill: #059669; }
+#km-arrow path { fill: #8a92a8; }
+.kmap-info { background: var(--surface-2); border-radius: 12px; padding: 14px; border: 1px solid var(--border); position: sticky; top: 80px;
+  max-height: 80vh; overflow: auto; overflow-wrap: anywhere; }
+.kmap-info h4 { margin: 12px 0 4px; font-size: .85rem; color: var(--muted); }
+.kmap-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.kmap-chips .chip { cursor: pointer; text-decoration: none; border: 1px solid var(--border); color: var(--text); }
+.kmap-rels { padding-left: 18px; margin: 0; }
+.kind-chip.kind-lesson { background: #6366f1; color: #fff; } .kind-chip.kind-topic { background: #d97706; color: #fff; }
+.kind-chip.kind-concept { background: var(--accent); color: var(--accent-text); }
+@media (max-width: 1150px) { .kmap { grid-template-columns: 200px minmax(0, 1fr); } .kmap-info { grid-column: 1 / -1; position: static; max-height: none; }
+  .kmap.single { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) { .kmap { grid-template-columns: minmax(0, 1fr); } .kmap-canvas { height: 60vh; }
+  .kmap-list { flex-direction: row; overflow-x: auto; } .kmap-lesson { min-width: 180px; } }
+
+/* zooming: the map's level and full screen; the network view's controls */
+.kmap-zoom { min-width: 56px; font-variant-numeric: tabular-nums; }
+.kmap-main:fullscreen { background: var(--bg); padding: 16px; display: flex; flex-direction: column; }
+.kmap-main:fullscreen .kmap-canvas { flex: 1; height: auto; }
+.pz-bar { gap: 6px; align-items: center; margin: 4px 0 6px; }
+.pz-bar button { padding: 4px 10px; } .pz-level { min-width: 56px; font-variant-numeric: tabular-nums; }
+.graph-area svg.graph { touch-action: none; cursor: grab; }
