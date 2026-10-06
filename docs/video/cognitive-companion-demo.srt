@@ -1,0 +1,179 @@
+1
+00:00:00,000 --> 00:00:03,213
+This is Cognitive Companion: a privacy-preserving learning platform
+
+2
+00:00:03,213 --> 00:00:05,130
+that runs entirely on your own computer,
+
+3
+00:00:05,130 --> 00:00:06,425
+built as an MSc IT project.
+
+4
+00:00:07,026 --> 00:00:09,117
+A learner signs in and sees their library.
+
+5
+00:00:09,117 --> 00:00:12,103
+Lectures come from YouTube, from audio and video recordings,
+
+6
+00:00:12,103 --> 00:00:14,592
+or from PDFs, and everything is processed locally.
+
+7
+00:00:15,193 --> 00:00:17,966
+Opening a lesson shows its transcript beside the study kit.
+
+8
+00:00:17,966 --> 00:00:19,846
+The local AI, Gemma 3, writes a summary,
+
+9
+00:00:19,846 --> 00:00:21,679
+the key concepts with their importance,
+
+10
+00:00:21,679 --> 00:00:24,123
+and points back to the moment each one is explained.
+
+11
+00:00:24,724 --> 00:00:26,803
+Chapters follow where the material changes topic,
+
+12
+00:00:26,803 --> 00:00:29,348
+and each links to the questions and flashcards that test it.
+
+13
+00:00:29,949 --> 00:00:32,334
+Quizzes cover all six levels of Bloom's taxonomy,
+
+14
+00:00:32,334 --> 00:00:34,866
+from remembering to creating. Each answer is marked,
+
+15
+00:00:34,866 --> 00:00:36,570
+with an explanation and its source.
+
+16
+00:00:37,170 --> 00:00:39,593
+Adaptive practice climbs each concept's Bloom ladder,
+
+17
+00:00:39,593 --> 00:00:42,426
+one level at a time, and shows why it chose the next question.
+
+18
+00:00:43,027 --> 00:00:45,977
+Flashcards are scheduled with the SM-2 spaced repetition algorithm,
+
+19
+00:00:45,977 --> 00:00:48,311
+so each card returns just before you would forget it.
+
+20
+00:00:48,912 --> 00:00:50,511
+Learners can chat with the lecture.
+
+21
+00:00:50,511 --> 00:00:52,612
+Every answer is built from retrieved passages,
+
+22
+00:00:52,612 --> 00:00:55,490
+cites its sources, and questions the material doesn't cover are
+
+23
+00:00:55,490 --> 00:00:55,902
+declined.
+
+24
+00:00:56,502 --> 00:00:59,200
+The knowledge map turns each lesson into a tree of topics,
+
+25
+00:00:59,200 --> 00:01:02,038
+key concepts and terms. Select an idea to see its definition,
+
+26
+00:01:02,038 --> 00:01:04,643
+the moment it's explained, and how it links to the rest.
+
+27
+00:01:05,244 --> 00:01:07,620
+Today's review gathers the due cards from every lesson,
+
+28
+00:01:07,620 --> 00:01:08,701
+with the week's forecast.
+
+29
+00:01:09,301 --> 00:01:11,562
+The dashboard tracks study time, quiz accuracy,
+
+30
+00:01:11,562 --> 00:01:13,968
+retention, weak concepts, and what to revise next.
+
+31
+00:01:14,568 --> 00:01:16,774
+Lessons can be shared with connections or study groups,
+
+32
+00:01:16,774 --> 00:01:18,860
+choosing exactly what they get and what they may do.
+
+33
+00:01:19,461 --> 00:01:21,783
+Private messages can point at a moment in a lecture,
+
+34
+00:01:21,783 --> 00:01:23,524
+so a question arrives with its context.
+
+35
+00:01:24,125 --> 00:01:26,926
+Everything exports: a study guide with references,
+
+36
+00:01:26,926 --> 00:01:29,110
+the lecture report, notes, transcripts,
+
+37
+00:01:29,110 --> 00:01:29,950
+and Anki decks.
+
+38
+00:01:30,551 --> 00:01:33,334
+Privacy is built in. Lecture text is encrypted at rest,
+
+39
+00:01:33,334 --> 00:01:36,875
+every kind of data is classified, and the AI is checked to run on this
+
+40
+00:01:36,875 --> 00:01:37,280
+machine.
+
+41
+00:01:37,881 --> 00:01:39,362
+Administrators get live monitoring,
+
+42
+00:01:39,362 --> 00:01:41,860
+and a trace that follows one request through every service,
+
+43
+00:01:41,860 --> 00:01:44,146
+the queue, the vector database and the language model.
+
+44
+00:01:46,491 --> 00:01:48,979
+Cognitive Companion: local AI, grounded answers,
+
+45
+00:01:48,979 --> 00:01:51,467
+and measurable learning. Thank you for watching.
