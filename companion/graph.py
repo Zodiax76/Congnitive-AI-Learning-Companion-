@@ -112,7 +112,8 @@ def build(analysis: dict, segments: list[dict], engine: str = "ollama") -> dict:
               "importance": importance.get(t.lower(), 2), "chapter_id": chapter.get(t.lower())} for t in terms]
     for s in analysis.get("sections", []):
         if s.get("title"):
-            nodes.append({"id": f"topic:{s['id'] or s['title']}".lower(), "label": s["title"], "kind": "topic",
+            # Lessons analysed before chapters had ids (brief section 5) have none: the title stands in.
+            nodes.append({"id": f"topic:{s.get('id') or s['title']}".lower(), "label": s["title"], "kind": "topic",
                           "definition": s.get("summary", ""), "loc": s.get("loc", ""), "importance": 4, "chapter_id": s.get("id")})
 
     edges: dict[tuple, dict] = {}
