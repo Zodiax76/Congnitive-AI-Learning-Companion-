@@ -1045,7 +1045,7 @@ async function tabCards(panel, L, filter = null) {
   const queue = data.due;
   const chapters = L.analysis.sections.filter((c) => c.id);
   const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`;
-  const deck = await api(`/api/lessons/${L.id}/cards/stats`).catch(() => null);
+  let deck = await api(`/api/lessons/${L.id}/cards/stats`).catch(() => null);
   const filters = () => `${deck ? deckSummary(deck) : ""}<div class="row quiz-filters" style="margin-bottom:10px">
       <select id="c-level">${opt("", "All levels", f.bloom)}${CARD_LEVELS.map((b) => opt(b, b[0].toUpperCase() + b.slice(1), f.bloom)).join("")}</select>
       ${chapters.length > 1 ? `<select id="c-chap">${opt("", "All chapters", f.chapter)}${chapters.map((c, i) => opt(c.id, `${i + 1}. ${c.title}`, f.chapter)).join("")}</select>` : ""}</div>`;
@@ -1079,6 +1079,7 @@ async function tabCards(panel, L, filter = null) {
       queue.shift();
       if (b.dataset.g === "again") queue.push(c); // relearn in this session
       toast(r.interval_days < 1 ? "See it again soon" : `Next review in ${Math.round(r.interval_days)} day${Math.round(r.interval_days) === 1 ? "" : "s"}`);
+      deck = await api(`/api/lessons/${L.id}/cards/stats`).catch(() => deck);   // the tiles follow each grade
       draw();
     });
   };
@@ -1252,11 +1253,14 @@ async function renderReview() {
   const box = $("#review");
   if (!d.cards) { box.innerHTML = `<div class="empty card">No flashcards yet. Add a lesson and its cards appear here.</div>`; return; }
   const queue = d.queue;
-  box.innerHTML = `<div class="card">${deckSummary(d)}
-      <p class="small muted">${d.reviews} reviews in the last ${d.window_days} days · ${d.success_rate ?? "–"}% remembered overall ·
-        across ${d.lessons} lesson${d.lessons === 1 ? "" : "s"}. Scheduling is SM-2: each card comes back just before you'd forget it.</p>
-      <h3>Next 7 days</h3>${forecastHtml(d.forecast)}</div>
+  const stats = (s) => `${deckSummary(s)}
+      <p class="small muted">${s.reviews} reviews in the last ${s.window_days} days · ${s.success_rate ?? "–"}% remembered overall ·
+        across ${s.lessons} lesson${s.lessons === 1 ? "" : "s"}. Scheduling is SM-2: each card comes back just before you'd forget it.</p>
+      <h3>Next 7 days</h3>${forecastHtml(s.forecast)}`;
+  box.innerHTML = `<div class="card" id="review-stats">${stats(d)}</div>
     <div class="card" style="margin-top:16px" id="review-card"></div>`;
+  // The tiles and the forecast follow each grade, as the queue below does (they used to need a page refresh).
+  const refreshStats = () => api("/api/reviews/today?limit=1").then((s) => { const el = $("#review-stats"); if (el) el.innerHTML = stats(s); }).catch(() => {});
   const draw = () => {
     const panel = $("#review-card");
     if (!queue.length) { panel.innerHTML = `<div class="empty"><div style="font-size:2rem">🎉</div><b>All caught up for today.</b></div>`; return; }
@@ -1275,6 +1279,7 @@ async function renderReview() {
       if (b.dataset.g === "again") queue.push(c);
       toast(r.interval_days < 1 ? "See it again soon" : `Next review in ${Math.round(r.interval_days)} day${Math.round(r.interval_days) === 1 ? "" : "s"}`);
       draw();
+      refreshStats();
     });
   };
   draw();
