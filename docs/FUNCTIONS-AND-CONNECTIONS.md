@@ -856,6 +856,7 @@ Encryption at rest with AES-256-GCM. One master key (`COMPANION_MASTER_KEY` or `
 | `encrypt_file()` | Encrypts a file in 1 MiB chunks; each chunk is bound to its index and the total size. | `EncryptedFiles.save()` | `key()`, `_aad()` |
 | `plaintext_size()` | Size from the header. | `EncryptedFiles.size()` | — |
 | `decrypt_range()` | Decrypts only the chunks covering a byte range. | `EncryptedFiles.read_range()` | `key()`, `_aad()` |
+| `DecryptionError` | Raised when stored data can't be decrypted (a wrong key or tampered bytes); AES-GCM's check fails rather than returning garbage. | raised by the decrypt functions | — |
 
 #### platform_core/db.py — [db.py](../platform_core/db.py)
 
@@ -1103,6 +1104,7 @@ All AI features on top of the model layer: the study kit, RAG chat, grading and 
 
 | Function | What it does | Called by | Calls |
 |---|---|---|---|
+| `AIError` | The error a failed model call raises (Ollama unreachable, invalid JSON, or nothing usable in the study kit). `_with_fallback()` catches it and uses the offline engine instead. | raised by `_generate()`, `_complete()`, `study_pack()` | — |
 | `_llm_available()`, `engine_name()` | Is the model installed; which engine to use (`COMPANION_ENGINE` auto/ollama/offline). | `status()`, `_with_fallback()`, `answer_question()` | `models.llm()` |
 | `status()` | Engine, model, host, availability of LLM and embedder. | learning `engine()`, `_check_model()`, `internal_stats()`; pipeline `generate_lesson()` | `models.llm()`, `models.embedder()` |
 | `provenance()` | What produced a result (engine, model digest, prompt version, time). | `study_pack()` | `models.llm()` |
@@ -1327,6 +1329,8 @@ One JavaScript file, no build step and no CDN (the CSP allows scripts only from 
 | `esc()`, `text()`, `md()` | Escape HTML; escape and link locators; small Markdown renderer. | everywhere | `linkLocators()` |
 | `parseTime()`, `fmtTime()`, `linkLocators()` | Time parsing/formatting; make `[12:30]` and `[p. 4]` clickable (`.ts` spans). | `md()`, `text()`, `refCard()`, `knowledgeMap()` | — |
 | `meter()`, `flow()`, `engineBadge()`, `avatar()` | Small display pieces (mastery bar, the learning-flow stepper, engine badge, initials). | many pages | — |
+| `hue()`, `timeRange()`, `pct()`, `ago()`, `mb()`, `num()`, `dayLabel()` | Formatting helpers: a stable colour per name (avatars), "3:05–7:40", "85%", "5 min ago", "1.2 GB", a value with its unit or "–", a day's short label. | `avatar()`, `transcriptHtml()`, dashboard and admin pages | `fmtTime()` |
+| `safeUrl()`, `langName()`, `shareSummary()` | Only `https://` links from YouTube metadata are shown; strip YouTube's "(auto-generated)" from a caption language; a share's items in words ("Everything" or "Quiz, Flashcards"). | `sourceDetails()`; `captionPlan()`, `transcriptSource()`; lesson header and share lists | — |
 | `seek()` | Jumps the YouTube embed (postMessage), the media element, or the "Watch on YouTube" link to a time, and highlights the transcript line. | document click handler on `.ts`, `jumpTo()` | — |
 | `watchYouTube()`, `ytCard()`, `ytFallback()` | Detects a YouTube embed that fails and swaps in a card that opens YouTube. | `drawLessonShell()`, `playerHtml()` | — |
 | `jumpTo()` | Opens a pending message reference at its time or PDF page. | `renderLesson()` | `seek()` |
