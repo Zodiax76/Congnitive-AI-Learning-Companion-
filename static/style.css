@@ -388,3 +388,22 @@ table.privacy { width: 100%; margin-bottom: 8px; }
 .ref-warn { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border); color: var(--muted); }
 .msg.mine .ref-warn { color: var(--text); }
 .yt-fallback { display: inline-block; margin: 6px 0 2px; }
+
+/* Network view: zoom spreads ideas apart; dots and labels keep their size */
+.graph.net { display: block; height: min(68vh, 640px); min-height: 380px; touch-action: none; cursor: grab; outline: none; }
+.graph.net.dragging { cursor: grabbing; }
+.graph.net .node { cursor: pointer; transition: opacity .15s; }
+.graph.net .node text { paint-order: stroke; stroke: var(--surface-2); stroke-width: 3px; stroke-linejoin: round; }
+.graph.net .node.nolabel text { display: none; }
+.graph.net .node:hover text, .graph.net .node.near text { display: block; }
+.graph.net .node.off, .graph.net .edge.off { display: none; }
+.graph.net .edge { transition: opacity .15s; }
+.graph.net .edge-label { display: none; font-size: 10px; paint-order: stroke; stroke: var(--surface-2); stroke-width: 3px; }
+.graph.net .edge.hi .edge-label { display: block; fill: var(--text); }
+.graph.net .edge.hi.short .edge-label { display: none; }
+.graph.net.focusing .node:not(.near) { opacity: .25; }
+.graph.net.focusing .edge:not(.hi) { opacity: .12; }
+.graph.net:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.graph-area { position: relative; }
+.net-empty { position: absolute; inset: 40% 0 auto; }
+.net-find { width: 180px; padding: 4px 8px; }

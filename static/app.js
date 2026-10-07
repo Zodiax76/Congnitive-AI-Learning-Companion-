@@ -773,37 +773,66 @@ function tabGlossary(panel, L) {
   draw();
 }
 
-function layoutGraph(nodes, edges, width, height) {
-  const n = nodes.length, index = Object.fromEntries(nodes.map((nd, i) => [nd.id, i]));
-  const k = Math.sqrt(1 / Math.max(n, 1));             // ideal edge length in a unit square
-  const pos = nodes.map((_, i) => ({ x: Math.cos(i * 2.399963) * Math.sqrt(i / n) * 0.5,   // sunflower seed start
-                                     y: Math.sin(i * 2.399963) * Math.sqrt(i / n) * 0.5 }));
-  let temp = 0.12;
-  for (let step = 0; step < 500; step++) {
-    const disp = pos.map(() => ({ x: 0, y: 0 }));
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-      const dx = pos[i].x - pos[j].x, dy = pos[i].y - pos[j].y, d = Math.max(Math.hypot(dx, dy), 1e-4);
-      const f = (k * k) / d;                             // repulsion
-      disp[i].x += (dx / d) * f; disp[i].y += (dy / d) * f; disp[j].x -= (dx / d) * f; disp[j].y -= (dy / d) * f;
-    }
-    for (const e of edges) {
-      const a = index[e.source], b = index[e.target];
-      const dx = pos[a].x - pos[b].x, dy = pos[a].y - pos[b].y, d = Math.max(Math.hypot(dx, dy), 1e-4);
-      const f = (d * d) / k;                             // attraction along edges
-      disp[a].x -= (dx / d) * f; disp[a].y -= (dy / d) * f; disp[b].x += (dx / d) * f; disp[b].y += (dy / d) * f;
-    }
-    for (let i = 0; i < n; i++) {
-      disp[i].x -= pos[i].x * 0.05; disp[i].y -= pos[i].y * 0.05;   // gentle gravity keeps loose nodes near
-      const d = Math.max(Math.hypot(disp[i].x, disp[i].y), 1e-6), m = Math.min(d, temp);
-      pos[i].x += (disp[i].x / d) * m; pos[i].y += (disp[i].y / d) * m;
-    }
-    temp *= 0.992;
+/** Force layout in graph units (a link is about one unit long). Each connected group of ideas is laid out on its
+ *  own and the groups are packed in rows, so separate lessons don't push each other into the corners. */
+function layoutNetwork(nodes, edges) {
+  const index = new Map(nodes.map((n, i) => [n.id, i])), adj = nodes.map(() => new Set());
+  for (const e of edges) {
+    const a = index.get(e.source), b = index.get(e.target);
+    if (a !== undefined && b !== undefined && a !== b) { adj[a].add(b); adj[b].add(a); }
   }
-  const xs = pos.map((p) => p.x), ys = pos.map((p) => p.y);
-  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const mx = 80, my = 34;                                 // room for labels
-  return pos.map((p) => ({ x: mx + ((p.x - x0) / (x1 - x0 || 1)) * (width - 2 * mx),
-                           y: my + ((p.y - y0) / (y1 - y0 || 1)) * (height - 2 * my) }));
+  const seen = nodes.map(() => false), groups = [];
+  for (let s = 0; s < nodes.length; s++) {
+    if (seen[s]) continue;
+    const g = [s]; seen[s] = true;
+    for (let q = 0; q < g.length; q++) for (const t of adj[g[q]]) if (!seen[t]) { seen[t] = true; g.push(t); }
+    groups.push(g);
+  }
+  const placed = groups.map((g) => {
+    const n = g.length, local = new Map(g.map((v, i) => [v, i]));
+    const p = g.map((_, i) => ({ x: Math.cos(i * 2.399963) * Math.sqrt(i + 0.5), y: Math.sin(i * 2.399963) * Math.sqrt(i + 0.5) }));
+    const links = g.flatMap((v) => [...adj[v]].filter((t) => v < t).map((t) => [local.get(v), local.get(t)]));
+    let temp = Math.max(1, Math.sqrt(n) / 2);
+    for (let step = 0; step < 400; step++) {
+      const d = p.map(() => ({ x: 0, y: 0 }));
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        const dx = p[i].x - p[j].x, dy = p[i].y - p[j].y, f = 1 / Math.max(dx * dx + dy * dy, 1e-3);   // repulsion ~ 1/d
+        d[i].x += dx * f; d[i].y += dy * f; d[j].x -= dx * f; d[j].y -= dy * f;
+      }
+      for (const [a, b] of links) {
+        const dx = p[a].x - p[b].x, dy = p[a].y - p[b].y, f = Math.hypot(dx, dy);                       // attraction ~ d²
+        d[a].x -= dx * f; d[a].y -= dy * f; d[b].x += dx * f; d[b].y += dy * f;
+      }
+      for (let i = 0; i < n; i++) {
+        d[i].x -= p[i].x * 0.02; d[i].y -= p[i].y * 0.02;                                               // a little gravity
+        const len = Math.hypot(d[i].x, d[i].y) || 1, m = Math.min(len, temp);
+        p[i].x += (d[i].x / len) * m; p[i].y += (d[i].y / len) * m;
+      }
+      temp = Math.max(temp * 0.985, 0.002);
+    }
+    for (let pass = 0; pass < 60; pass++) {                 // spread out a dense core: no two ideas closer than ~a link
+      let moved = false;
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        const dx = p[i].x - p[j].x, dy = p[i].y - p[j].y, d = Math.hypot(dx, dy) || 1e-3;
+        if (d < 0.9) { const s = (0.9 - d) / 2 / d; p[i].x += dx * s; p[i].y += dy * s; p[j].x -= dx * s; p[j].y -= dy * s; moved = true; }
+      }
+      if (!moved) break;
+    }
+    const x0 = Math.min(...p.map((q) => q.x)), y0 = Math.min(...p.map((q) => q.y));
+    p.forEach((q) => { q.x -= x0; q.y -= y0; });
+    return { g, p, w: Math.max(...p.map((q) => q.x)), h: Math.max(...p.map((q) => q.y)) };
+  });
+  placed.sort((a, b) => b.g.length - a.g.length);           // shelf-pack, biggest group first
+  const gap = 1.6, area = placed.reduce((s, b) => s + (b.w + gap) * (b.h + gap), 0);
+  const rowW = Math.max(Math.sqrt(area) * 1.5, ...placed.map((b) => b.w));
+  const pos = nodes.map(() => ({ x: 0, y: 0 }));
+  let x = 0, y = 0, rowH = 0;
+  for (const b of placed) {
+    if (x > 0 && x + b.w > rowW) { x = 0; y += rowH + gap; rowH = 0; }
+    b.g.forEach((v, i) => { pos[v] = { x: x + b.p[i].x, y: y + b.p[i].y }; });
+    x += b.w + gap; rowH = Math.max(rowH, b.h);
+  }
+  return pos;
 }
 
 const KIND_LABEL = { concept: "Key concept", term: "Term", topic: "Topic", person: "Person", technology: "Technology" };
@@ -819,28 +848,164 @@ function legacyGraph(a) {
            edges: (a.relations || []).map((r) => ({ source: r.source.toLowerCase(), target: r.target.toLowerCase(), relation: r.relation })) };
 }
 
-/** Draw a typed knowledge graph into `box`: nodes coloured by kind, edges filterable by type. */
-/** Wheel / pinch zoom, drag to pan and +/−/reset buttons for an SVG drawn with a viewBox. */
-function svgPanZoom(svg, bar) {
-  const base = svg.viewBox.baseVal, home = { x: base.x, y: base.y, w: base.width, h: base.height };
-  const vb = { ...home };
-  const apply = () => { svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); $(".pz-level", bar).textContent = `${Math.round(100 * home.w / vb.w)}%`; };
-  const zoomAt = (f, cx, cy) => {               // f > 1 zooms in; (cx, cy) in 0..1 of the view
-    const w = Math.min(home.w * 4, Math.max(home.w / 6, vb.w / f)), h = w * home.h / home.w;
-    vb.x += (vb.w - w) * cx; vb.y += (vb.h - h) * cy; vb.w = w; vb.h = h; apply();
+/** The Network view: every idea and link at once. Zoom spreads the ideas apart while dots and text keep their size,
+ *  labels that would collide give way to the more important idea, and filters hide links without moving anything. */
+function drawGraph(box, graph, { intro = "", lessonLinks = false } = {}) {
+  const UNIT = 80;                                           // pixels per link at 100%
+  const known = new Set(graph.nodes.map((n) => n.id));
+  const edges = graph.edges.filter((e) => known.has(e.source) && known.has(e.target) && e.source !== e.target);
+  const linked = new Set(edges.flatMap((e) => [e.source, e.target]));
+  const nodes = graph.nodes.filter((n) => linked.has(n.id));
+  const at = new Map(nodes.map((n, i) => [n.id, i]));
+  const EA = edges.map((e) => at.get(e.source)), EB = edges.map((e) => at.get(e.target));
+  const nbr = nodes.map(() => new Set());
+  EA.forEach((a, i) => { nbr[a].add(EB[i]); nbr[EB[i]].add(a); });
+  const R = nodes.map((nd) => 6 + (nd.importance || 1) * 2 + (nd.lessons?.length > 1 ? 3 : 0));
+  const P = layoutNetwork(nodes, edges).map((p) => ({ x: p.x * UNIT, y: p.y * UNIT }));
+  const rank = (i) => (nodes[i].kind === "topic" ? 100 : 0) + (nodes[i].lessons?.length > 1 ? 20 : 0) + (nodes[i].importance || 1) * 10 + nbr[i].size;
+  const order = nodes.map((_, i) => i).sort((a, b) => rank(b) - rank(a));
+  const kinds = [...new Set(nodes.map((n) => n.kind))];
+
+  box.innerHTML = `${intro ? `<p class="muted small">${intro}</p>` : ""}
+    <div class="row graph-legend small">${kinds.map((k) => `<span><i class="dot kind-${esc(k)}"></i>${esc(KIND_LABEL[k] || k)}</span>`).join("")}</div>
+    <div class="row graph-filters small">${EDGE_TYPES.filter((t) => edges.some((e) => e.relation === t)).map((t) =>
+      `<label class="check"><input type="checkbox" data-rel="${esc(t)}" checked> ${esc(t)} (${edges.filter((e) => e.relation === t).length})</label>`).join("")}</div>
+    <div class="row pz-bar small"><button data-pz="in" aria-label="Zoom in">+</button><button data-pz="out" aria-label="Zoom out">−</button>
+      <button data-pz="reset" class="pz-level" title="Back to the whole graph">100%</button>
+      <input class="net-find" list="net-ideas" placeholder="Find an idea…" aria-label="Find an idea">
+      <datalist id="net-ideas">${[...new Set(nodes.map((n) => n.label))].sort().map((l) => `<option value="${esc(l)}">`).join("")}</datalist>
+      <span class="muted">scroll or pinch to zoom · drag to move · drag a dot to rearrange</span></div>
+    <div class="graph-area"><svg class="graph net" tabindex="0" role="img" aria-label="Knowledge graph of ${nodes.length} ideas">
+      <defs><marker id="net-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" class="graph-arrow"/></marker></defs>
+      <g class="edges">${edges.map((e) => { const soft = e.relation === "related to";
+        return `<g class="edge rel-${esc(e.relation.replace(/ /g, "-"))}"><line ${soft ? 'class="soft"' : 'marker-end="url(#net-arrow)"'}/>
+          <text class="edge-label">${esc(e.relation)}</text><title>${esc(nodes[at.get(e.source)].label)} — ${esc(e.relation)} → ${esc(nodes[at.get(e.target)].label)}</title></g>`; }).join("")}</g>
+      <g class="nodes">${nodes.map((nd, i) => `<g class="node kind-${esc(nd.kind)}${nd.lessons?.length > 1 ? " shared" : ""}" data-i="${i}" data-id="${esc(nd.id)}" tabindex="0">
+        <circle r="${R[i]}"/><text y="${-R[i] - 5}" text-anchor="middle">${esc(nd.label)}</text><title>${esc(nd.label)}</title></g>`).join("")}</g></svg>
+      <div class="empty net-empty" hidden>No links of the selected types.</div></div>
+    <div class="graph-info concept" style="margin-top:10px"><span class="muted small">Select an idea to see its definition and links.</span></div>`;
+
+  const svg = $("svg.graph", box), level = $(".pz-level", box);
+  const nodeEls = $$(".node", svg), edgeEls = $$(".edge", svg);
+  const lines = edgeEls.map((g) => g.querySelector("line")), elabels = edgeEls.map((g) => g.querySelector("text"));
+  let TW = null;                                             // label widths, measured once the SVG is on screen
+  const shown = new Set(EDGE_TYPES), edgeOn = edges.map(() => true), nodeOn = nodes.map(() => true);
+  const view = { k: 1, x: 0, y: 0 };                         // screen = graph × k + (x, y)
+  let fitK = 1, sel = -1, hover = -1, queued = false, anim = 0;
+
+  const size = () => ({ W: svg.clientWidth || 760, H: svg.clientHeight || 520 });
+  const declutter = (S) => {
+    if (!TW) TW = nodeEls.map((el, i) => (el.querySelector("text").getComputedTextLength() || nodes[i].label.length * 6.3) + 6);
+    const { W, H } = size(), f = hover >= 0 ? hover : sel;
+    // every visible dot is an obstacle a label mustn't cover (a label never clashes with its own dot: it sits above it)
+    const dots = nodes.map((_, i) => i).filter((i) => nodeOn[i]).map((i) => [S[i].x - R[i], S[i].y - R[i], S[i].x + R[i], S[i].y + R[i], i]);
+    const placed = [];
+    const first = f >= 0 ? [f, ...nbr[f]] : [], forced = new Set(f >= 0 ? [f] : []), early = new Set(first);   // neighbours first, the idea itself always
+    for (const i of [...first, ...order.filter((j) => !early.has(j))]) {
+      if (!nodeOn[i]) continue;
+      const s = S[i], top = s.y - R[i] - 18, b = [s.x - TW[i] / 2, top, s.x + TW[i] / 2, top + 15];
+      let ok = b[2] > 0 && b[0] < W && b[3] > 0 && b[1] < H;
+      const hits = (o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1];
+      if (ok && !forced.has(i)) ok = !placed.some(hits) && !dots.some((o) => o[4] !== i && hits(o));
+      nodeEls[i].classList.toggle("nolabel", !ok);
+      if (ok) placed.push(b);
+    }
   };
-  svg.addEventListener("wheel", (e) => {
-    e.preventDefault();
-    const r = svg.getBoundingClientRect();
-    zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-  }, { passive: false });
+  const render = () => {
+    queued = false;
+    const S = P.map((p) => ({ x: p.x * view.k + view.x, y: p.y * view.k + view.y }));
+    nodeEls.forEach((el, i) => el.setAttribute("transform", `translate(${S[i].x.toFixed(1)},${S[i].y.toFixed(1)})`));
+    lines.forEach((ln, i) => {
+      const a = S[EA[i]], b = S[EB[i]], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+      const ra = R[EA[i]] + 1, rb = R[EB[i]] + (ln.classList.contains("soft") ? 1 : 3);   // stop at the dot, arrow visible
+      ln.setAttribute("x1", (a.x + dx / d * ra).toFixed(1)); ln.setAttribute("y1", (a.y + dy / d * ra).toFixed(1));
+      ln.setAttribute("x2", (b.x - dx / d * rb).toFixed(1)); ln.setAttribute("y2", (b.y - dy / d * rb).toFixed(1));
+      elabels[i].setAttribute("x", ((a.x + b.x) / 2).toFixed(1)); elabels[i].setAttribute("y", ((a.y + b.y) / 2 - 4).toFixed(1));
+      edgeEls[i].classList.toggle("short", d < edges[i].relation.length * 5.5 + ra + rb + 16);   // no room for its name
+    });
+    declutter(S);
+    level.textContent = `${Math.round(100 * view.k / fitK)}%`;
+  };
+  const schedule = () => { if (!queued) { queued = true; requestAnimationFrame(render); } };
+
+  const fitView = () => {
+    const on = nodes.map((_, i) => i).filter((i) => nodeOn[i]);
+    if (!on.length) return { ...view };
+    const xs = on.map((i) => P[i].x), ys = on.map((i) => P[i].y), { W, H } = size();
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const k = Math.min((W - 160) / Math.max(x1 - x0, 1), (H - 80) / Math.max(y1 - y0, 1), 1.6);
+    fitK = k;
+    return { k, x: W / 2 - (x0 + x1) / 2 * k, y: H / 2 - (y0 + y1) / 2 * k + 8 };
+  };
+  const animateTo = (to) => {
+    cancelAnimationFrame(anim);
+    const from = { ...view }, t0 = performance.now();
+    const step = (t) => {
+      const u = Math.min(1, (t - t0) / 280), e = 1 - (1 - u) ** 3;
+      for (const key of ["k", "x", "y"]) view[key] = from[key] + (to[key] - from[key]) * e;
+      render();
+      if (u < 1) anim = requestAnimationFrame(step);
+    };
+    anim = requestAnimationFrame(step);
+  };
+  const zoomAt = (f, mx, my) => {
+    cancelAnimationFrame(anim);
+    const k = Math.min(fitK * 12, Math.max(fitK * 0.3, view.k * f)); f = k / view.k;
+    view.x = mx - (mx - view.x) * f; view.y = my - (my - view.y) * f; view.k = k; schedule();
+  };
+  const centreOn = (i) => {
+    const { W, H } = size(), k = Math.max(view.k, fitK * 1.8);
+    animateTo({ k, x: W / 2 - P[i].x * k, y: H / 2 - P[i].y * k });
+  };
+
+  const highlight = () => {
+    const f = hover >= 0 ? hover : sel;
+    svg.classList.toggle("focusing", f >= 0);
+    nodeEls.forEach((el, i) => { el.classList.toggle("sel", i === sel); el.classList.toggle("near", f >= 0 && (i === f || nbr[f].has(i))); });
+    edgeEls.forEach((el, i) => el.classList.toggle("hi", f >= 0 && (EA[i] === f || EB[i] === f)));
+    schedule();
+  };
+  const select = (i) => {
+    sel = i; highlight();
+    const info = $(".graph-info", box);
+    if (i < 0) { info.innerHTML = `<span class="muted small">Select an idea to see its definition and links.</span>`; return; }
+    const n = nodes[i], links = edges.map((e, j) => j).filter((j) => edgeOn[j] && (EA[j] === i || EB[j] === i));
+    const name = (j) => j === i ? esc(nodes[j].label) : `<a href="#" data-goto="${j}">${esc(nodes[j].label)}</a>`;
+    info.innerHTML = `<b>${esc(n.label)}</b> <span class="chip">${esc(KIND_LABEL[n.kind] || n.kind)}</span>
+      <div class="small">${text(n.definition || "")} ${text(n.loc || "")}</div>
+      ${lessonLinks && n.lessons ? `<div class="small muted">In: ${n.lessons.map((l) => `<a href="#/lesson/${l.id}/graph">${esc(l.title)}</a>`).join(", ")}</div>` : ""}
+      <ul class="small" style="margin:6px 0 0">${links.map((j) => `<li>${name(EA[j])} <i>${esc(edges[j].relation)}</i> ${name(EB[j])}</li>`).join("")}</ul>`;
+  };
+  $(".graph-info", box).addEventListener("click", (e) => {
+    const go = e.target.closest("[data-goto]");
+    if (go) { e.preventDefault(); select(+go.dataset.goto); centreOn(+go.dataset.goto); }
+  });
+
+  const applyFilter = () => {
+    edges.forEach((e, j) => { edgeOn[j] = shown.has(e.relation) || !EDGE_TYPES.includes(e.relation); edgeEls[j].classList.toggle("off", !edgeOn[j]); });
+    nodeOn.fill(false);
+    edges.forEach((_, j) => { if (edgeOn[j]) nodeOn[EA[j]] = nodeOn[EB[j]] = true; });
+    nodeEls.forEach((el, i) => el.classList.toggle("off", !nodeOn[i]));
+    $(".net-empty", box).hidden = nodeOn.some(Boolean);
+    if (sel >= 0 && !nodeOn[sel]) select(-1); else if (sel >= 0) select(sel);
+    schedule();
+  };
+  $$("[data-rel]", box).forEach((c) => c.onchange = () => { c.checked ? shown.add(c.dataset.rel) : shown.delete(c.dataset.rel); applyFilter(); });
+
+  // pointer: drag the background to pan, drag a dot to move it, pinch to zoom, click a dot to select it
   const pts = new Map();
   let drag = null, pinch = null;
   svg.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".node")) return;           // clicks on nodes still select them
+    if (e.button > 0) return;
+    const el = e.target.closest(".node");
     pts.set(e.pointerId, e); svg.setPointerCapture(e.pointerId);
-    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), w: vb.w }; drag = null; }
-    else drag = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y };
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }; drag = null; return;
+    }
+    const i = el ? +el.dataset.i : -1;
+    drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, i, px: i >= 0 ? P[i].x : 0, py: i >= 0 ? P[i].y : 0, moved: false };
   });
   svg.addEventListener("pointermove", (e) => {
     if (!pts.has(e.pointerId)) return;
@@ -848,68 +1013,60 @@ function svgPanZoom(svg, bar) {
     const r = svg.getBoundingClientRect();
     if (pinch && pts.size === 2) {
       const [a, b] = [...pts.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-      zoomAt(vb.w / (pinch.w * pinch.d / d), ((a.clientX + b.clientX) / 2 - r.left) / r.width, ((a.clientY + b.clientY) / 2 - r.top) / r.height);
+      zoomAt(d / pinch.d, (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top); pinch.d = d;
     } else if (drag) {
-      vb.x = drag.vx - (e.clientX - drag.x) * vb.w / r.width; vb.y = drag.vy - (e.clientY - drag.y) * vb.h / r.height; apply();
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      drag.moved = true; svg.classList.add("dragging");
+      if (drag.i >= 0) { P[drag.i].x = drag.px + dx / view.k; P[drag.i].y = drag.py + dy / view.k; }
+      else { view.x = drag.vx + dx; view.y = drag.vy + dy; }
+      schedule();
     }
   });
-  const end = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; drag = null; };
+  const end = (e) => {
+    if (drag && !drag.moved && pts.size === 1) select(drag.i >= 0 ? drag.i : -1);
+    pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
+    drag = null; svg.classList.remove("dragging");
+  };
   svg.addEventListener("pointerup", end); svg.addEventListener("pointercancel", end);
-  bar.onclick = (e) => {
+  svg.addEventListener("pointerover", (e) => { const el = e.target.closest(".node"); if (el && !drag?.moved) { hover = +el.dataset.i; highlight(); } });
+  svg.addEventListener("pointerout", (e) => {
+    const el = e.target.closest(".node");
+    if (el && !el.contains(e.relatedTarget) && hover === +el.dataset.i) { hover = -1; highlight(); }
+  });
+  svg.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = svg.getBoundingClientRect();
+    zoomAt(Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.0015), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  svg.addEventListener("keydown", (e) => {
+    const { W, H } = size(), el = e.target.closest(".node");
+    if (el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); select(+el.dataset.i); return; }
+    const go = { "+": () => zoomAt(1.25, W / 2, H / 2), "=": () => zoomAt(1.25, W / 2, H / 2), "-": () => zoomAt(0.8, W / 2, H / 2),
+                 "0": () => animateTo(fitView()), Escape: () => select(-1),
+                 ArrowLeft: () => { view.x += 60; schedule(); }, ArrowRight: () => { view.x -= 60; schedule(); },
+                 ArrowUp: () => { view.y += 60; schedule(); }, ArrowDown: () => { view.y -= 60; schedule(); } }[e.key];
+    if (go) { e.preventDefault(); go(); }
+  });
+  const zoomBy = (f) => {                                    // animated zoom about the centre, for the buttons
+    const { W, H } = size(), k = Math.min(fitK * 12, Math.max(fitK * 0.3, view.k * f)), g = k / view.k;
+    animateTo({ k, x: W / 2 - (W / 2 - view.x) * g, y: H / 2 - (H / 2 - view.y) * g });
+  };
+  $(".pz-bar", box).onclick = (e) => {
     const a = e.target.closest("[data-pz]")?.dataset.pz;
-    if (a === "in") zoomAt(1.25, 0.5, 0.5); else if (a === "out") zoomAt(1 / 1.25, 0.5, 0.5);
-    else if (a === "reset") { Object.assign(vb, home); apply(); }
+    if (a === "in") zoomBy(1.4); else if (a === "out") zoomBy(1 / 1.4); else if (a === "reset") animateTo(fitView());
   };
-  apply();
-}
-
-function drawGraph(box, graph, { intro = "", lessonLinks = false } = {}) {
-  const shown = new Set(EDGE_TYPES);
-  const draw = () => {
-    const edges = graph.edges.filter((e) => shown.has(e.relation) || !EDGE_TYPES.includes(e.relation));
-    const used = new Set(edges.flatMap((e) => [e.source, e.target]));
-    const nodes = graph.nodes.filter((n) => used.has(n.id));
-    if (!nodes.length) { $(".graph-area", box).innerHTML = `<div class="empty">No links of the selected types.</div>`; return; }
-    const W = 760, H = Math.max(420, Math.min(760, 60 * Math.sqrt(nodes.length) * 4));
-    const pos = layoutGraph(nodes.map((n) => ({ ...n, weight: n.importance || 1 })), edges, W, H);
-    const at = Object.fromEntries(nodes.map((nd, i) => [nd.id, pos[i]]));
-    const label = Object.fromEntries(graph.nodes.map((n) => [n.id, n.label]));
-    $(".graph-area", box).innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="graph" role="img" aria-label="Knowledge graph of ${nodes.length} nodes">
-      <defs><marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M0,0 L10,5 L0,10 z" class="graph-arrow"/></marker></defs>
-      ${edges.map((e) => { const a = at[e.source], b = at[e.target]; const soft = e.relation === "related to";
-        return `<g class="edge rel-${esc(e.relation.replace(/ /g, "-"))}" data-a="${esc(e.source)}" data-b="${esc(e.target)}">
-          <line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" ${soft ? "" : 'marker-end="url(#arrow)"'} class="${soft ? "soft" : ""}"/>
-          <title>${esc(label[e.source])} — ${esc(e.relation)} → ${esc(label[e.target])}</title>
-          ${soft ? "" : `<text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 3}" class="edge-label">${esc(e.relation)}</text>`}</g>`; }).join("")}
-      ${nodes.map((nd) => { const q = at[nd.id], r = 6 + (nd.importance || 1) * 2 + (nd.lessons?.length > 1 ? 3 : 0);
-        return `<g class="node kind-${esc(nd.kind)}${nd.lessons?.length > 1 ? " shared" : ""}" data-id="${esc(nd.id)}" tabindex="0">
-          <circle cx="${q.x}" cy="${q.y}" r="${r}"/><text x="${q.x}" y="${q.y - r - 4}" text-anchor="middle">${esc(nd.label)}</text></g>`; }).join("")}
-    </svg>`;
-    const show = (id) => {
-      const n = graph.nodes.find((x) => x.id === id), links = graph.edges.filter((e) => e.source === id || e.target === id);
-      $$(".graph .node", box).forEach((g) => g.classList.toggle("sel", g.dataset.id === id));
-      $$(".graph .edge", box).forEach((g) => g.classList.toggle("hi", g.dataset.a === id || g.dataset.b === id));
-      $(".graph-info", box).innerHTML = `<b>${esc(n.label)}</b> <span class="chip">${esc(KIND_LABEL[n.kind] || n.kind)}</span>
-        <div class="small">${text(n.definition || "")} ${text(n.loc || "")}</div>
-        ${lessonLinks && n.lessons ? `<div class="small muted">In: ${n.lessons.map((l) => `<a href="#/lesson/${l.id}/graph">${esc(l.title)}</a>`).join(", ")}</div>` : ""}
-        <ul class="small" style="margin:6px 0 0">${links.map((e) => `<li>${esc(label[e.source])} <i>${esc(e.relation)}</i> ${esc(label[e.target])}</li>`).join("")}</ul>`;
-    };
-    $$(".graph .node", box).forEach((g) => { g.onclick = () => show(g.dataset.id); g.onkeydown = (e) => { if (e.key === "Enter") show(g.dataset.id); }; });
-    svgPanZoom($(".graph", box), $(".pz-bar", box));
+  const find = $(".net-find", box);
+  find.onchange = find.onkeydown = (e) => {
+    if (e.type === "keydown" && e.key !== "Enter") return;
+    const q = find.value.trim().toLowerCase(); if (!q) return;
+    const i = order.find((j) => nodeOn[j] && nodes[j].label.toLowerCase() === q) ?? order.find((j) => nodeOn[j] && nodes[j].label.toLowerCase().includes(q));
+    if (i === undefined) { toast("No idea by that name in this view"); return; }
+    select(i); centreOn(i);
   };
-  const kinds = [...new Set(graph.nodes.map((n) => n.kind))];
-  box.innerHTML = `${intro ? `<p class="muted small">${intro}</p>` : ""}
-    <div class="row graph-legend small">${kinds.map((k) => `<span><i class="dot kind-${esc(k)}"></i>${esc(KIND_LABEL[k] || k)}</span>`).join("")}</div>
-    <div class="row graph-filters small">${EDGE_TYPES.filter((t) => graph.edges.some((e) => e.relation === t)).map((t) =>
-      `<label><input type="checkbox" data-rel="${esc(t)}" checked> ${esc(t)} (${graph.edges.filter((e) => e.relation === t).length})</label>`).join("")}</div>
-    <div class="row pz-bar small"><button data-pz="in" aria-label="Zoom in">+</button><button data-pz="out" aria-label="Zoom out">−</button>
-      <button data-pz="reset" class="pz-level" title="Back to the whole graph">100%</button>
-      <span class="muted">scroll or pinch to zoom · drag the background to move</span></div>
-    <div class="graph-area"></div>
-    <div class="graph-info concept" style="margin-top:10px"><span class="muted small">Select a node to see its definition and links.</span></div>`;
-  $$("[data-rel]", box).forEach((c) => c.onchange = () => { c.checked ? shown.add(c.dataset.rel) : shown.delete(c.dataset.rel); draw(); });
-  draw();
+  new ResizeObserver(schedule).observe(svg);
+  Object.assign(view, fitView());
+  render();
 }
 
 // ------------------------------------------------------------------ knowledge map: a tree you can explore

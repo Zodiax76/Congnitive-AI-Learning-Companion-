@@ -73,6 +73,10 @@ any of them can be reversed.
   shared with you"). Sharing stays a deliberate act, but now it's one click away: the composer offers "Also share this
   lesson" when the recipient can't open it, the sender's card says so with a Share button, and the recipient's card
   has "Ask … to share it". A share made there is view-only; wider permissions are still set from the lesson's Share.
+- **§9 The Network view zooms by spreading ideas apart, not by magnifying.** Dots and text keep their size, labels
+  that would collide give way to the more important idea (topics, then key concepts by importance), and more appear
+  as you zoom in. Each connected group is laid out separately and the groups packed, and link filters hide links
+  without moving anything, so the picture stays recognisable.
 - **§16 The load test leaves the language model out** (the offline engine answers) and measures it separately: on this CPU
   Ollama answers one question at a time, so 100 concurrent learners would only measure its queue.
 - **§16 X-Forwarded-For is no longer believed from clients**: only from proxies in `COMPANION_TRUSTED_PROXIES` (none by
@@ -114,6 +118,9 @@ any of them can be reversed.
 
 ## Couldn't be verified on this PC
 
-- YouTube and Hugging Face are blocked on this network. The YouTube player's error 153 (seen on another machine) is
-  fixed by sending the embedding site as referrer, which the player requires; the markup is checked here, playback isn't.
+- YouTube was blocked on this network until 2026-10-07; it has since been checked live: preview (metadata, chapters,
+  caption tracks), captions ingest (286 lines in 3 s), the Whisper fallback (audio download + local transcription),
+  rejection of missing videos, and the embedded player, which plays without error 153 and seeks from the transcript.
+  yt-dlp warns that it has no JavaScript runtime and "some formats may be missing"; it works today, but if YouTube
+  downloads start failing, installing deno (outside the repo) is the first fix.
 - There is no Mac, no Docker and no usable GPU (a GT 710).
