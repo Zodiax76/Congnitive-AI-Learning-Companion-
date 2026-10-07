@@ -1,15 +1,18 @@
 """YouTube ingestion: URL → video validation → metadata → caption check → captions, or Whisper.
 
-Three network boundaries, each a small function so tests can replace it:
-    _oembed(video_id)        YouTube's public oEmbed endpoint: exists? title, channel, thumbnail
-    _ytdlp_info(video_id)    yt-dlp without downloading: duration, description, chapters, live/private
+Network boundaries, each a small function so tests can replace it:
+    _oembed(video_id)         YouTube's public oEmbed endpoint: exists? title, channel, thumbnail
+    _ytdlp_info(video_id)     yt-dlp without downloading: duration, description, chapters, live/private
     _caption_tracks(video_id) youtube-transcript-api: the caption tracks and a fetch for each
-A network failure at any of them degrades (fewer details, or Whisper instead of captions);
-only a definite "this video doesn't exist / is private / is live" rejects the video.
+    _ytdlp_captions(video_id) the same captions by yt-dlp's route, when the first is refused or rate-limited
+    _download_audio(video_id) yt-dlp's audio download, for Whisper
+A network failure at any of them degrades (fewer details, the other caption route, or Whisper instead of
+captions); only a definite "this video doesn't exist / is private / is live" rejects the video.
 """
 import json
 import os
 import re
+import shutil
 import tempfile
 import urllib.error
 import urllib.parse
@@ -55,14 +58,24 @@ def _oembed(vid: str) -> dict | None:
         return None
 
 
+# YouTube's player hides its media behind JavaScript challenges that yt-dlp solves with its yt-dlp-ejs scripts
+# and a JavaScript runtime. yt-dlp only looks for deno unless told otherwise; this lets it use whichever of the
+# four it supports the machine has (Node.js is the common one).
+JS_RUNTIMES = {"deno": {}, "node": {}, "bun": {}, "quickjs": {}}
+
+
+def _ytdlp_opts(**extra) -> dict:
+    return {"quiet": True, "no_warnings": True, "noprogress": True, "js_runtimes": {k: dict(v) for k, v in JS_RUNTIMES.items()},
+            **extra}
+
+
 def _ytdlp_info(vid: str) -> dict | None:
     try:
         import yt_dlp
     except ImportError:
         return None
     # Short timeouts and few retries: yt-dlp's defaults can hang for minutes on a blocked network.
-    opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noprogress": True,
-            "socket_timeout": 15, "retries": 1, "extractor_retries": 1}
+    opts = _ytdlp_opts(skip_download=True, socket_timeout=15, retries=1, extractor_retries=1)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             return ydl.extract_info(watch_url(vid), download=False)
@@ -93,12 +106,59 @@ def _caption_tracks(vid: str):
         return None
 
 
+def _ytdlp_captions(vid: str) -> list[dict] | None:
+    """Timestamped captions by yt-dlp's route (English, human-made first); None if there are none or YouTube refused.
+    youtube-transcript-api is refused on some networks (rate limits, blocked cloud addresses) where this still works."""
+    info = _ytdlp_info(vid)
+    if not info:
+        return None
+    def english(tracks: dict) -> list:
+        keys = sorted((k for k in tracks if k == "en" or k.startswith("en-")), key=lambda k: (k != "en", k))
+        return [tracks[k] for k in keys]
+    for formats in english(info.get("subtitles") or {}) + english(info.get("automatic_captions") or {}):
+        url = next((f.get("url") for f in formats if f.get("ext") == "json3" and f.get("url")), None)
+        if not url:
+            continue
+        try:
+            with urllib.request.urlopen(url, timeout=20) as resp:
+                segments = _json3_segments(json.load(resp))
+        except Exception:
+            continue
+        if segments:
+            return segments
+    return None
+
+
+def _json3_segments(data: dict) -> list[dict]:
+    """YouTube's json3 caption format → segments, dropping "[Music]"-style cues like the main route does."""
+    segments = []
+    for ev in data.get("events") or []:
+        text = " ".join("".join(seg.get("utf8", "") for seg in ev.get("segs") or []).split())
+        if not text or re.fullmatch(r"\[[^\]]*\]", text) or "tStartMs" not in ev:
+            continue
+        start = ev["tStartMs"] / 1000
+        segments.append({"text": text, "start": round(start, 3), "end": round(start + ev.get("dDurationMs", 0) / 1000, 3),
+                         "page": None})
+    return segments
+
+
 NETWORK_TROUBLE = ("Unable to download", "Connection", "timed out", "getaddrinfo", "Network is unreachable",
                    "Temporary failure in name resolution", "HTTP Error 403", "HTTP Error 429")
 
 
+def _has_js_runtime() -> bool:
+    return any(shutil.which(exe) for exe in ("deno", "node", "bun", "qjs"))
+
+
+NEEDS_JS = ("JavaScript runtime", "n challenge", "nsig", "Signature extraction failed", "Requested format is not available",
+            "Only images are available")
+
+
 def download_error(text: str) -> str:
     """yt-dlp's error text → a sentence for the user."""
+    if any(s in text for s in NEEDS_JS) and not _has_js_runtime():
+        return ("could not download the audio because YouTube's player needs a JavaScript runtime to unlock it: "
+                "install Node.js (nodejs.org) or deno (deno.com) and try again")
     if any(s in text for s in NETWORK_TROUBLE):
         return "could not download the audio because YouTube couldn't be reached or refused the download"
     return f"could not download the audio: {re.sub(r'^(ERROR: )?(\[[^]]+\] )*', '', text.strip())[:160]}"
@@ -109,8 +169,7 @@ def _download_audio(vid: str, folder: Path) -> Path:
         import yt_dlp
     except ImportError as exc:
         raise IngestError("yt-dlp is not installed, so the audio can't be downloaded for transcription") from exc
-    opts = {"format": "bestaudio/best", "outtmpl": str(folder / "audio.%(ext)s"), "quiet": True, "noprogress": True,
-            "socket_timeout": 30, "retries": 3}
+    opts = _ytdlp_opts(format="bestaudio/best", outtmpl=str(folder / "audio.%(ext)s"), socket_timeout=30, retries=3)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.download([watch_url(vid)])
@@ -145,9 +204,7 @@ def metadata(vid: str) -> dict:
     info = info or {}
     if info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming"):
         raise IngestError("This is a live or upcoming stream; add it once the broadcast has finished.")
-    duration = info.get("duration")
-    if duration and duration > MAX_MINUTES * 60:
-        raise IngestError(f"The video is {duration / 60:.0f} minutes long; the limit is {MAX_MINUTES:.0f} minutes.")
+    duration = info.get("duration")   # no limit here: captions arrive in seconds however long the video is
     upload = info.get("upload_date")  # YYYYMMDD
     return {
         "kind": "youtube", "video_id": vid, "url": watch_url(vid),
@@ -162,6 +219,8 @@ def metadata(vid: str) -> dict:
         "tags": (info.get("tags") or [])[:20],
         "chapters": [{"title": c.get("title"), "start": c.get("start_time")} for c in info.get("chapters") or []],
         "language": info.get("language"),
+        # False when the owner doesn't allow the video on other sites: the lesson then links to YouTube instead
+        "embeddable": info.get("playable_in_embed"),
         "metadata_source": "yt-dlp" if info else ("oembed" if oembed else "none"),
     }
 
@@ -207,11 +266,21 @@ def _fetch(track, translate: bool) -> list[dict]:
     return segments
 
 
+def too_long_to_transcribe(duration: float | None) -> str | None:
+    """Why a video with no captions can't be transcribed locally, or None. Only Whisper has a length limit."""
+    if duration and duration > MAX_MINUTES * 60:
+        return (f"This video has no captions and is {duration / 60:.0f} minutes long; transcribing it on this computer is "
+                f"limited to {MAX_MINUTES:.0f} minutes (COMPANION_MEDIA_MAX_MINUTES). Videos with captions have no limit.")
+    return None
+
+
 def preview(url: str) -> dict:
     """What the user sees before adding a video: validated metadata and the caption check."""
     vid = video_id(url)
     meta = metadata(vid)
     _tracks, captions = caption_check(vid)
+    if captions["available"] is False and (why := too_long_to_transcribe(meta.get("duration"))):
+        raise IngestError(why)
     return {**meta, "captions": captions,
             "transcript_plan": "captions" if captions["available"] else
                                "whisper" if captions["checked"] else "captions if available, otherwise Whisper"}
@@ -234,8 +303,16 @@ def ingest(vid: str, progress=lambda message: None, known: dict | None = None) -
             meta["transcript_source"] = "captions"
         except Exception as exc:
             caption_error = f"{type(exc).__name__}: {str(exc)[:160]}"
+    if not segments and captions["available"] is not False:   # couldn't ask, or couldn't fetch: try yt-dlp's route
+        progress("Fetching the captions another way")
+        segments = _ytdlp_captions(vid) or []
+        if segments:
+            meta["transcript_source"] = "captions"
+            meta["captions_route"] = "yt-dlp"
     if not segments:
         meta["caption_error"] = caption_error
+        if why := too_long_to_transcribe(meta.get("duration")):
+            raise IngestError(why.replace("has no captions", "has no usable captions"))
         progress("No usable captions: downloading the audio to transcribe it locally")
         from . import media
 

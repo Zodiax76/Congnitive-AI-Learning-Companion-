@@ -188,6 +188,10 @@ function seek(seconds) {
     post("seekTo", [seconds, true]); post("playVideo");
   } else if (p?.kind === "media") {
     p.el.currentTime = seconds; p.el.play().catch(() => {});
+  } else if (p?.kind === "youtube-link") {        // no player here: the button opens YouTube at this moment
+    const a = $("#yt-open", p.el), t = Math.max(0, Math.floor(seconds));
+    a.href = a.href.replace(/&t=\d+s$/, "") + `&t=${t}s`; a.textContent = `▶ Watch on YouTube from ${fmtTime(t)}`;
+    p.el.classList.remove("yt-pulse"); void p.el.offsetWidth; p.el.classList.add("yt-pulse");
   }
   // Always highlight the matching transcript line too.
   const segs = $$(".transcript .seg[data-t]");
@@ -198,6 +202,53 @@ function seek(seconds) {
     target.style.background = "var(--accent-2)";
     target.scrollIntoView({ block: "center", behavior: "smooth" });
   }
+}
+
+// The YouTube embed reports to the page over postMessage once told someone is listening (YouTube's own script
+// isn't loaded: the app's CSP allows scripts from itself only). That's how the page learns the player failed, or
+// never loaded at all, and swaps in a card that opens the video on YouTube, so no YouTube error screen is left.
+const YT_ERRORS = { 2: "the video link is invalid", 5: "this browser can't play it", 100: "it has been removed or made private",
+  // YouTube sends 101/150 both when the owner forbids embedding and, in practice, when the video is gone
+  101: "YouTube won't play it on other sites: its owner doesn't allow it, or it's no longer available",
+  150: "YouTube won't play it on other sites: its owner doesn't allow it, or it's no longer available",
+  152: "YouTube refused to play it here", 153: "YouTube refused to play it here" };
+
+function watchYouTube(p) {
+  const ping = () => p.el.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: "yt-player", channel: "widget" }), "https://www.youtube.com");
+  p.el.addEventListener("load", ping);
+  const tries = setInterval(() => (p.heard || state.player !== p ? clearInterval(tries) : ping()), 1000);
+  setTimeout(() => {
+    if (!p.heard && state.player === p) ytFallback(p, navigator.onLine === false ? "you're offline"
+      : "YouTube's player didn't start: YouTube may be blocked on this network or by a browser extension, or the video may no longer be available");
+  }, 15000);
+}
+
+window.addEventListener("message", (e) => {
+  const p = state.player;
+  if (p?.kind !== "youtube" || e.source !== p.el.contentWindow) return;
+  let d;
+  try { d = typeof e.data === "string" ? JSON.parse(e.data) : e.data; } catch { return; }
+  p.heard = true;
+  if (d?.event === "onError") ytFallback(p, YT_ERRORS[d.info] || `YouTube reported error ${d.info}`);
+});
+
+function ytCard(id, reason) {
+  const watch = `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
+  return `<div id="yt-card" class="yt-card">
+      <a class="yt-thumb" href="${watch}" target="_blank" rel="noopener" aria-label="Watch on YouTube">
+        <img class="thumb" src="https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg" alt=""><span aria-hidden="true">▶</span></a>
+      <div class="stack" style="gap:6px"><b>The video can't play inside the app</b>
+        <div class="small muted">Because ${esc(reason)}.</div>
+        <div><a class="btn primary" id="yt-open" href="${watch}" target="_blank" rel="noopener">▶ Watch on YouTube</a></div>
+        <div class="small muted">The transcript, timestamps and study kit below work without it; a timestamp sets this button to that moment.</div></div></div>`;
+}
+
+function ytFallback(p, reason) {
+  const id = new URL(p.el.src).pathname.split("/").pop();
+  p.el.insertAdjacentHTML("beforebegin", ytCard(decodeURIComponent(id), reason));
+  $$(".yt-fallback, .yt-fallback + .small", p.el.parentElement).forEach((n) => n.remove());
+  const card = $("#yt-card"); p.el.remove();
+  state.player = { kind: "youtube-link", el: card };
 }
 
 // A thumbnail that can't load (offline, or YouTube blocked) disappears instead of showing a broken image.
@@ -358,11 +409,14 @@ function drawAddPanel() {
   }
 }
 
+// YouTube names auto-generated tracks "English (auto-generated)"; the sentence around it says so already
+const langName = (l) => (l || "").replace(/\s*\(auto-generated\)$/i, "");
+
 function captionPlan(p) {
   const c = p.captions || {};
   if (c.chosen) {
     const kind = c.chosen.generated ? "auto-generated" : "human-made";
-    return `✅ ${esc(kind)} ${esc(c.chosen.language)} captions${c.chosen.translated_to ? " (translated to English)" : ""} will be used`
+    return `✅ ${esc(kind)} ${esc(langName(c.chosen.language))} captions${c.chosen.translated_to ? " (translated to English)" : ""} will be used`
       + (c.tracks.length > 1 ? ` <span class="muted">· ${c.tracks.length} caption tracks</span>` : "");
   }
   if (c.checked) return "🎙️ No captions: the audio will be transcribed locally with Whisper";
@@ -383,6 +437,8 @@ async function previewYouTube(e) {
           <b>${esc(p.title)}</b>
           <div class="small muted">${facts || "Details unavailable: YouTube couldn't be reached"}</div>
           <div class="small">${captionPlan(p)}</div>
+          ${p.duration > 2 * 3600 ? `<div class="small">⏳ A long video (${Math.floor(p.duration / 3600)} h ${Math.round(p.duration % 3600 / 60)} min): the study kit is built part by part, which with the local AI on a CPU can take an hour or more. The lesson shows its progress, and you can keep using the app meanwhile</div>` : ""}
+          ${p.embeddable === false ? `<div class="small">ℹ️ Its owner doesn't allow it to play on other sites, so the lesson links to YouTube to watch it; everything else works as usual</div>` : ""}
           <div class="row"><button class="primary" id="yt-add">Add this lecture</button><button id="yt-cancel">Cancel</button></div>
         </div></div>`;
     $("#yt-cancel").onclick = () => { box.innerHTML = ""; };
@@ -514,7 +570,8 @@ function drawLessonShell() {
         : `<div class="row"><span class="spinner"></span><div><b>${esc(L.status)}…</b><div class="muted small">${esc(L.status_detail || "Queued")}</div></div></div>`}</div>
         ${sourceDetails(L, true)}</div>`}`;
   const el = $("#yt-player") || $("#media-player");
-  state.player = el ? { kind: el.id === "yt-player" ? "youtube" : "media", el } : null;
+  state.player = el ? { kind: el.id === "yt-player" ? "youtube" : "media", el } : $("#yt-card") ? { kind: "youtube-link", el: $("#yt-card") } : null;
+  if (state.player?.kind === "youtube") watchYouTube(state.player);
   $("#regen")?.addEventListener("click", async () => {
     await api(`/api/lessons/${L.id}/regenerate`, { method: "POST" });
     toast("Regenerating…"); state.lesson = null; route();
@@ -537,6 +594,8 @@ function drawLessonShell() {
 
 function playerHtml(L) {
   const src = `/api/lessons/${L.id}/media`;
+  if (L.source_type === "youtube" && L.source_meta?.embeddable === false)
+    return ytCard(L.source_ref, "its owner doesn't allow it to be played on other sites");
   if (L.source_type === "youtube")
     // YouTube's player refuses to play without a referrer naming the embedding site (error 153), and the app's
     // Referrer-Policy is same-origin, so this frame alone sends the origin (never the page's path).
@@ -557,7 +616,7 @@ const safeUrl = (u) => /^https:\/\//.test(u || "") ? u : "";
 function transcriptSource(m) {
   if (m.transcript_source === "captions" && m.captions?.chosen) {
     const c = m.captions.chosen;
-    return `${c.generated ? "Auto-generated" : "Human-made"} ${esc(c.language)} captions${c.translated_to ? ", translated to English" : ""}`;
+    return `${c.generated ? "Auto-generated" : "Human-made"} ${esc(langName(c.language))} captions${c.translated_to ? ", translated to English" : ""}`;
   }
   if (m.transcript_source === "whisper") {
     const t = m.transcription || {};

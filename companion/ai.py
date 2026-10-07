@@ -242,9 +242,19 @@ technical terms explained in this part with definitions and locators."""
 
 # ---------------------------------------------------------------- study pack
 
-def _condense(engine: str, title: str, segments: list[dict]) -> str:
-    """Map step for long material: summarise ~2,500-word parts, return the notes as new "material"."""
-    lines = render_material(segments).splitlines()
+def _condense(engine: str, title: str, segments: list[dict], progress=lambda message: None) -> str:
+    """Map step for long material: summarise ~2,500-word parts into notes, and the notes again while they're still
+    long (a 10-hour course gives ~11,000 words of notes), so the final prompts stay small enough for a local model."""
+    material, round_ = render_material(segments), 1
+    while len(material.split()) > LONG_MATERIAL_WORDS:
+        notes = _condense_once(engine, title, material.splitlines(), progress, round_)
+        if len(notes.split()) >= len(material.split()) * 0.9:   # not shrinking: stop rather than loop
+            return notes
+        material, round_ = notes, round_ + 1
+    return material
+
+
+def _condense_once(engine: str, title: str, lines: list[str], progress, round_: int) -> str:
     parts, buf, words = [], [], 0
     for line in lines:
         buf.append(line)
@@ -256,6 +266,7 @@ def _condense(engine: str, title: str, segments: list[dict]) -> str:
         parts.append("\n".join(buf))
     notes = []
     for n, part in enumerate(parts, 1):
+        progress(f"Summarising {'the summaries, ' if round_ > 1 else ''}part {n} of {len(parts)}")
         p = _complete(engine, PART_PROMPT, f"Lecture: {title} (part {n} of {len(parts)})\n\n<material>\n{part}\n</material>",
                       schema=PART_SCHEMA, max_tokens=2048)
         first_loc = part.split("]", 1)[0] + "]" if part.startswith("[") else ""
@@ -434,7 +445,7 @@ def _chapter_list(skeleton: list[dict]) -> str:
     return "Chapters (use these ids, in this order):\n" + "\n".join(lines)
 
 
-def study_pack(title: str, segments: list[dict], structure: dict | None = None):
+def study_pack(title: str, segments: list[dict], structure: dict | None = None, progress=lambda message: None):
     started = time.time()
     if not (structure or {}).get("sections"):
         from . import chunking
@@ -443,7 +454,7 @@ def study_pack(title: str, segments: list[dict], structure: dict | None = None):
 
     def model(engine):
         words = sum(len(s["text"].split()) for s in segments)
-        material = _condense(engine, title, segments) if words > LONG_MATERIAL_WORDS else render_material(segments)
+        material = _condense(engine, title, segments, progress) if words > LONG_MATERIAL_WORDS else render_material(segments)
         user = f"Title: {title}\n\n<material>\n{material}\n</material>"
         failed = {}
 

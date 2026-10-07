@@ -28,6 +28,8 @@ rapidocr==3.9.2
 onnxruntime==1.30.0
 youtube-transcript-api==1.2.4
 yt-dlp==2026.8.19
+# yt-dlp's solver for YouTube's player challenges (runs on Node.js, deno, bun or QuickJS); pinned to match yt-dlp.
+yt-dlp-ejs==0.8.0
 # Local speech-to-text for audio/video and caption-less YouTube videos.
 faster-whisper==1.2.1
 # PyAV 19 removed an argument faster-whisper 1.2.1 still passes (metadata_errors); keep below 19.

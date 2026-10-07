@@ -211,6 +211,20 @@ def test_long_material_is_condensed_part_by_part(monkeypatch):
     assert calls.count("part") >= 2 and calls[-4:] == ["outline", "concepts", "quiz", "cards"]
 
 
+def test_very_long_material_is_condensed_until_it_fits(monkeypatch):
+    said = []
+
+    def complete(engine, system, user, *, schema=None, max_tokens=4096, history=None):
+        return {"title": "Part", "summary": "notes " * 400, "points": [], "terms": []}
+
+    monkeypatch.setattr(ai, "_complete", complete)
+    course = [{"text": "Routers forward packets between networks. " * 50, "start": float(i * 60), "page": None}
+              for i in range(200)]   # ~60,000 words, a ten-hour course
+    notes = ai._condense("ollama", "CCNA", course, said.append)
+    assert len(notes.split()) <= ai.LONG_MATERIAL_WORDS
+    assert said[0].startswith("Summarising part 1 of ") and any(m.startswith("Summarising the summaries") for m in said)
+
+
 def test_model_failure_falls_back_to_offline(monkeypatch):
     def boom(*a, **kw):
         raise ai.AIError("Ollama request failed")

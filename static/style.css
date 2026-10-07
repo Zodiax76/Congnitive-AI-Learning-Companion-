@@ -407,3 +407,13 @@ table.privacy { width: 100%; margin-bottom: 8px; }
 .graph-area { position: relative; }
 .net-empty { position: absolute; inset: 40% 0 auto; }
 .net-find { width: 180px; padding: 4px 8px; }
+
+/* YouTube when the player can't run here: a card, the size of the player, that opens the video on YouTube */
+.yt-card { padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); margin-bottom: 8px; }
+.yt-thumb { position: relative; display: block; aspect-ratio: 16/9; border-radius: 8px; overflow: hidden; background: #000; margin-bottom: 10px; }
+.yt-thumb .thumb { width: 100%; height: 100%; object-fit: cover; opacity: .85; }
+.yt-thumb span { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: 64px; height: 44px;
+                 display: grid; place-items: center; border-radius: 12px; background: #e00; color: #fff; font-size: 20px; }
+.yt-card #yt-open { white-space: nowrap; display: inline-block; }
+.yt-card.yt-pulse { animation: yt-flash .9s ease-out; }
+@keyframes yt-flash { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: 0 0 0 0 transparent; } }

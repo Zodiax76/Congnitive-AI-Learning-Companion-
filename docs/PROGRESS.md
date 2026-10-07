@@ -77,6 +77,12 @@ any of them can be reversed.
   that would collide give way to the more important idea (topics, then key concepts by importance), and more appear
   as you zoom in. Each connected group is laid out separately and the groups packed, and link filters hide links
   without moving anything, so the picture stays recognisable.
+- **§3 A video's length limits only Whisper.** A ten-hour course with captions was refused at 360 minutes, though its
+  captions arrive in seconds; now only a caption-less video, which this computer would transcribe, has the limit.
+  Long material is summarised part by part and the summaries again until they fit (a ten-hour course: ~36 parts, then
+  ~5), so the final prompts stay small for a local model; the lesson shows "Summarising part n of N" meanwhile.
+- **§3 YouTube never leaves its own error on screen.** When the embedded player reports an error or never answers, a
+  card that opens the video on YouTube replaces it; the transcript, timestamps and kit work as usual.
 - **§16 The load test leaves the language model out** (the offline engine answers) and measures it separately: on this CPU
   Ollama answers one question at a time, so 100 concurrent learners would only measure its queue.
 - **§16 X-Forwarded-For is no longer believed from clients**: only from proxies in `COMPANION_TRUSTED_PROXIES` (none by
@@ -121,6 +127,6 @@ any of them can be reversed.
 - YouTube was blocked on this network until 2026-10-07; it has since been checked live: preview (metadata, chapters,
   caption tracks), captions ingest (286 lines in 3 s), the Whisper fallback (audio download + local transcription),
   rejection of missing videos, and the embedded player, which plays without error 153 and seeks from the transcript.
-  yt-dlp warns that it has no JavaScript runtime and "some formats may be missing"; it works today, but if YouTube
-  downloads start failing, installing deno (outside the repo) is the first fix.
+  yt-dlp now has its challenge solver (yt-dlp-ejs) and uses Node.js, which this PC has. YouTube changes often: if
+  downloads start failing on a new release, updating yt-dlp and yt-dlp-ejs together is the fix.
 - There is no Mac, no Docker and no usable GPU (a GT 710).

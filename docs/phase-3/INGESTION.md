@@ -40,10 +40,12 @@ update every 2.5 s, but a new stage always shows immediately (`pipeline.Reporter
 | Step | What happens |
 |---|---|
 | URL | watch, `youtu.be`, shorts, embed and live URLs, or a bare 11-character ID |
-| Validation | When a video is added: YouTube's oEmbed endpoint (≈1 s). *Doesn't exist / removed* → `400`. In the worker: yt-dlp metadata (no download). *Private*, *members-only*, *age-restricted*, *live or upcoming*, or *longer than `COMPANION_MEDIA_MAX_MINUTES`* (default 360) → the lesson fails with that reason |
+| Validation | When a video is added: YouTube's oEmbed endpoint (≈1 s). *Doesn't exist / removed* → `400`. In the worker: yt-dlp metadata (no download). *Private*, *members-only*, *age-restricted*, or *live or upcoming* → the lesson fails with that reason. Length is no limit for a video with captions; one with none, which Whisper would transcribe on this computer, is refused beyond `COMPANION_MEDIA_MAX_MINUTES` (default 360) |
 | Metadata | title, channel and channel URL, duration, thumbnail, description, upload date, view count, tags, **chapters** (title + start time), language, source URL; `metadata_source` records whether yt-dlp, oEmbed or neither answered |
 | Caption check | Lists every caption track: language, human-made or auto-generated, translatable. Choice: human-made English → auto-generated English → human-made other language translated to English → auto-generated translated → anything |
-| Transcript | Captions become segments with `start` and `end` (`[Music]`-style cues dropped). With no usable captions, the worker downloads the audio and runs the same Whisper path as an upload (§3) |
+| Transcript | Captions become segments with `start` and `end` (`[Music]`-style cues dropped). If youtube-transcript-api is refused (rate limits, blocked addresses), the same captions are fetched by yt-dlp's route (json3). With no usable captions, the worker downloads the audio and runs the same Whisper path as an upload (§3) |
+| JavaScript | YouTube's player hides its media behind JavaScript challenges; yt-dlp solves them with `yt-dlp-ejs` (pinned with yt-dlp) on any runtime the machine has: Node.js, deno, bun or QuickJS. With none, a failed download says to install Node.js or deno |
+| Player | The embed sends the site's origin as referrer (YouTube refuses with error 153 otherwise). The page listens to the player over postMessage; if it reports an error or hasn't answered in 15 s (YouTube blocked, an extension, a removed video), a card replaces it that opens the video on YouTube, at the moment of the last timestamp clicked. A video whose owner forbids embedding shows that card from the start |
 | Recorded | `transcript_source` (`captions`/`whisper`), the full caption check and the chosen track, Whisper's language and model |
 
 **Preview.** `POST /api/lessons/youtube/preview` runs validation, metadata and the caption check

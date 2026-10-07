@@ -411,12 +411,71 @@ def test_youtube_without_captions_is_transcribed_with_whisper(new_user, whisper,
     assert all(s["end"] > s["start"] for s in lesson["segments"])
 
 
-def test_download_errors_read_as_sentences():
+def test_download_errors_read_as_sentences(monkeypatch):
+    monkeypatch.setattr(youtube, "_has_js_runtime", lambda: True)
     blocked = "ERROR: [youtube] aircAruvnKk: Unable to download API page: ('Connection aborted.', ConnectionResetError(10054))"
     assert youtube.download_error(blocked) == ("could not download the audio because YouTube couldn't be reached "
                                                "or refused the download")
     assert youtube.download_error("ERROR: [youtube] abc: Requested format is not available") == \
         "could not download the audio: abc: Requested format is not available"
+
+
+def test_a_missing_javascript_runtime_is_named_as_the_fix(monkeypatch):
+    monkeypatch.setattr(youtube, "_has_js_runtime", lambda: False)
+    msg = youtube.download_error("ERROR: [youtube] abc: Requested format is not available")
+    assert "JavaScript runtime" in msg and "Node.js" in msg
+
+
+def test_youtube_uses_ytdlp_captions_when_the_caption_service_refuses(new_user, monkeypatch, statuses):
+    client = new_user()
+    monkeypatch.setattr(youtube, "_caption_tracks", lambda vid: None)            # rate-limited / blocked
+    monkeypatch.setattr(youtube, "_ytdlp_captions", lambda vid: [{"text": t, "start": s, "end": s + d, "page": None}
+                                                                for t, s, d in LINES if not t.startswith("[")])
+    lesson = ready_lesson(client, client.post("/api/lessons/youtube", json={"url": "dQw4w9WgXcQ"}))
+    assert lesson["status"] == "ready", lesson["status_detail"]
+    assert lesson["source_meta"]["transcript_source"] == "captions" and lesson["source_meta"]["captions_route"] == "yt-dlp"
+    assert [s["text"] for s in lesson["segments"]] == [LINES[0][0], LINES[2][0]]
+    assert any("another way" in d for _, d in statuses)
+
+
+def test_ytdlp_captions_are_not_tried_when_the_video_has_none(monkeypatch):
+    tried = []
+    monkeypatch.setattr(youtube, "_caption_tracks", lambda vid: [])
+    monkeypatch.setattr(youtube, "_ytdlp_captions", lambda vid: tried.append(vid))
+    with pytest.raises(ingest.IngestError, match="no captions"):
+        youtube.ingest("dQw4w9WgXcQ")
+    assert tried == []
+
+
+def test_json3_captions_become_segments():
+    data = {"events": [{"tStartMs": 0, "dDurationMs": 1500, "segs": [{"utf8": "Binary search "}, {"utf8": "halves it."}]},
+                       {"tStartMs": 1500, "dDurationMs": 500, "segs": [{"utf8": "[Music]"}]},
+                       {"tStartMs": 2000, "aAppend": 1, "segs": [{"utf8": "\n"}]},
+                       {"tStartMs": 2500, "dDurationMs": 2000, "segs": [{"utf8": "Sorted first."}]}, {"id": 1}]}
+    assert youtube._json3_segments(data) == [{"text": "Binary search halves it.", "start": 0.0, "end": 1.5, "page": None},
+                                             {"text": "Sorted first.", "start": 2.5, "end": 4.5, "page": None}]
+
+
+def test_preview_says_whether_the_video_can_play_inside_the_app(new_user, monkeypatch):
+    client = new_user()
+    monkeypatch.setattr(youtube, "_ytdlp_info", lambda vid: fake_info(playable_in_embed=False))
+    p = client.post("/api/lessons/youtube/preview", json={"url": "dQw4w9WgXcQ"}).json()
+    assert p["embeddable"] is False
+
+
+def test_ytdlp_may_use_any_javascript_runtime_the_machine_has():
+    assert set(youtube._ytdlp_opts()["js_runtimes"]) == {"deno", "node", "bun", "quickjs"}
+
+
+def test_long_videos_need_captions_not_a_length_limit(new_user, monkeypatch):
+    client = new_user()
+    monkeypatch.setattr(youtube, "_ytdlp_info", lambda vid: fake_info(duration=612 * 60))     # a ten-hour course
+    monkeypatch.setattr(youtube, "_caption_tracks", lambda vid: [FakeTrack(LINES, generated=True)])
+    r = client.post("/api/lessons/youtube/preview", json={"url": "dQw4w9WgXcQ"})
+    assert r.status_code == 200 and r.json()["transcript_plan"] == "captions"
+    monkeypatch.setattr(youtube, "_caption_tracks", lambda vid: [])                           # same length, no captions
+    r = client.post("/api/lessons/youtube/preview", json={"url": "dQw4w9WgXcQ"})
+    assert r.status_code == 400 and "no captions" in r.json()["detail"] and "612 minutes" in r.json()["detail"]
 
 
 def test_youtube_unreachable_fails_with_reason(new_user):

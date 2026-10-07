@@ -135,7 +135,7 @@ class FakeTrack:
 @pytest.fixture(autouse=True)
 def youtube_offline(monkeypatch):
     """No test reaches YouTube: by default it is unreachable, and a test that needs it fakes the
-    boundary it cares about (companion.youtube._oembed, _ytdlp_info, _caption_tracks, _download_audio)."""
+    boundary it cares about (companion.youtube._oembed, _ytdlp_info, _caption_tracks, _ytdlp_captions, _download_audio)."""
     from companion import ingest, youtube
 
     def no_download(vid, folder):
@@ -144,6 +144,7 @@ def youtube_offline(monkeypatch):
     monkeypatch.setattr(youtube, "_oembed", lambda vid: None)
     monkeypatch.setattr(youtube, "_ytdlp_info", lambda vid: None)
     monkeypatch.setattr(youtube, "_caption_tracks", lambda vid: None)
+    monkeypatch.setattr(youtube, "_ytdlp_captions", lambda vid: None)
     monkeypatch.setattr(youtube, "_download_audio", no_download)
 
 

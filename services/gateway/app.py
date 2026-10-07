@@ -46,7 +46,7 @@ HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriza
 CLIENT_MAY_NOT_SET = {"x-gateway-token", "x-service-token", "x-forwarded-for", "x-forwarded-proto"}
 SERVICES = ["users", "learning", "chat", "rag"]
 
-CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com; "
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.ytimg.com; "
        "media-src 'self' blob:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; "
        "connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
 
