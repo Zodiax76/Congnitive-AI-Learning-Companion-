@@ -380,3 +380,11 @@ table.privacy { width: 100%; margin-bottom: 8px; }
 .pz-bar { gap: 6px; align-items: center; margin: 4px 0 6px; }
 .pz-bar button { padding: 4px 10px; } .pz-level { min-width: 56px; font-variant-numeric: tabular-nums; }
 .graph-area svg.graph { touch-action: none; cursor: grab; }
+
+/* lesson references: who can open them */
+.ref-help { flex-basis: 100%; margin: 2px 0 0; }
+#ref-share { flex-basis: 100%; }
+.ref-card .small-btn { margin-top: 6px; }
+.ref-warn { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border); color: var(--muted); }
+.msg.mine .ref-warn { color: var(--text); }
+.yt-fallback { display: inline-block; margin: 6px 0 2px; }

@@ -388,10 +388,14 @@ def _reference(user_id: int, ref: RefIn, text: str = "") -> dict:
 
 
 @app.get("/api/messages/reference")
-def preview_reference(lesson_id: int, loc: str = "", concept: str = "", text: str = "",
+def preview_reference(lesson_id: int, loc: str = "", concept: str = "", text: str = "", peer_id: int | None = None,
                       user: auth.User = Depends(auth.current_user)):
-    """What a message would attach, so the composer can show it before sending."""
-    return _reference(user.id, RefIn(lesson_id=lesson_id, loc=loc[:20], concept=concept[:200]), text[:4000])
+    """What a message would attach, so the composer can show it before sending, and whether the person
+    it's going to can open that lesson."""
+    ref = _reference(user.id, RefIn(lesson_id=lesson_id, loc=loc[:20], concept=concept[:200]), text[:4000])
+    if peer_id is not None:
+        ref["peer_can_open"] = lesson_id in _visible(peer_id, {lesson_id})
+    return ref
 
 
 def _visible(user_id: int, lesson_ids: set[int]) -> set[int]:
@@ -420,10 +424,14 @@ def direct_thread(peer_id: int, after: int = 0, user: auth.User = Depends(auth.c
     for r in rows:
         ref = json.loads(crypto.decrypt_text(r.pop("attachment"))) if r["attachment"] else None
         messages.append({**r, "body": crypto.decrypt_text(r["body"]), "ref": ref})
-    visible = _visible(user.id, {m["ref"]["lesson_id"] for m in messages if m["ref"]})
+    referenced = {m["ref"]["lesson_id"] for m in messages if m["ref"]}
+    visible, peer_visible = _visible(user.id, referenced), _visible(peer_id, referenced)
     for m in messages:
         if m["ref"]:
             m["ref"]["available"] = m["ref"]["lesson_id"] in visible
+            # A reference points at a lesson; it doesn't share it. The sender sees whether the other
+            # person can open it yet, so they can share it from the message.
+            m["ref"]["peer_can_open"] = m["ref"]["lesson_id"] in peer_visible
     return {"peer": {k: peer[k] for k in ("id", "username", "display_name")}, "can_send": _connected(user.id, peer_id),
             "messages": messages}
 

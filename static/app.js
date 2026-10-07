@@ -538,8 +538,13 @@ function drawLessonShell() {
 function playerHtml(L) {
   const src = `/api/lessons/${L.id}/media`;
   if (L.source_type === "youtube")
-    return `<iframe id="yt-player" class="player" src="https://www.youtube.com/embed/${encodeURIComponent(L.source_ref)}?enablejsapi=1&rel=0"
-      title="Lecture video" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+    // YouTube's player refuses to play without a referrer naming the embedding site (error 153), and the app's
+    // Referrer-Policy is same-origin, so this frame alone sends the origin (never the page's path).
+    return `<iframe id="yt-player" class="player" referrerpolicy="strict-origin-when-cross-origin"
+      src="https://www.youtube.com/embed/${encodeURIComponent(L.source_ref)}?enablejsapi=1&rel=0&origin=${encodeURIComponent(location.origin)}"
+      title="Lecture video" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+      <a class="small yt-fallback" href="https://www.youtube.com/watch?v=${encodeURIComponent(L.source_ref)}" target="_blank" rel="noopener">Open on YouTube ↗</a>
+      <span class="small muted">· the transcript below works even where YouTube is blocked</span>`;
   if (L.source_type === "video") return `<video id="media-player" class="player" controls preload="metadata" src="${src}"></video>`;
   if (L.source_type === "audio") return `<audio id="media-player" class="player" controls preload="metadata" src="${src}"></audio>`;
   if (L.source_type === "pdf") return `<iframe id="pdf-frame" class="player" style="aspect-ratio:3/4;background:#fff" src="${src}" title="PDF"></iframe>`;
@@ -1807,7 +1812,12 @@ async function renderMessages(peerId) {
         <select name="lesson" aria-label="Lesson"><option value="">Choose a lesson…</option></select>
         <input name="loc" placeholder="18:42 or p. 14" maxlength="20" aria-label="Time or page" style="width:120px">
         <select name="concept" aria-label="Concept"><option value="">Any concept</option></select>
-        <span class="small muted" id="ref-preview"></span><button type="button" id="ref-clear" class="small-btn">✕</button></div>
+        <button type="button" id="ref-clear" class="small-btn" title="Remove the reference">✕</button>
+        <p class="small muted ref-help">Point at a lesson: <b>Lesson</b> is required; a <b>time</b> (1:23) or <b>page</b> (p. 4) and a
+          <b>concept</b> are optional, and a concept brings its own moment. ${esc(first.peer.display_name)} gets a card that opens the lesson there.</p>
+        <span class="small" id="ref-preview"></span>
+        <label class="check small hidden" id="ref-share"><input type="checkbox" checked>
+          Also share this lesson with ${esc(first.peer.display_name)} (they can't open it yet)</label></div>
       <form id="dm-form"><button type="button" id="ref-toggle" title="Attach a lesson reference">📎</button>
         <input name="m" placeholder="Write a private message…" autocomplete="off"><button class="primary">Send</button></form>`
       : `<p class="small muted">You're no longer connected with ${esc(first.peer.display_name)}, so you can't send new messages.</p>`}`;
@@ -1818,7 +1828,7 @@ async function renderMessages(peerId) {
       last = m.id;
       const div = document.createElement("div");
       div.className = `msg ${m.sender_id === state.me.id ? "mine" : ""}`;
-      div.innerHTML = `<div class="who">${new Date(m.created_at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</div>${text(m.body)}${refCard(m.ref)}`;
+      div.innerHTML = `<div class="who">${new Date(m.created_at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</div>${text(m.body)}${refCard(m.ref, m.sender_id === state.me.id, first.peer)}`;
       log.appendChild(div);
     }
     if (msgs.length) log.scrollTop = log.scrollHeight;
@@ -1837,8 +1847,12 @@ async function renderMessages(peerId) {
     const ref = refOf(); const box = $("#ref-preview");
     if (!ref) { box.textContent = ""; return; }
     const q = new URLSearchParams({ lesson_id: ref.lesson_id, loc: ref.loc, concept: ref.concept, text: $("#dm-form").m.value });
-    try { const r = await api(`/api/messages/reference?${q}`); box.innerHTML = `📎 ${esc(r.title)}${r.concept ? ` · ${esc(r.concept)}` : ""}${r.loc ? ` · ${esc(r.loc)}` : ""}`; }
-    catch (err) { box.textContent = err.message; }
+    q.set("peer_id", peerId);
+    try {
+      const r = await api(`/api/messages/reference?${q}`);
+      box.innerHTML = `📎 ${esc(r.title)}${r.concept ? ` · ${esc(r.concept)}` : ""}${r.loc ? ` · ${esc(r.loc)}` : ""}`;
+      $("#ref-share").classList.toggle("hidden", r.peer_can_open !== false);
+    } catch (err) { box.textContent = err.message; $("#ref-share").classList.add("hidden"); }
   };
   if (picker) {
     for (const el of ["lesson", "loc", "concept"]) picker[el] = $(`[name=${el}]`, picker);
@@ -1860,11 +1874,33 @@ async function renderMessages(peerId) {
     picker.loc.onchange = preview; picker.concept.onchange = preview;
     $("#ref-clear").onclick = () => { picker.hidden = true; picker.lesson.value = ""; preview(); };
   }
+  // Share a referenced lesson with the other person, or ask them for it, from the message itself
+  log.addEventListener("click", async (e) => {
+    const share = e.target.closest("[data-share-lesson]"), ask = e.target.closest("[data-ask-lesson]");
+    if (share) {
+      share.disabled = true;
+      try {
+        await api(`/api/lessons/${share.dataset.shareLesson}/share`, { json: { user_id: peerId, permission: "view" } });
+        toast(`Shared with ${first.peer.display_name}`); renderMessages(peerId);
+      } catch (err) { toast(err.message); share.disabled = false; }
+    } else if (ask) {
+      ask.disabled = true;
+      try {
+        // plain text: a reference needs its sender to be able to open the lesson, which is the point here
+        await api(`/api/messages/${peerId}`, { json: { content: `Could you share “${ask.dataset.title}” with me? I can't open it yet.` } });
+        toast("Asked"); renderMessages(peerId);
+      } catch (err) { toast(err.message); ask.disabled = false; }
+    }
+  });
   $("#dm-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const content = e.target.m.value.trim(), ref = refOf(); if (!content && !ref) return;
     try {
+      if (ref && !$("#ref-share").classList.contains("hidden") && $("#ref-share input").checked) {
+        await api(`/api/lessons/${ref.lesson_id}/share`, { json: { user_id: peerId, permission: "view" } });   // share, then point at it
+      }
       await api(`/api/messages/${peerId}`, { json: { content, ref } });
+      $("#ref-share").classList.add("hidden");
       e.target.reset(); if (picker) { picker.hidden = true; picker.lesson.value = ""; $("#ref-preview").textContent = ""; }
       if (!last) log.innerHTML = "";
       add((await api(`/api/messages/${peerId}?after=${last}`)).messages);
@@ -1872,7 +1908,7 @@ async function renderMessages(peerId) {
   });
 }
 
-function refCard(ref) {
+function refCard(ref, mine = false, peer = null) {
   if (!ref) return "";
   const bare = (ref.loc || "").replace(/^\[|\]$/g, "");
   const where = bare ? `${ref.kind === "page" ? "Page" : "Timestamp"}: ${esc(bare)}` : "";
@@ -1880,7 +1916,10 @@ function refCard(ref) {
   return `<div class="ref-card"><div>📎 <b>Lecture:</b> ${esc(ref.title)}</div>${where ? `<div>${where}</div>` : ""}
     ${ref.concept ? `<div>Concept: ${esc(ref.concept)}</div>` : ""}
     ${ref.available ? `<a class="small" href="#/lesson/${ref.lesson_id}" ${jump}>Open in the lesson →</a>`
-      : `<div class="small muted">Not shared with you — ask for it to be shared to open it.</div>`}</div>`;
+      : `<div class="small muted">Not shared with you yet.</div>
+         ${peer ? `<button class="small-btn" data-ask-lesson="${ref.lesson_id}" data-title="${esc(ref.title)}">Ask ${esc(peer.display_name)} to share it</button>` : ""}`}
+    ${mine && peer && ref.peer_can_open === false ? `<div class="ref-warn small">${esc(peer.display_name)} can't open this lesson yet.
+        <button class="small-btn" data-share-lesson="${ref.lesson_id}">Share it with ${esc(peer.display_name)}</button></div>` : ""}</div>`;
 }
 
 async function renderGroup(id) {

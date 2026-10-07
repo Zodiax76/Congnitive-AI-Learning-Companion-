@@ -69,6 +69,10 @@ any of them can be reversed.
 - **§10 Blocking withdraws what the blocker shared directly** with the blocked person, but not what the blocked person
   shared with them (the blocker can revoke it if they want). Withdrawal is a best-effort call from the users service
   to the learning service; if learning is down at that moment, the share stays until revoked.
+- **§10 A lesson reference in a message still doesn't share the lesson** (found in testing: the recipient saw "Not
+  shared with you"). Sharing stays a deliberate act, but now it's one click away: the composer offers "Also share this
+  lesson" when the recipient can't open it, the sender's card says so with a Share button, and the recipient's card
+  has "Ask … to share it". A share made there is view-only; wider permissions are still set from the lesson's Share.
 - **§16 The load test leaves the language model out** (the offline engine answers) and measures it separately: on this CPU
   Ollama answers one question at a time, so 100 concurrent learners would only measure its queue.
 - **§16 X-Forwarded-For is no longer believed from clients**: only from proxies in `COMPANION_TRUSTED_PROXIES` (none by
@@ -110,5 +114,6 @@ any of them can be reversed.
 
 ## Couldn't be verified on this PC
 
-- YouTube and Hugging Face are blocked on this network.
+- YouTube and Hugging Face are blocked on this network. The YouTube player's error 153 (seen on another machine) is
+  fixed by sending the embedding site as referrer, which the player requires; the markup is checked here, playback isn't.
 - There is no Mac, no Docker and no usable GPU (a GT 710).

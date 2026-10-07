@@ -180,3 +180,24 @@ def test_messages_can_point_at_a_moment_in_a_lesson(new_user):
     other = new_user("outsider")
     hidden_lid = ready_sample(other)["id"]
     assert a.post(f"/api/messages/{b_id}", json={"ref": {"lesson_id": hidden_lid}}).status_code == 404   # only what you can open
+
+
+def test_the_sender_sees_whether_a_reference_can_be_opened_and_can_share_it(new_user):
+    """A reference points at a lesson; it doesn't share it. The sender now sees that the other person can't
+    open it yet (the case a learner reported: "it shows it is private"), and sharing makes it open for them."""
+    a, b = new_user("sender"), new_user("receiver")
+    lid = ready_sample(a)["id"]
+    connect(a, b)
+    b_id, a_id = b.get("/api/me").json()["id"], a.get("/api/me").json()["id"]
+    assert a.get(f"/api/messages/reference?lesson_id={lid}&peer_id={b_id}").json()["peer_can_open"] is False
+    a.post(f"/api/messages/{b_id}", json={"content": "look at this", "ref": {"lesson_id": lid, "loc": "1:23"}})
+    mine = a.get(f"/api/messages/{b_id}").json()["messages"][-1]["ref"]
+    assert mine["available"] is True and mine["peer_can_open"] is False
+    theirs = b.get(f"/api/messages/{a_id}").json()["messages"][-1]["ref"]
+    assert theirs["available"] is False and theirs["peer_can_open"] is True
+
+    assert a.post(f"/api/lessons/{lid}/share", json={"user_id": b_id, "permission": "view"}).status_code == 200   # the card's button
+    ref = [m for m in a.get(f"/api/messages/{b_id}").json()["messages"] if m["ref"]][-1]["ref"]
+    assert ref["peer_can_open"] is True
+    assert all(m["ref"]["available"] for m in b.get(f"/api/messages/{a_id}").json()["messages"] if m["ref"])
+    assert a.get(f"/api/messages/reference?lesson_id={lid}&peer_id={b_id}").json()["peer_can_open"] is True
