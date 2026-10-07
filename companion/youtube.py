@@ -296,7 +296,8 @@ def ingest(vid: str, progress=lambda message: None, known: dict | None = None) -
     segments, caption_error = [], None
     if tracks:
         best, translate = choose_track(tracks)
-        progress(f"Fetching {'auto-generated' if best.is_generated else 'human-made'} {best.language} captions"
+        language = re.sub(r"\s*\(auto-generated\)$", "", best.language)   # YouTube's own name already says it
+        progress(f"Fetching {'auto-generated' if best.is_generated else 'human-made'} {language} captions"
                  + (" translated to English" if translate else ""))
         try:
             segments = _fetch(best, translate)

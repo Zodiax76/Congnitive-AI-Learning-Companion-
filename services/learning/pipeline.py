@@ -107,12 +107,16 @@ def ingest_lesson(payload: dict, progress) -> None:
 
 def index_lesson(payload: dict, progress) -> None:
     lesson = _lesson(payload["lesson_id"])
-    store.set_status(lesson["id"], "indexing", "Finding topics and building the search index with the local embedding model")
     segments = db.loads(lesson["segments"], [])
+    words = sum(len(s["text"].split()) for s in segments)
+    store.set_status(lesson["id"], "indexing", "Finding topics and building the search index with the local embedding model"
+                     + (f" — {words:,} words, which takes a while on a CPU (a 10-hour course: about half an hour)"
+                        if words > 20_000 else ""))
     body = {"lesson_id": lesson["id"], "segments": segments, "source_type": lesson["source_type"],
             "document_id": f"doc-{(lesson['source_sha256'] or lesson['source_ref'])[:16]}"}
     try:
-        result = http.post_json("rag", "/internal/index", body, timeout=1800)
+        # A 10-hour course (92,000 words) took 27 minutes on this CPU: the wait grows with the material
+        result = http.post_json("rag", "/internal/index", body, timeout=max(1800, words * 0.06))
         indexed, structure = result.get("indexed", 0), result.get("structure") or {}
     except Exception as exc:  # search falls back to keywords; the study kit doesn't depend on the index
         log.warning("lesson %s: indexing failed, continuing without semantic search: %s", lesson["id"], exc)
