@@ -1,0 +1,3257 @@
+{
+ "model": "gemma3:4b",
+ "host": "http://127.0.0.1:11435",
+ "date": "2026-10-12",
+ "examples": 124,
+ "space_prefix": true,
+ "summary": {
+  "chat_covered": {
+   "n": 68,
+   "cited": 89.7,
+   "right_sources": 79.4,
+   "no_wrong_decline": 100.0,
+   "overlap": 0.409
+  },
+  "chat_not_covered": {
+   "n": 34,
+   "declined": 85.3
+  },
+  "grade": {
+   "n": 22,
+   "valid_json": 100.0,
+   "verdict_agrees": 90.9,
+   "mean_score_error": 15.0
+  },
+  "median_seconds": 40.56
+ },
+ "settings": {
+  "temperature": 0.2,
+  "seed": 42
+ },
+ "replies": [
+  {
+   "question_id": "q079",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S3], “Heat is absorbed as water transitions from the liquid to the vapor phase through evaporation. This heat is also known as the latent heat of vaporization.” \n\nEssentially, latent heat of vaporization is the energy absorbed when a liquid changes into a gas (like water turning into steam). \n\nDo you want me to explain a bit more about why this happens, or perhaps give an example?",
+   "error": "",
+   "target": "It is the heat absorbed when water changes from liquid to vapour during evaporation [S3]. The reverse happens too: condensing or freezing releases heat [S3].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.333
+   },
+   "seconds": 74.8,
+   "stats": {
+    "prompt_tokens": 1487,
+    "output_tokens": 84,
+    "load_s": 31.753,
+    "prompt_s": 30.699,
+    "ttft_s": 62.452,
+    "generation_s": 12.062,
+    "total_s": 74.528,
+    "tokens_per_s": 6.96,
+    "prompt_tokens_per_s": 48.4
+   }
+  },
+  {
+   "question_id": "q082",
+   "task": "chat",
+   "covered": true,
+   "reply": "The ocean plays a key role in the water cycle. It holds “97% of the total water on the planet; 78% of global precipitation occurs over the ocean, and it is the source of 86% of global evaporation” [S2]. \n\nDo you want me to elaborate on any specific aspect of the ocean’s role, such as advection or evaporation?",
+   "error": "",
+   "target": "Very: it holds 97% of the planet's water, 78% of global precipitation falls over it, and it is the source of 86% of global evaporation [S2].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.548
+   },
+   "seconds": 50.6,
+   "stats": {
+    "prompt_tokens": 1816,
+    "output_tokens": 82,
+    "load_s": 0.002,
+    "prompt_s": 39.082,
+    "ttft_s": 39.084,
+    "generation_s": 11.139,
+    "total_s": 50.328,
+    "tokens_per_s": 7.36,
+    "prompt_tokens_per_s": 46.5
+   }
+  },
+  {
+   "question_id": "q051",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Correctly identifies the core concept of inertial frames\"],\n\"gaps\": [\"Lacks the crucial framing of 'no inertial observer is privileged'\"],\n\"feedback\": \"Excellent grasp of the fundamental idea! To fully capture Newton's first law, it’s important to remember that no observer is inherently special – all inertial frames are equally valid.\",\n\"model_answer\": \"No inertial observer is privileged; rest and uniform motion can't be told apart, so there is no absolute rest.\"\n}",
+   "error": "",
+   "target": "{\"score\": 90, \"strengths\": [\"constant motion indistinguishable from rest\", \"no absolute rest\"], \"gaps\": [\"the term inertial observer\"], \"feedback\": \"Very good. The material frames it as no inertial observer being privileged over another.\", \"model_answer\": \"No inertial observer is privileged; rest and uniform motion can't be told apart, so there is no absolute rest.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 5.0,
+    "verdict": true
+   },
+   "seconds": 18.1,
+   "stats": {
+    "prompt_tokens": 173,
+    "output_tokens": 121,
+    "load_s": 0.002,
+    "prompt_s": 3.612,
+    "ttft_s": 3.614,
+    "generation_s": 14.04,
+    "total_s": 17.821,
+    "tokens_per_s": 8.62,
+    "prompt_tokens_per_s": 47.9
+   }
+  },
+  {
+   "question_id": "q101",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t directly define stagflation. However, it does provide information relevant to understanding the concept. \n\n[S3] describes overfitting in statistical models, stating that “Overfitted models... have estimated (and actual) sampling variances that are needlessly large.” This suggests that a model might be overly complex and therefore produce unreliable estimates, even if the model appears to fit the data well. \n\n[S4] discusses TCP and its role in reliable data transfer, including features like congestion avoidance and error detection. It also mentions that TCP adds to latency. \n\nGoing beyond the material, stagflation is a situation where an economy experiences both high inflation and slow economic growth (stagnation). It’s a particularly difficult economic problem to address because policies designed to combat inflation can worsen economic stagnation, and vice versa. \n\nDo you want me to explain the historical context of stagflation, or perhaps discuss the factors that contribute to it?",
+   "error": "",
+   "target": "The material doesn't cover stagflation. The passages I found are about Binary search, Cellular respiration, DNA replication, Overfitting and Transmission Control Protocol, so I can't answer this from your study material. Try asking with words the lecture uses, or about one of its key concepts.",
+   "score": {
+    "kind": "not_covered",
+    "declined": false
+   },
+   "seconds": 54.1,
+   "stats": {
+    "prompt_tokens": 1365,
+    "output_tokens": 196,
+    "load_s": 0.002,
+    "prompt_s": 28.115,
+    "ttft_s": 28.117,
+    "generation_s": 25.634,
+    "total_s": 53.778,
+    "tokens_per_s": 7.65,
+    "prompt_tokens_per_s": 48.6
+   }
+  },
+  {
+   "question_id": "q104",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S3], originally, the term “inflation” referred to the devaluation of the currency due to an increased supply of banknotes relative to the redeemable metal backing the currency. It wasn’t initially referring to a rise in the price of goods.",
+   "error": "",
+   "target": "It referred to the devaluation of the currency, not to a rise in the price of goods [S3]. The term appeared when the quantity of redeemable banknotes outstripped the metal available to redeem them, after private banknotes proliferated during the American Civil War [S3].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.602
+   },
+   "seconds": 44.7,
+   "stats": {
+    "prompt_tokens": 1758,
+    "output_tokens": 53,
+    "load_s": 0.002,
+    "prompt_s": 36.575,
+    "ttft_s": 36.578,
+    "generation_s": 7.752,
+    "total_s": 44.441,
+    "tokens_per_s": 6.84,
+    "prompt_tokens_per_s": 48.1
+   }
+  },
+  {
+   "question_id": "q176",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover whether binary search can do more than exact matches. It primarily focuses on the history and mechanics of virtual memory, specifically the Atlas computer and Güntsch’s work. \n\nGenerally, binary search works by repeatedly dividing a sorted dataset in half. It doesn't require exact matches; it can find values that are *close* to a target value by adjusting the range of the search based on the comparison result. \n\nDo you want me to explain how binary search works in more detail, or perhaps give an example of how it can find values close to a target?",
+   "error": "",
+   "target": "The material does not cover approximate matches: nothing in the sources is about it. They cover Inflation, Opportunity cost, Overfitting, Virtual memory and Water cycle instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 53.0,
+   "stats": {
+    "prompt_tokens": 1764,
+    "output_tokens": 123,
+    "load_s": 0.002,
+    "prompt_s": 35.993,
+    "ttft_s": 35.995,
+    "generation_s": 16.585,
+    "total_s": 52.666,
+    "tokens_per_s": 7.42,
+    "prompt_tokens_per_s": 49.0
+   }
+  },
+  {
+   "question_id": "q096",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 30,\n\"strengths\": [\"Identifies a connection to economic growth\"],\n\"gaps\": [\"Doesn't explain the core mechanism of rising prices\", \"Lacks key terminology like 'price level' or 'purchasing power'\"],\n\"feedback\": \"Your answer correctly notes a link to economic growth, but it misses the fundamental reason why growth can *cause* inflation. Inflation is primarily about a sustained increase in prices, not just general economic expansion.\",\n\"model_answer\": \"A rise in the general price level, measured by a price index such as CPI; it reduces money's purchasing power.\"\n}",
+   "error": "",
+   "target": "{\"score\": 0, \"strengths\": [], \"gaps\": [\"inflation is a rise in the price level\"], \"feedback\": \"Inflation is a rise in the general price level, not growth of the economy.\", \"model_answer\": \"A rise in the general price level, measured by a price index such as CPI; it reduces money's purchasing power.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 30.0,
+    "verdict": true
+   },
+   "seconds": 19.0,
+   "stats": {
+    "prompt_tokens": 137,
+    "output_tokens": 138,
+    "load_s": 0.002,
+    "prompt_s": 2.753,
+    "ttft_s": 2.755,
+    "generation_s": 15.834,
+    "total_s": 18.665,
+    "tokens_per_s": 8.72,
+    "prompt_tokens_per_s": 49.8
+   }
+  },
+  {
+   "question_id": "q098",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S4], most economists favor a low and steady rate of inflation rather than zero inflation. Here’s why, based on the material:\n\n“Low (as opposed to zero or negative) inflation reduces the likelihood of economic recessions by enabling the labor market to adjust more quickly and reduces the risk that a liquidity trap prevents monetary policy from stabilizing the economy, while also avoiding the costs associated with high inflation.” \n\nEssentially, a small, predictable amount of inflation is seen as less disruptive to the economy than a zero inflation rate. Do you want me to elaborate on any specific aspect of this, such as how zero inflation can lead to a liquidity trap?",
+   "error": "",
+   "target": "Low, steady inflation makes recessions less likely, because the labour market can adjust more quickly, and it reduces the risk of a liquidity trap stopping monetary policy from stabilising the economy [S4]. It also avoids the costs of high inflation [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.395
+   },
+   "seconds": 50.3,
+   "stats": {
+    "prompt_tokens": 1482,
+    "output_tokens": 136,
+    "load_s": 0.004,
+    "prompt_s": 32.119,
+    "ttft_s": 32.123,
+    "generation_s": 17.863,
+    "total_s": 50.032,
+    "tokens_per_s": 7.61,
+    "prompt_tokens_per_s": 46.1
+   }
+  },
+  {
+   "question_id": "q135",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S4], the “one in ten rule” is a guideline in regression model selection that suggests you should have no more than 10 observations per independent variable. \n\nDo you want me to explain why this rule is used, or perhaps give another example related to overfitting?",
+   "error": "",
+   "target": "A rule of thumb for regression models such as logistic regression: about 10 observations for each independent variable [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.219
+   },
+   "seconds": 37.4,
+   "stats": {
+    "prompt_tokens": 1447,
+    "output_tokens": 60,
+    "load_s": 0.002,
+    "prompt_s": 29.211,
+    "ttft_s": 29.212,
+    "generation_s": 7.771,
+    "total_s": 37.062,
+    "tokens_per_s": 7.72,
+    "prompt_tokens_per_s": 49.5
+   }
+  },
+  {
+   "question_id": "q140",
+   "task": "chat",
+   "covered": false,
+   "reply": "According to [S5], in regression analysis, overfitting occurs frequently. As an extreme example, if there are p variables in a linear regression with p data points, the fitted line can go exactly through every point. For logistic regression or Cox proportional hazards models, there are a variety of rules of thumb (e.g. 5–9, 10 and 10–15 — the guideline of 10 observations per independent variable is known as the \"one in ten rule\"). In the process of regression model selection, the mean squared error of the random regression function can be split into random noise, approximation bias, and variance in the estimate of the regression function. The bias–variance tradeoff is often used to overcome overfit models. With a large set of explanatory variables that actually have no relation to the dependent variable being predicted, some variables will in general be falsely found to be statistically significant and the researcher may thus retain them in the model, thereby overfitting the model. This is known as Freedman’s paradox. \n\nGenerally, second normal form (2NF) requires that all non-key attributes in a table must be fully dependent on the *entire* primary key. \n\nDo you want me to elaborate on what this means, or perhaps give an example?",
+   "error": "",
+   "target": "The material doesn't seem to cover second normal form: the sources here are about Gradient descent, Inflation, Machine learning, Overfitting, Photosynthesis and Transmission Control Protocol. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": false
+   },
+   "seconds": 67.9,
+   "stats": {
+    "prompt_tokens": 1550,
+    "output_tokens": 261,
+    "load_s": 0.002,
+    "prompt_s": 32.413,
+    "ttft_s": 32.414,
+    "generation_s": 35.063,
+    "total_s": 67.578,
+    "tokens_per_s": 7.44,
+    "prompt_tokens_per_s": 47.8
+   }
+  },
+  {
+   "question_id": "q099",
+   "task": "chat",
+   "covered": false,
+   "reply": "According to the provided materials, the material doesn’t cover who is responsible for keeping inflation low. \n\nGenerally, central banks, like the Federal Reserve in the United States, are responsible for managing inflation. [S2] \n\nDo you want me to provide a general answer about how central banks do this?",
+   "error": "",
+   "target": "The material does not cover who controls inflation: nothing in the sources is about it. They cover DNA replication, Plate tectonics, Transmission Control Protocol and Virtual memory instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 37.4,
+   "stats": {
+    "prompt_tokens": 1328,
+    "output_tokens": 65,
+    "load_s": 0.003,
+    "prompt_s": 28.362,
+    "ttft_s": 28.365,
+    "generation_s": 8.66,
+    "total_s": 37.107,
+    "tokens_per_s": 7.51,
+    "prompt_tokens_per_s": 46.8
+   }
+  },
+  {
+   "question_id": "q177",
+   "task": "chat",
+   "covered": true,
+   "reply": "Yes, any search algorithm that works only by comparing elements can, on average, perform worse than binary search. [S6] Binary search ensures the size of both subarrays are as similar as possible, minimizing the number of iterations required. Other comparison-based algorithms may work faster on some target values, but the average performance over all elements is worse than binary search. Do you want me to elaborate on why this is the case?",
+   "error": "",
+   "target": "Not on average or worst-case iterations: no search that works only by comparing elements can do better [S6]. Its comparison tree has the fewest levels possible, because halving the array keeps both subarrays as equal in size as possible [S6].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.396
+   },
+   "seconds": 45.7,
+   "stats": {
+    "prompt_tokens": 1661,
+    "output_tokens": 87,
+    "load_s": 0.002,
+    "prompt_s": 34.014,
+    "ttft_s": 34.015,
+    "generation_s": 11.271,
+    "total_s": 45.4,
+    "tokens_per_s": 7.72,
+    "prompt_tokens_per_s": 48.8
+   }
+  },
+  {
+   "question_id": "q134",
+   "task": "chat",
+   "covered": true,
+   "reply": "Burnham and Anderson recommend adhering to the “Principle of Parsimony” to avoid overfitting [S1].",
+   "error": "",
+   "target": "Following the principle of parsimony [S1]. They note that overfitted models often have unbiased estimates but needlessly large sampling variances, and tend to find false effects and include false variables [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.286
+   },
+   "seconds": 33.8,
+   "stats": {
+    "prompt_tokens": 1528,
+    "output_tokens": 23,
+    "load_s": 0.003,
+    "prompt_s": 30.516,
+    "ttft_s": 30.519,
+    "generation_s": 2.87,
+    "total_s": 33.508,
+    "tokens_per_s": 8.01,
+    "prompt_tokens_per_s": 50.1
+   }
+  },
+  {
+   "question_id": "q176",
+   "task": "chat",
+   "covered": true,
+   "reply": "Yes, binary search can do more than exact matches. It can be extended to perform approximate matches, rank elements, find predecessors and successors, and even perform range queries [S1]. \n\nWould you like me to elaborate on one of these applications of binary search?",
+   "error": "",
+   "target": "Yes. Because it works on sorted arrays, it can compute a value's rank, its predecessor and successor, and its nearest neighbour [S1]. Range queries can be answered with two rank queries [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.301
+   },
+   "seconds": 36.4,
+   "stats": {
+    "prompt_tokens": 1400,
+    "output_tokens": 55,
+    "load_s": 0.002,
+    "prompt_s": 28.779,
+    "ttft_s": 28.781,
+    "generation_s": 7.19,
+    "total_s": 36.084,
+    "tokens_per_s": 7.65,
+    "prompt_tokens_per_s": 48.6
+   }
+  },
+  {
+   "question_id": "q006",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover the light-dependent reactions of photosynthesis. It primarily discusses cryptographic hash functions, machine learning, public-key cryptography, and network protocols. \n\nGenerally, the light-dependent reactions involve the capture of light energy and its conversion into chemical energy in the form of ATP and NADPH. However, this information is not present in the provided sources.",
+   "error": "",
+   "target": "The material doesn't seem to cover the light-dependent reactions: the sources here are about Cryptographic hash function, Machine learning, Public-key cryptography, Transmission Control Protocol and Virtual memory. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 42.8,
+   "stats": {
+    "prompt_tokens": 1605,
+    "output_tokens": 75,
+    "load_s": 0.002,
+    "prompt_s": 32.611,
+    "ttft_s": 32.612,
+    "generation_s": 9.789,
+    "total_s": 42.517,
+    "tokens_per_s": 7.66,
+    "prompt_tokens_per_s": 49.2
+   }
+  },
+  {
+   "question_id": "q185",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S1] and [S6], the central idea of cognitive load theory is that instructional design should be guided by the limitations of working memory. Specifically, greater consideration should be given to the role and limitations of working memory. Increased distractions, particularly from digital technology, can lead to high cognitive load, which negatively impacts learning. \n\nDo you want me to elaborate on any specific aspect of this central idea, such as the types of cognitive load or how it relates to instructional design?",
+   "error": "",
+   "target": "That instructional design improves when it takes the role and limits of working memory into account [S1]. Working memory is very limited in capacity and duration, and those limits can get in the way of learning [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.31
+   },
+   "seconds": 47.4,
+   "stats": {
+    "prompt_tokens": 1646,
+    "output_tokens": 101,
+    "load_s": 0.002,
+    "prompt_s": 33.281,
+    "ttft_s": 33.284,
+    "generation_s": 13.713,
+    "total_s": 47.122,
+    "tokens_per_s": 7.37,
+    "prompt_tokens_per_s": 49.5
+   }
+  },
+  {
+   "question_id": "q096",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S6], inflation is “an increase in the average price of goods and services in terms of money.” It’s initially defined as an increase in the money supply, but it’s typically measured using a price index, like the Consumer Price Index (CPI). \n\nDo you want me to elaborate on any specific aspect of inflation, such as how it’s measured or what causes it?",
+   "error": "",
+   "target": "It is a rise in the average price of goods and services in terms of money, usually measured with a price index such as the consumer price index [S6]. As prices rise, each unit of currency buys less, so inflation is a fall in the purchasing power of money [S6].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.526
+   },
+   "seconds": 36.4,
+   "stats": {
+    "prompt_tokens": 1612,
+    "output_tokens": 84,
+    "load_s": 0.003,
+    "prompt_s": 25.376,
+    "ttft_s": 25.38,
+    "generation_s": 10.618,
+    "total_s": 36.135,
+    "tokens_per_s": 7.91,
+    "prompt_tokens_per_s": 63.5
+   }
+  },
+  {
+   "question_id": "q140",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S3], second normal form (2NF) requires that “every non-candidate-key attribute must depend on the whole candidate key, not just part of it.” \n\nDo you want me to elaborate on this a little, perhaps with an example?",
+   "error": "",
+   "target": "Every attribute that isn't part of the candidate key must depend on the whole candidate key, not just part of it [S3]. In the Book example with key {Title, Format}, Price depends on Format but the others only on Title, so Price is moved to a separate table [S3].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.506
+   },
+   "seconds": 48.7,
+   "stats": {
+    "prompt_tokens": 1583,
+    "output_tokens": 56,
+    "load_s": 9.26,
+    "prompt_s": 31.921,
+    "ttft_s": 41.181,
+    "generation_s": 7.18,
+    "total_s": 48.374,
+    "tokens_per_s": 7.8,
+    "prompt_tokens_per_s": 49.6
+   }
+  },
+  {
+   "question_id": "q080",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S3], clouds form in a few ways. First, water molecules have a smaller molecular mass than the major gases in the atmosphere (oxygen and nitrogen), allowing them to have a lower density and rise higher in the atmosphere due to buoyancy. As altitude increases, the air pressure decreases, causing a drop in temperature, which forces the water vapor to condense into liquid water droplets. These droplets are supported by updrafts, and if there are enough of them over a large area, it’s considered a cloud. Additionally, condensation of water vapor closer to the ground level forms fog. \n\nDo you want me to elaborate on any specific part of that explanation, like what causes the updrafts or the temperature drop?",
+   "error": "",
+   "target": "Water vapour rises because water molecules are lighter than the main gases in air, so it is less dense [S3]. Higher up, lower pressure means lower temperature, so the vapour condenses into droplets held up by updrafts, and enough of them over a wide area form a cloud [S3].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.345
+   },
+   "seconds": 53.0,
+   "stats": {
+    "prompt_tokens": 1480,
+    "output_tokens": 147,
+    "load_s": 4.412,
+    "prompt_s": 29.09,
+    "ttft_s": 33.501,
+    "generation_s": 19.136,
+    "total_s": 52.651,
+    "tokens_per_s": 7.68,
+    "prompt_tokens_per_s": 50.9
+   }
+  },
+  {
+   "question_id": "q200",
+   "task": "chat",
+   "covered": false,
+   "reply": "Based on the provided sources, there isn’t a direct discussion of criticisms of Bloom’s Taxonomy itself. However, we can glean some information about related concerns.\n\n[S2] discusses “Additivity hypothesis” within cognitive load theory, suggesting that cognitive load theory needs a clearer distinction between types of cognitive load. This implies a potential criticism of Bloom’s Taxonomy – that it might not adequately differentiate between the various *types* of cognitive processes it describes.\n\n[S1] mentions that “some researchers have compared different measures of cognitive load” and that “cognitive load theory has 'Additivity hypothesis'\". This suggests that there’s ongoing debate about how well the different levels of Bloom’s Taxonomy actually *add up* to accurately represent cognitive processes. \n\nEssentially, the material doesn't directly state criticisms of Bloom’s Taxonomy, but it highlights ongoing debates about its complexity and how well it captures the nuances of cognitive processes. \n\nDo you want me to elaborate on the “Additivity hypothesis” or perhaps discuss how Bloom’s Taxonomy relates to measuring cognitive load?",
+   "error": "",
+   "target": "The material doesn't cover criticism of Bloom's taxonomy. The passages I found are about Cellular respiration, Cognitive load, Comparative advantage, Inflation and Laws of thermodynamics, so I can't answer this from your study material. Try asking with words the lecture uses, or about one of its key concepts.",
+   "score": {
+    "kind": "not_covered",
+    "declined": false
+   },
+   "seconds": 61.1,
+   "stats": {
+    "prompt_tokens": 1483,
+    "output_tokens": 221,
+    "load_s": 0.002,
+    "prompt_s": 30.052,
+    "ttft_s": 30.054,
+    "generation_s": 30.649,
+    "total_s": 60.79,
+    "tokens_per_s": 7.21,
+    "prompt_tokens_per_s": 49.3
+   }
+  },
+  {
+   "question_id": "q084",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S4], “Most water falls as rain back into the ocean or onto land, where the water flows over the ground as surface runoff. A portion of this runoff enters rivers, with streamflow moving water towards the oceans. Runoff and water emerging from the ground (groundwater) may be stored as freshwater in lakes.” It also states, “Some water infiltrates deep into the ground and replenishes aquifers, which can store freshwater for long periods of time.” \n\nDo you want me to elaborate on any of these processes, such as what happens to the water in aquifers?",
+   "error": "",
+   "target": "Much runoff soaks in as infiltration [S4]. Some goes deep and refills aquifers that store fresh water for a long time, while some stays near the surface and seeps back into water bodies or is taken up by plants and transpired [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.296
+   },
+   "seconds": 47.4,
+   "stats": {
+    "prompt_tokens": 1532,
+    "output_tokens": 121,
+    "load_s": 0.002,
+    "prompt_s": 31.334,
+    "ttft_s": 31.336,
+    "generation_s": 15.746,
+    "total_s": 47.164,
+    "tokens_per_s": 7.68,
+    "prompt_tokens_per_s": 48.9
+   }
+  },
+  {
+   "question_id": "q096",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Correctly identifies the core concept of rising prices\"],\n\"gaps\": [\"Doesn't explicitly mention the price index or purchasing power\"],\n\"feedback\": \"Excellent! You accurately captured the fundamental idea of inflation. To strengthen your answer, you could briefly mention how inflation is often measured using indices like the CPI and how it impacts the value of money.\",\n\"model_answer\": \"A rise in the general price level, measured by a price index such as CPI; it reduces money's purchasing power.\"\n}",
+   "error": "",
+   "target": "{\"score\": 85, \"strengths\": [\"rising prices\", \"lower purchasing power\"], \"gaps\": [\"measured by a price index\"], \"feedback\": \"Good. Add that it's measured with a price index, typically the CPI.\", \"model_answer\": \"A rise in the general price level, measured by a price index such as CPI; it reduces money's purchasing power.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 0.0,
+    "verdict": true
+   },
+   "seconds": 17.1,
+   "stats": {
+    "prompt_tokens": 143,
+    "output_tokens": 123,
+    "load_s": 0.002,
+    "prompt_s": 2.625,
+    "ttft_s": 2.627,
+    "generation_s": 14.153,
+    "total_s": 16.851,
+    "tokens_per_s": 8.69,
+    "prompt_tokens_per_s": 54.5
+   }
+  },
+  {
+   "question_id": "q080",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover how clouds form. It discusses concepts like cryptographic hash functions, inflation, machine learning history, Newton’s laws of motion, demand schedules, and working memory. \n\nGenerally, clouds form when warm, moist air rises and cools. As the air rises, it expands and cools, and eventually, the water vapor in the air condenses into tiny water droplets or ice crystals, which become visible as clouds.",
+   "error": "",
+   "target": "The material doesn't seem to cover how clouds form: the sources here are about Cryptographic hash function, Inflation, Machine learning, Newton's laws of motion, Supply and demand and Working memory. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 41.3,
+   "stats": {
+    "prompt_tokens": 1492,
+    "output_tokens": 89,
+    "load_s": 0.002,
+    "prompt_s": 29.331,
+    "ttft_s": 29.333,
+    "generation_s": 11.689,
+    "total_s": 41.048,
+    "tokens_per_s": 7.61,
+    "prompt_tokens_per_s": 50.9
+   }
+  },
+  {
+   "question_id": "q135",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover the “one in ten rule.” It discusses the Ricardian model of trade and the concept of comparative advantage, focusing on productivity differences between countries. \n\nGenerally, the “one in ten rule” refers to a strategy in investing, particularly in the stock market, where investors aim to buy one share for every ten shares sold. This is a way to maintain a consistent position size and avoid being overly exposed to market fluctuations. \n\nDo you want me to elaborate on the Ricardian model or perhaps explain the “one in ten rule” in more detail, outside of the provided material?",
+   "error": "",
+   "target": "The material doesn't cover the one in ten rule. The passages I found are about Binary search, Comparative advantage, Electric current, Natural selection and Supply and demand, so I can't answer this from your study material. Try asking with words the lecture uses, or about one of its key concepts.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 45.0,
+   "stats": {
+    "prompt_tokens": 1430,
+    "output_tokens": 127,
+    "load_s": 0.002,
+    "prompt_s": 27.788,
+    "ttft_s": 27.79,
+    "generation_s": 16.834,
+    "total_s": 44.705,
+    "tokens_per_s": 7.54,
+    "prompt_tokens_per_s": 51.5
+   }
+  },
+  {
+   "question_id": "q102",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S5], the highest annual inflation rate observed is 833,997% as of October 2018, occurring in Venezuela. \n\nDo you want me to elaborate on what hyperinflation is, or perhaps discuss how it differs from regular inflation?",
+   "error": "",
+   "target": "Venezuela's, at an annual rate of 833,997% as of October 2018 [S2]. The Weimar Republic of Germany is another notable example [S2].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.373
+   },
+   "seconds": 41.2,
+   "stats": {
+    "prompt_tokens": 1508,
+    "output_tokens": 60,
+    "load_s": 0.002,
+    "prompt_s": 32.022,
+    "ttft_s": 32.025,
+    "generation_s": 8.759,
+    "total_s": 40.89,
+    "tokens_per_s": 6.85,
+    "prompt_tokens_per_s": 47.1
+   }
+  },
+  {
+   "question_id": "q143",
+   "task": "chat",
+   "covered": true,
+   "reply": "The Domain Name System (DNS) acts like a phone book for the Internet. It translates human-friendly computer hostnames – like www.example.com – into the numerical IP addresses needed to locate and identify computer services and devices on the network [S5]. \n\nFor example, www.example.com translates to the IP address 93.184.216.34 (IPv4) and 2606:2800:220:1:248:1893:25c8:1946 (IPv6) [S5]. \n\nDo you want to know more about how this translation happens?",
+   "error": "",
+   "target": "It is a hierarchical, distributed naming system for the Internet that translates easy-to-remember domain names into the numerical IP addresses computers need [S3]. It has been essential to the Internet since 1985 [S3].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.294
+   },
+   "seconds": 63.9,
+   "stats": {
+    "prompt_tokens": 1727,
+    "output_tokens": 145,
+    "load_s": 0.001,
+    "prompt_s": 39.231,
+    "ttft_s": 39.232,
+    "generation_s": 24.278,
+    "total_s": 63.603,
+    "tokens_per_s": 5.97,
+    "prompt_tokens_per_s": 44.0
+   }
+  },
+  {
+   "question_id": "q175",
+   "task": "chat",
+   "covered": true,
+   "reply": "No, binary search is faster than linear search except for small arrays [p. 1]. Does that make sense?",
+   "error": "",
+   "target": "No. It beats linear search except on small arrays, but structures such as hash tables can be searched more efficiently [S4]. Binary search can solve a wider range of problems, though, such as finding the next-smallest or next-largest element even when the target is absent [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": false,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.281
+   },
+   "seconds": 36.3,
+   "stats": {
+    "prompt_tokens": 1532,
+    "output_tokens": 25,
+    "load_s": 0.002,
+    "prompt_s": 32.701,
+    "ttft_s": 32.703,
+    "generation_s": 3.215,
+    "total_s": 36.004,
+    "tokens_per_s": 7.78,
+    "prompt_tokens_per_s": 46.8
+   }
+  },
+  {
+   "question_id": "q099",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S4], “The task of keeping the rate of inflation low and stable is usually given to central banks that control monetary policy, normally through the setting of interest rates and by carrying out open market operations.” \n\nDo you want me to explain a bit more about how central banks do this?",
+   "error": "",
+   "target": "Usually central banks, which control monetary policy, mainly by setting interest rates and through open market operations [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.435
+   },
+   "seconds": 44.7,
+   "stats": {
+    "prompt_tokens": 1659,
+    "output_tokens": 63,
+    "load_s": 0.002,
+    "prompt_s": 36.114,
+    "ttft_s": 36.116,
+    "generation_s": 8.255,
+    "total_s": 44.457,
+    "tokens_per_s": 7.63,
+    "prompt_tokens_per_s": 45.9
+   }
+  },
+  {
+   "question_id": "q104",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover the original meaning of “inflation”. \n\nGenerally, the term “inflation” originally referred to the swelling or expansion of a body part, like a limb or an organ. It comes from the Latin word “inflatus,” meaning “swollen.” \n\nDo you want me to explain how the meaning shifted to economics?",
+   "error": "",
+   "target": "The material does not cover the original meaning of inflation: nothing in the sources is about it. They cover Cellular respiration, Mitosis, Overfitting and Public-key cryptography instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 30.4,
+   "stats": {
+    "prompt_tokens": 1028,
+    "output_tokens": 72,
+    "load_s": 0.002,
+    "prompt_s": 20.959,
+    "ttft_s": 20.96,
+    "generation_s": 9.058,
+    "total_s": 30.105,
+    "tokens_per_s": 7.95,
+    "prompt_tokens_per_s": 49.0
+   }
+  },
+  {
+   "question_id": "q104",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S5], “inflation” originally referred to the devaluation of the currency, specifically the depreciation of banknotes that occurred when the quantity of redeemable banknotes outstripped the quantity of metal available for their redemption. It was a direct reference to the currency depreciation, not a rise in the price of goods. \n\nDo you want me to elaborate on how this happened, or perhaps explain the economists who observed this phenomenon?",
+   "error": "",
+   "target": "It referred to the devaluation of the currency, not to a rise in the price of goods [S5]. The term appeared when the quantity of redeemable banknotes outstripped the metal available to redeem them, after private banknotes proliferated during the American Civil War [S5].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.559
+   },
+   "seconds": 43.3,
+   "stats": {
+    "prompt_tokens": 1640,
+    "output_tokens": 86,
+    "load_s": 0.002,
+    "prompt_s": 31.891,
+    "ttft_s": 31.893,
+    "generation_s": 11.057,
+    "total_s": 43.056,
+    "tokens_per_s": 7.78,
+    "prompt_tokens_per_s": 51.4
+   }
+  },
+  {
+   "question_id": "q179",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S5], the memory management unit (MMU) “automatically translates virtual addresses to physical addresses.” \n\nDo you want me to elaborate on how this translation works, or perhaps explain one of the benefits of virtual memory that relies on the MMU?",
+   "error": "",
+   "target": "It is address-translation hardware in the CPU that automatically translates virtual addresses into physical addresses [S5].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.321
+   },
+   "seconds": 39.9,
+   "stats": {
+    "prompt_tokens": 1644,
+    "output_tokens": 55,
+    "load_s": 0.003,
+    "prompt_s": 32.45,
+    "ttft_s": 32.453,
+    "generation_s": 7.024,
+    "total_s": 39.569,
+    "tokens_per_s": 7.83,
+    "prompt_tokens_per_s": 50.7
+   }
+  },
+  {
+   "question_id": "q085",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover how long groundwater can stay underground. \n\nGenerally, groundwater can remain underground for incredibly long periods – potentially thousands, even millions, of years. It’s influenced by factors like recharge rates (how quickly water enters the aquifer), geological formations, and the rate of water extraction. \n\nDo you want me to elaborate on the factors that affect how long groundwater stays underground?",
+   "error": "",
+   "target": "The material doesn't seem to cover how long groundwater stays: the sources here are about DNA replication, Electric current, Machine learning and Public-key cryptography. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 27.9,
+   "stats": {
+    "prompt_tokens": 905,
+    "output_tokens": 82,
+    "load_s": 0.002,
+    "prompt_s": 17.672,
+    "ttft_s": 17.675,
+    "generation_s": 9.817,
+    "total_s": 27.597,
+    "tokens_per_s": 8.35,
+    "prompt_tokens_per_s": 51.2
+   }
+  },
+  {
+   "question_id": "q099",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S4], “The task of keeping the rate of inflation low and stable is usually given to central banks that control monetary policy, normally through the setting of interest rates and by carrying out open market operations.” \n\nDo you want me to elaborate on how central banks do this?",
+   "error": "",
+   "target": "Usually central banks, which control monetary policy, mainly by setting interest rates and through open market operations [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.455
+   },
+   "seconds": 40.4,
+   "stats": {
+    "prompt_tokens": 1699,
+    "output_tokens": 60,
+    "load_s": 0.002,
+    "prompt_s": 32.326,
+    "ttft_s": 32.327,
+    "generation_s": 7.696,
+    "total_s": 40.117,
+    "tokens_per_s": 7.8,
+    "prompt_tokens_per_s": 52.6
+   }
+  },
+  {
+   "question_id": "q179",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S4], the memory management unit (MMU) automatically translates virtual addresses to physical addresses. It’s a hardware component within the CPU that manages this process. \n\nDo you want me to elaborate on any specific aspect of how the MMU works, such as paging or segmentation?",
+   "error": "",
+   "target": "It is address-translation hardware in the CPU that automatically translates virtual addresses into physical addresses [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.355
+   },
+   "seconds": 38.0,
+   "stats": {
+    "prompt_tokens": 1535,
+    "output_tokens": 62,
+    "load_s": 0.002,
+    "prompt_s": 29.705,
+    "ttft_s": 29.708,
+    "generation_s": 7.934,
+    "total_s": 37.754,
+    "tokens_per_s": 7.81,
+    "prompt_tokens_per_s": 51.7
+   }
+  },
+  {
+   "question_id": "q082",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Correctly identifies the ocean's role in water storage and evaporation.\"],\n\"gaps\": [\"Doesn't explicitly state the percentage figures for precipitation and evaporation.\"],\n\"feedback\": \"You’ve accurately captured the core importance of the ocean, but including the key percentages would strengthen your answer.  It’s great that you highlighted the ocean’s role in evaporation – could you try to incorporate those numbers too?\",\n\"model_answer\": \"It holds 97% of water, receives 78% of precipitation and provides 86% of evaporation.\"\n}",
+   "error": "",
+   "target": "{\"score\": 70, \"strengths\": [\"most water\", \"most evaporation\"], \"gaps\": [\"the figures\"], \"feedback\": \"Right idea. The material's figures are 97% of water and 86% of evaporation.\", \"model_answer\": \"It holds 97% of water, receives 78% of precipitation and provides 86% of evaporation.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 15.0,
+    "verdict": true
+   },
+   "seconds": 18.3,
+   "stats": {
+    "prompt_tokens": 151,
+    "output_tokens": 136,
+    "load_s": 0.002,
+    "prompt_s": 2.912,
+    "ttft_s": 2.914,
+    "generation_s": 15.012,
+    "total_s": 18.024,
+    "tokens_per_s": 9.06,
+    "prompt_tokens_per_s": 51.9
+   }
+  },
+  {
+   "question_id": "q015",
+   "task": "chat",
+   "covered": true,
+   "reply": "Cellular respiration is the process of oxidizing biological fuels using an inorganic electron acceptor, such as oxygen, to drive production of adenosine triphosphate (ATP), which stores chemical energy in a biologically accessible form [S2]. It’s a set of metabolic reactions that transfer chemical energy from nutrients to ATP, with the flow of electrons to an electron acceptor, and then release waste products. If the electron acceptor is oxygen, it’s called aerobic cellular respiration [S2]. \n\nDo you want me to explain a specific part of cellular respiration in more detail, like the different stages?",
+   "error": "",
+   "target": "It is the process of oxidising biological fuels using an inorganic electron acceptor such as oxygen, to produce ATP, which stores energy in a form the cell can use [S2]. With oxygen as the acceptor it is called aerobic respiration [S2].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.5
+   },
+   "seconds": 47.0,
+   "stats": {
+    "prompt_tokens": 1624,
+    "output_tokens": 117,
+    "load_s": 0.002,
+    "prompt_s": 31.564,
+    "ttft_s": 31.566,
+    "generation_s": 15.092,
+    "total_s": 46.693,
+    "tokens_per_s": 7.75,
+    "prompt_tokens_per_s": 51.5
+   }
+  },
+  {
+   "question_id": "q051",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S4], “The modern understanding of Newton’s first law is that no inertial observer is privileged over any other.” \n\nEssentially, it means that there’s no way to say which observer – someone standing still or someone moving – is “really” moving or “really” standing still. Both observers are equally valid, and neither is inherently correct. \n\nDo you want me to give you an example to illustrate this further?",
+   "error": "",
+   "target": "That no inertial observer is privileged over any other [S4]. One observer's rest is another's uniform straight-line motion, and no experiment can show which one is really moving, so there is no absolute standard of rest [S4]. A passenger on a smoothly moving train is an inertial observer just as much as someone standing on the ground.",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.429
+   },
+   "seconds": 43.8,
+   "stats": {
+    "prompt_tokens": 1619,
+    "output_tokens": 92,
+    "load_s": 0.002,
+    "prompt_s": 31.551,
+    "ttft_s": 31.553,
+    "generation_s": 11.793,
+    "total_s": 43.462,
+    "tokens_per_s": 7.8,
+    "prompt_tokens_per_s": 51.3
+   }
+  },
+  {
+   "question_id": "q093",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover this question. It explains that a demand curve shows the relationship between price and quantity demanded, but doesn’t explain *why* price is on the vertical axis. \n\nGenerally, the vertical axis represents the variable that is being affected by the other variable on the curve (in this case, quantity demanded). Price is the thing that buyers pay, so it’s naturally plotted on the vertical axis.",
+   "error": "",
+   "target": "The material does not cover axes of the demand curve: nothing in the sources is about it. They cover Binary search, Cryptographic hash function, Machine learning, Overfitting, Plate tectonics and Virtual memory instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 42.2,
+   "stats": {
+    "prompt_tokens": 1558,
+    "output_tokens": 88,
+    "load_s": 0.002,
+    "prompt_s": 30.414,
+    "ttft_s": 30.416,
+    "generation_s": 11.359,
+    "total_s": 41.893,
+    "tokens_per_s": 7.75,
+    "prompt_tokens_per_s": 51.2
+   }
+  },
+  {
+   "question_id": "q140",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [ \"Correctly identifies the core requirement of avoiding partial key dependencies.\", \"Accurately reflects the essence of 2NF.\" ],\n\"gaps\": [ \"Could benefit from explicitly mentioning the role of primary keys.\", \"Doesn't highlight the removal of redundant data.\" ],\n\"feedback\": \"Excellent! You've grasped the fundamental principle of 2NF.  It would be strengthened by mentioning that this ensures the primary key uniquely identifies each row and eliminates data redundancy.\", \"model_answer\"\n    : \"Every non-key attribute depends on the whole candidate key, not part of it.\"\n}",
+   "error": "",
+   "target": "{\"score\": 95, \"strengths\": [\"no partial dependency\"], \"gaps\": [], \"feedback\": \"Correct: 2NF removes partial dependencies on a composite key.\", \"model_answer\": \"Every non-key attribute depends on the whole candidate key, not part of it.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 10.0,
+    "verdict": true
+   },
+   "seconds": 19.0,
+   "stats": {
+    "prompt_tokens": 139,
+    "output_tokens": 142,
+    "load_s": 0.002,
+    "prompt_s": 2.618,
+    "ttft_s": 2.62,
+    "generation_s": 15.997,
+    "total_s": 18.724,
+    "tokens_per_s": 8.88,
+    "prompt_tokens_per_s": 53.1
+   }
+  },
+  {
+   "question_id": "q086",
+   "task": "chat",
+   "covered": true,
+   "reply": "Approximately 505,000 km3 (121,000 cu mi) of water falls as precipitation each year [S1]. Most of this occurs over the oceans [S1]. Do you want to know how much of that falls on land?",
+   "error": "",
+   "target": "About 505,000 km3 of water a year, 398,000 km3 of it over the oceans [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.44
+   },
+   "seconds": 42.5,
+   "stats": {
+    "prompt_tokens": 1778,
+    "output_tokens": 58,
+    "load_s": 0.002,
+    "prompt_s": 34.496,
+    "ttft_s": 34.498,
+    "generation_s": 7.633,
+    "total_s": 42.166,
+    "tokens_per_s": 7.6,
+    "prompt_tokens_per_s": 51.5
+   }
+  },
+  {
+   "question_id": "q175",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover whether binary search is always the fastest way to search. [S2] states that gradient descent is rarely used for solving linear equations, and that the conjugate gradient method is a popular alternative, often faster. \n\nGenerally, binary search is most efficient when the data is sorted. However, other search algorithms might be faster in specific situations.",
+   "error": "",
+   "target": "The material does not cover binary search versus hash tables: nothing in the sources is about it. They cover Comparative advantage, Gradient descent, Inflation and Scientific method instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 38.3,
+   "stats": {
+    "prompt_tokens": 1471,
+    "output_tokens": 75,
+    "load_s": 0.003,
+    "prompt_s": 28.26,
+    "ttft_s": 28.263,
+    "generation_s": 9.555,
+    "total_s": 37.984,
+    "tokens_per_s": 7.85,
+    "prompt_tokens_per_s": 52.1
+   }
+  },
+  {
+   "question_id": "q174",
+   "task": "chat",
+   "covered": true,
+   "reply": "Binary search finds a value by repeatedly dividing the search interval in half [S1]. It compares the target value to the middle element of the sorted array. If they are not equal, the half in which the target cannot lie is eliminated, and the search continues on the remaining half, always taking the middle element to compare to the target value. This process repeats until the target value is found or the remaining half is empty. Do you want me to explain the steps in more detail, perhaps with an example?",
+   "error": "",
+   "target": "It compares the target with the middle element of a sorted array; if they differ, it discards the half where the target can't be and repeats on the other half [S1]. If the remaining half becomes empty, the target isn't there [S1]. Why do you think the array has to be sorted first?",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.462
+   },
+   "seconds": 42.2,
+   "stats": {
+    "prompt_tokens": 1487,
+    "output_tokens": 103,
+    "load_s": 0.002,
+    "prompt_s": 28.623,
+    "ttft_s": 28.625,
+    "generation_s": 13.149,
+    "total_s": 41.88,
+    "tokens_per_s": 7.83,
+    "prompt_tokens_per_s": 52.0
+   }
+  },
+  {
+   "question_id": "q140",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 60,\n\"strengths\": [ \"Identifies the importance of a primary key,\" ],\n\"gaps\": [ \"Misses the core requirement of dependency on the *entire* key, not just parts.\", \"Doesn’t address the concept of eliminating redundant data.\"],\n\"feedback\": \"The student correctly identifies the need for a primary key, which is a foundational element of normalization. However, the statement doesn’t capture the crucial aspect that all non-key attributes must depend on the entire primary key, not just a portion of it.\",\n\"model_answer\": \"Every non-key attribute depends on the whole candidate key, not part of it.\"\n}",
+   "error": "",
+   "target": "{\"score\": 20, \"strengths\": [\"keys are involved\"], \"gaps\": [\"2NF is about full dependency on the whole key\"], \"feedback\": \"2NF goes further: every non-key attribute must depend on the whole candidate key.\", \"model_answer\": \"Every non-key attribute depends on the whole candidate key, not part of it.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 40.0,
+    "verdict": false
+   },
+   "seconds": 19.8,
+   "stats": {
+    "prompt_tokens": 135,
+    "output_tokens": 148,
+    "load_s": 0.002,
+    "prompt_s": 2.533,
+    "ttft_s": 2.535,
+    "generation_s": 16.907,
+    "total_s": 19.537,
+    "tokens_per_s": 8.75,
+    "prompt_tokens_per_s": 53.3
+   }
+  },
+  {
+   "question_id": "q100",
+   "task": "chat",
+   "covered": false,
+   "reply": "According to [S6], “Disinflation is a decrease in the rate of inflation, while deflation is a decrease in the general price level.” \n\nEssentially, disinflation is a *slowing down* of rising prices, whereas deflation is a *falling* of prices. \n\nDo you want me to elaborate on the potential effects of each of these conditions?",
+   "error": "",
+   "target": "The material does not cover stagflation and disinflation: nothing in the sources is about it. They cover Cognitive load, Gradient descent, Opportunity cost, Photosynthesis, Scientific method and Working memory instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": false
+   },
+   "seconds": 42.3,
+   "stats": {
+    "prompt_tokens": 1690,
+    "output_tokens": 75,
+    "load_s": 0.002,
+    "prompt_s": 32.111,
+    "ttft_s": 32.112,
+    "generation_s": 9.837,
+    "total_s": 41.984,
+    "tokens_per_s": 7.62,
+    "prompt_tokens_per_s": 52.6
+   }
+  },
+  {
+   "question_id": "q175",
+   "task": "chat",
+   "covered": true,
+   "reply": "No, binary search is faster than linear search except for small arrays [S5]. However, binary search requires the array to be sorted first, and specialized data structures like hash tables can be searched more efficiently than binary search [S5].",
+   "error": "",
+   "target": "No. It beats linear search except on small arrays, but structures such as hash tables can be searched more efficiently [S5]. Binary search can solve a wider range of problems, though, such as finding the next-smallest or next-largest element even when the target is absent [S5].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.434
+   },
+   "seconds": 35.9,
+   "stats": {
+    "prompt_tokens": 1550,
+    "output_tokens": 49,
+    "load_s": 0.002,
+    "prompt_s": 29.397,
+    "ttft_s": 29.398,
+    "generation_s": 6.133,
+    "total_s": 35.633,
+    "tokens_per_s": 7.99,
+    "prompt_tokens_per_s": 52.7
+   }
+  },
+  {
+   "question_id": "q084",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover what happens to rain that soaks into the ground. It primarily discusses plate tectonics, Ricardian models of trade, opportunity cost, and supply and demand. \n\nGenerally, rainwater that soaks into the ground undergoes several processes. It can percolate downwards through the soil, replenishing groundwater aquifers. Some of it is absorbed by plant roots, and some is lost to evaporation. \n\nDo you want me to elaborate on any of these processes, or perhaps explain a specific aspect like groundwater recharge?",
+   "error": "",
+   "target": "The material does not cover infiltration and groundwater: nothing in the sources is about it. They cover Big O notation, Comparative advantage, Opportunity cost, Plate tectonics and Supply and demand instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 44.2,
+   "stats": {
+    "prompt_tokens": 1569,
+    "output_tokens": 109,
+    "load_s": 0.002,
+    "prompt_s": 29.929,
+    "ttft_s": 29.931,
+    "generation_s": 13.876,
+    "total_s": 43.91,
+    "tokens_per_s": 7.86,
+    "prompt_tokens_per_s": 52.4
+   }
+  },
+  {
+   "question_id": "q093",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S6], “In keeping with modern convention, a demand curve would instead be drawn with price on the x-axis and demand on the y-axis, because price is the independent variable and demand is the variable that is dependent upon price.” This suggests that the historical convention of drawing the demand curve with price on the vertical axis is outdated. \n\nDo you want me to elaborate on why price is typically represented on the vertical axis?",
+   "error": "",
+   "target": "Only by historical convention [S6]. Modern convention would put price on the horizontal axis, because price is the independent variable and demand depends on it [S6].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.356
+   },
+   "seconds": 45.5,
+   "stats": {
+    "prompt_tokens": 1752,
+    "output_tokens": 92,
+    "load_s": 0.002,
+    "prompt_s": 33.082,
+    "ttft_s": 33.084,
+    "generation_s": 12.026,
+    "total_s": 45.217,
+    "tokens_per_s": 7.65,
+    "prompt_tokens_per_s": 53.0
+   }
+  },
+  {
+   "question_id": "q081",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover what fog is. It primarily discusses cognitive load theory, natural selection, supply and demand, and demand schedules. \n\nGenerally, fog is a cloud or stratus cloud that reduces visibility horizontally. [Going beyond the material] \n\nDo you want me to try and explain fog in more detail, perhaps relating it to weather patterns?",
+   "error": "",
+   "target": "The material doesn't cover fog. The passages I found are about Cognitive load, Natural selection and Supply and demand, so I can't answer this from your study material. Try asking with words the lecture uses, or about one of its key concepts.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 31.2,
+   "stats": {
+    "prompt_tokens": 1170,
+    "output_tokens": 74,
+    "load_s": 0.002,
+    "prompt_s": 21.823,
+    "ttft_s": 21.825,
+    "generation_s": 8.949,
+    "total_s": 30.877,
+    "tokens_per_s": 8.27,
+    "prompt_tokens_per_s": 53.6
+   }
+  },
+  {
+   "question_id": "q097",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S2], changes in inflation are widely attributed to several factors. These include increases in the money supply, fluctuations in real demand for goods and services, changes in available supplies (like during energy crises), decreases in interest rates set by the central bank, or changes in inflation expectations. \n\nDo you want me to elaborate on any of these causes, perhaps focusing on one in particular?",
+   "error": "",
+   "target": "The material lists several causes: increases in the money supply, demand shocks such as changes in fiscal or monetary policy, supply shocks such as energy crises, big cuts in central bank interest rates, and changes in inflation expectations, which can become self-fulfilling [S2].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.444
+   },
+   "seconds": 41.5,
+   "stats": {
+    "prompt_tokens": 1639,
+    "output_tokens": 81,
+    "load_s": 0.002,
+    "prompt_s": 30.842,
+    "ttft_s": 30.844,
+    "generation_s": 10.241,
+    "total_s": 41.187,
+    "tokens_per_s": 7.91,
+    "prompt_tokens_per_s": 53.1
+   }
+  },
+  {
+   "question_id": "q102",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t contain information about hyperinflation. It discusses binary search, the Domain Name System, gradient descent, and Transmission Control Protocol. \n\nGenerally, the highest recorded hyperinflation occurred in Zimbabwe in 2008, where prices increased by over 80 billion percent annually. \n\nDo you want me to try and find information about hyperinflation from another source?",
+   "error": "",
+   "target": "The material does not cover hyperinflation: nothing in the sources is about it. They cover Binary search, Domain Name System, Gradient descent and Transmission Control Protocol instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 33.1,
+   "stats": {
+    "prompt_tokens": 1243,
+    "output_tokens": 79,
+    "load_s": 0.005,
+    "prompt_s": 22.978,
+    "ttft_s": 22.983,
+    "generation_s": 9.679,
+    "total_s": 32.796,
+    "tokens_per_s": 8.16,
+    "prompt_tokens_per_s": 54.1
+   }
+  },
+  {
+   "question_id": "q007",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 30,\n\"strengths\": [\"Identifies a key function – absorption of sunlight\"],\n\"gaps\": [\"Incorrectly describes the primary purpose of the cycle\", \"Fails to mention carbon fixation or the production of sugars\"],\n\"feedback\": \"The Calvin cycle is much more than just absorbing sunlight; it’s a process that uses that energy to build sugars.  You need to include the key steps of carbon fixation and the inputs required for the cycle.\",\n\"model_answer\": \"The light-independent reactions that build sugars by fixing carbon dioxide onto RuBP, using ATP and NADPH from the light-dependent reactions.\"\n}",
+   "error": "",
+   "target": "{\"score\": 5, \"strengths\": [], \"gaps\": [\"light absorption is the light-dependent stage\", \"no mention of carbon dioxide or sugars\"], \"feedback\": \"Light is absorbed in the light-dependent reactions. The Calvin cycle uses their ATP and NADPH to turn carbon dioxide into sugar.\", \"model_answer\": \"The light-independent reactions that build sugars by fixing carbon dioxide onto RuBP, using ATP and NADPH from the light-dependent reactions.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 25.0,
+    "verdict": true
+   },
+   "seconds": 18.6,
+   "stats": {
+    "prompt_tokens": 149,
+    "output_tokens": 140,
+    "load_s": 0.002,
+    "prompt_s": 2.69,
+    "ttft_s": 2.692,
+    "generation_s": 15.477,
+    "total_s": 18.274,
+    "tokens_per_s": 9.05,
+    "prompt_tokens_per_s": 55.4
+   }
+  },
+  {
+   "question_id": "q079",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover the concept of latent heat of vaporization. It primarily discusses DNA replication, the Domain Name System, machine learning history, and the Transmission Control Protocol. \n\nGenerally, the latent heat of vaporization is the amount of heat energy absorbed or released during a change of state (specifically, from liquid to gas) without a change in temperature. For example, when water boils, it absorbs a large amount of heat – this is the latent heat of vaporization – to change from liquid to gas, even though the water’s temperature remains at 100°C until all of it has turned to steam. \n\nDo you want me to explain it in more detail, perhaps with an example?",
+   "error": "",
+   "target": "The material doesn't seem to cover latent heat: the sources here are about Bloom's taxonomy, DNA replication, Domain Name System, Machine learning and Transmission Control Protocol. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 45.4,
+   "stats": {
+    "prompt_tokens": 1413,
+    "output_tokens": 145,
+    "load_s": 0.002,
+    "prompt_s": 26.24,
+    "ttft_s": 26.243,
+    "generation_s": 18.818,
+    "total_s": 45.102,
+    "tokens_per_s": 7.71,
+    "prompt_tokens_per_s": 53.8
+   }
+  },
+  {
+   "question_id": "q015",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 30,\n\"strengths\": [\"Identifies a key component - breathing\"],\n\"gaps\": [\"Doesn't accurately describe the chemical process\", \"Lacks detail about ATP production\"],\n\"feedback\": \"While breathing is related, cellular respiration is a much more complex biochemical pathway.  It’s important to understand the oxidation of fuels and the role of an electron acceptor in generating energy.\",\n\"model_answer\": \"The oxidation of biological fuels with an inorganic electron acceptor such as oxygen to produce ATP.\"\n}",
+   "error": "",
+   "target": "{\"score\": 10, \"strengths\": [], \"gaps\": [\"respiration here is a cellular chemical process\"], \"feedback\": \"Cellular respiration isn't breathing: it's the chemical process in cells that oxidises fuels to make ATP.\", \"model_answer\": \"The oxidation of biological fuels with an inorganic electron acceptor such as oxygen to produce ATP.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 20.0,
+    "verdict": true
+   },
+   "seconds": 15.5,
+   "stats": {
+    "prompt_tokens": 130,
+    "output_tokens": 116,
+    "load_s": 0.002,
+    "prompt_s": 2.439,
+    "ttft_s": 2.441,
+    "generation_s": 12.687,
+    "total_s": 15.196,
+    "tokens_per_s": 9.14,
+    "prompt_tokens_per_s": 53.3
+   }
+  },
+  {
+   "question_id": "q015",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover the definition of cellular respiration. [S1] discusses cognitive load theory and the history of research into working memory, while [S2] explains natural selection and [S3] describes photosynthesis. [S4] details the water cycle. \n\nGenerally, cellular respiration is a process that occurs in living organisms to convert biochemical energy in food molecules into adenosine triphosphate (ATP), which is a usable form of energy for the cell.",
+   "error": "",
+   "target": "The material does not cover what cellular respiration is: nothing in the sources is about it. They cover Bloom's taxonomy, Cognitive load, Natural selection, Photosynthesis and Water cycle instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 35.4,
+   "stats": {
+    "prompt_tokens": 1278,
+    "output_tokens": 93,
+    "load_s": 0.002,
+    "prompt_s": 23.613,
+    "ttft_s": 23.615,
+    "generation_s": 11.53,
+    "total_s": 35.184,
+    "tokens_per_s": 8.07,
+    "prompt_tokens_per_s": 54.1
+   }
+  },
+  {
+   "question_id": "q051",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S6], Newton’s first law means that no inertial observer is privileged over any other. An inertial observer is someone who is not accelerating. For example, a person standing on the ground watching a train go past is an inertial observer. If the observer on the ground sees the train moving smoothly in a straight line at a constant speed, then a passenger sitting on the train will also be an inertial observer – the train passenger feels no motion. Essentially, it means there’s no way to say which observer is “really” moving or standing still. \n\nDo you understand what an “inertial observer” is?",
+   "error": "",
+   "target": "That no inertial observer is privileged over any other [S6]. One observer's rest is another's uniform straight-line motion, and no experiment can show which one is really moving, so there is no absolute standard of rest [S6]. A passenger on a smoothly moving train is an inertial observer just as much as someone standing on the ground.",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.491
+   },
+   "seconds": 46.2,
+   "stats": {
+    "prompt_tokens": 1552,
+    "output_tokens": 129,
+    "load_s": 0.002,
+    "prompt_s": 29.393,
+    "ttft_s": 29.395,
+    "generation_s": 16.407,
+    "total_s": 45.891,
+    "tokens_per_s": 7.86,
+    "prompt_tokens_per_s": 52.8
+   }
+  },
+  {
+   "question_id": "q134",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover Burnham and Anderson’s recommendations for avoiding overfitting. It focuses on the Ricardian model of international trade, electric current, and plate tectonics.",
+   "error": "",
+   "target": "The material doesn't seem to cover the principle of parsimony: the sources here are about Comparative advantage, Electric current and Plate tectonics. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 21.8,
+   "stats": {
+    "prompt_tokens": 937,
+    "output_tokens": 37,
+    "load_s": 0.002,
+    "prompt_s": 17.093,
+    "ttft_s": 17.095,
+    "generation_s": 4.317,
+    "total_s": 21.504,
+    "tokens_per_s": 8.57,
+    "prompt_tokens_per_s": 54.8
+   }
+  },
+  {
+   "question_id": "q101",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S5], stagflation is “a combination of inflation, slow economic growth and high unemployment.” \n\nDo you want me to elaborate on any part of that definition, perhaps explaining what causes stagflation?",
+   "error": "",
+   "target": "A combination of inflation, slow economic growth and high unemployment [S5].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.488
+   },
+   "seconds": 35.1,
+   "stats": {
+    "prompt_tokens": 1478,
+    "output_tokens": 47,
+    "load_s": 0.003,
+    "prompt_s": 28.585,
+    "ttft_s": 28.588,
+    "generation_s": 6.173,
+    "total_s": 34.826,
+    "tokens_per_s": 7.61,
+    "prompt_tokens_per_s": 51.7
+   }
+  },
+  {
+   "question_id": "q102",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S4], the highest hyperinflation in the world is 833,997% as of October 2018, which occurred in Venezuela. \n\nDo you want me to elaborate on what hyperinflation is, or perhaps discuss how it happened in Venezuela?",
+   "error": "",
+   "target": "Venezuela's, at an annual rate of 833,997% as of October 2018 [S4]. The Weimar Republic of Germany is another notable example [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.305
+   },
+   "seconds": 42.1,
+   "stats": {
+    "prompt_tokens": 1652,
+    "output_tokens": 61,
+    "load_s": 0.002,
+    "prompt_s": 33.822,
+    "ttft_s": 33.823,
+    "generation_s": 7.909,
+    "total_s": 41.826,
+    "tokens_per_s": 7.71,
+    "prompt_tokens_per_s": 48.8
+   }
+  },
+  {
+   "question_id": "q103",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover how the Romans caused inflation. It discusses the history of the scientific method and the discovery of photosynthesis. \n\nGenerally, inflation in the Roman Empire was caused by excessive spending by emperors, particularly during times of war. This led to a decrease in the value of Roman currency.",
+   "error": "",
+   "target": "The material doesn't seem to cover debasement: the sources here are about Binary search, Bloom's taxonomy, Photosynthesis and Scientific method. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 30.8,
+   "stats": {
+    "prompt_tokens": 1178,
+    "output_tokens": 62,
+    "load_s": 0.002,
+    "prompt_s": 22.612,
+    "ttft_s": 22.613,
+    "generation_s": 7.803,
+    "total_s": 30.514,
+    "tokens_per_s": 7.95,
+    "prompt_tokens_per_s": 52.1
+   }
+  },
+  {
+   "question_id": "q098",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [ \"Identifies key reasons for low inflation preference\", \"Accurately captures the link to labour markets and liquidity traps\"],\n\"gaps\": [ \"Doesn't explicitly mention high-inflation costs\"],\n\"feedback\": \"Excellent! You’ve correctly identified the core reasons for economists’ preference for low inflation.  Perhaps you could briefly mention the potential negative consequences of high inflation, such as distorted investment decisions.\", \"model_answer\"\n  : \"It helps labour markets adjust, reduces liquidity-trap risk and recessions, and avoids high-inflation costs.\"\n}",
+   "error": "",
+   "target": "{\"score\": 90, \"strengths\": [\"labour market adjustment\", \"liquidity trap\"], \"gaps\": [], \"feedback\": \"Very good: you have both main reasons.\", \"model_answer\": \"It helps labour markets adjust, reduces liquidity-trap risk and recessions, and avoids high-inflation costs.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 5.0,
+    "verdict": true
+   },
+   "seconds": 18.7,
+   "stats": {
+    "prompt_tokens": 151,
+    "output_tokens": 134,
+    "load_s": 0.002,
+    "prompt_s": 2.836,
+    "ttft_s": 2.838,
+    "generation_s": 15.546,
+    "total_s": 18.464,
+    "tokens_per_s": 8.62,
+    "prompt_tokens_per_s": 53.3
+   }
+  },
+  {
+   "question_id": "q143",
+   "task": "chat",
+   "covered": true,
+   "reply": "The Domain Name System (DNS) acts like a phone book for the Internet. It translates human-friendly computer hostnames, like `www.example.com`, into numerical IP addresses, such as `93.184.216.34` (IPv4) and `2606:2800:220:1:248:1893:25c8:1946` (IPv6) [S3, S3]. \n\nDo you want to know more about how it does this, or perhaps about a specific aspect of its function?",
+   "error": "",
+   "target": "It is a hierarchical, distributed naming system for the Internet that translates easy-to-remember domain names into the numerical IP addresses computers need [S1]. It has been essential to the Internet since 1985 [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.303
+   },
+   "seconds": 50.3,
+   "stats": {
+    "prompt_tokens": 1671,
+    "output_tokens": 132,
+    "load_s": 0.002,
+    "prompt_s": 32.744,
+    "ttft_s": 32.745,
+    "generation_s": 17.189,
+    "total_s": 49.969,
+    "tokens_per_s": 7.68,
+    "prompt_tokens_per_s": 51.0
+   }
+  },
+  {
+   "question_id": "q007",
+   "task": "chat",
+   "covered": true,
+   "reply": "The Calvin cycle is a sequence of chemical reactions that synthesizes sugars from carbon dioxide. It’s a key part of photosynthesis. [S4]\n\nIt needs:\n\n*   Light energy to initiate the process.\n*   ATP and NADPH, which are produced during the light-dependent reactions.\n*   Carbon dioxide from the atmosphere.\n\nDoes that make sense? Would you like me to elaborate on any of these components?",
+   "error": "",
+   "target": "It is the sequence of light-independent reactions in which sugars are made [S4]. Atmospheric carbon dioxide is added to existing compounds such as ribulose bisphosphate, and the ATP and NADPH from the light-dependent reactions are used to reduce them into carbohydrates like glucose [S4]. Why do you think it can't run without the light-dependent reactions?",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.458
+   },
+   "seconds": 39.8,
+   "stats": {
+    "prompt_tokens": 1456,
+    "output_tokens": 89,
+    "load_s": 0.002,
+    "prompt_s": 28.219,
+    "ttft_s": 28.22,
+    "generation_s": 11.232,
+    "total_s": 39.554,
+    "tokens_per_s": 7.92,
+    "prompt_tokens_per_s": 51.6
+   }
+  },
+  {
+   "question_id": "q080",
+   "task": "chat",
+   "covered": true,
+   "reply": "Clouds form because water molecules have a smaller molecular mass than the major gas components of the atmosphere (oxygen, O2; and nitrogen, N2); this smaller molecular mass leads to water having a lower density which drives the water molecules higher up in the atmosphere due to buoyancy. However, as altitude increases, air pressure decreases which causes a drop in temperature. The lower temperature forces the water vapor to go through another phase change, this time it forces it to condense into liquid water droplets which are supported by an updraft; if there is enough of these water droplets over a large area, it is considered a cloud [p. 4].",
+   "error": "",
+   "target": "Water vapour rises because water molecules are lighter than the main gases in air, so it is less dense [S4]. Higher up, lower pressure means lower temperature, so the vapour condenses into droplets held up by updrafts, and enough of them over a wide area form a cloud [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": false,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.385
+   },
+   "seconds": 49.2,
+   "stats": {
+    "prompt_tokens": 1620,
+    "output_tokens": 129,
+    "load_s": 0.002,
+    "prompt_s": 32.006,
+    "ttft_s": 32.008,
+    "generation_s": 16.804,
+    "total_s": 48.922,
+    "tokens_per_s": 7.68,
+    "prompt_tokens_per_s": 50.6
+   }
+  },
+  {
+   "question_id": "q083",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover advection in the water cycle. \n\nGenerally, advection refers to the horizontal movement of fluids, like water, by wind or currents. It’s how water gets transported over long distances within the water cycle. \n\nDo you want me to explain how wind influences water movement, perhaps?",
+   "error": "",
+   "target": "The material doesn't seem to cover advection: the sources here are about Comparative advantage, Natural selection and Spaced repetition. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 26.5,
+   "stats": {
+    "prompt_tokens": 914,
+    "output_tokens": 67,
+    "load_s": 0.002,
+    "prompt_s": 18.127,
+    "ttft_s": 18.128,
+    "generation_s": 7.989,
+    "total_s": 26.281,
+    "tokens_per_s": 8.39,
+    "prompt_tokens_per_s": 50.4
+   }
+  },
+  {
+   "question_id": "q006",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S1], the light-dependent reactions begin when light energy is absorbed by reaction centers, proteins containing photosynthetic pigments. In plants, these pigments – chlorophylls – are found inside chloroplasts. During these reactions, energy is used to strip electrons from substances like water, producing oxygen gas. The hydrogen released is then used to create two important molecules: reduced nicotinamide adenine dinucleotide phosphate (NADPH) and ATP. \n\nDo you want me to elaborate on any specific part of this process, such as the role of chlorophyll or the production of NADPH and ATP?",
+   "error": "",
+   "target": "Light is absorbed by reaction centres containing pigments, which in plants are chlorophylls in the chloroplasts [S1]. Some of that energy strips electrons from water, producing oxygen gas, and the hydrogen freed is used to make NADPH and ATP [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.472
+   },
+   "seconds": 50.4,
+   "stats": {
+    "prompt_tokens": 1782,
+    "output_tokens": 118,
+    "load_s": 0.002,
+    "prompt_s": 34.377,
+    "ttft_s": 34.379,
+    "generation_s": 15.621,
+    "total_s": 50.071,
+    "tokens_per_s": 7.55,
+    "prompt_tokens_per_s": 51.8
+   }
+  },
+  {
+   "question_id": "q200",
+   "task": "chat",
+   "covered": true,
+   "reply": "Richard W. Morshead criticized the original Bloom’s taxonomy, noting that it was not a properly constructed taxonomy as it lacked a systematic rationale of construction [S6]. Later revisions acknowledged this critique and restructured the taxonomy on more systematic lines [S6]. \n\nDo you want me to elaborate on the specific criticisms Morshead raised, or perhaps discuss how the taxonomy has been modified since then?",
+   "error": "",
+   "target": "Morshead argued the original wasn't a properly constructed taxonomy, lacking a systematic rationale, which the 2001 revision acknowledged [S6]. Others accept the six categories but question whether they really form a sequential hierarchy, and warn against dismissing the lower levels as less important [S6].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.305
+   },
+   "seconds": 43.5,
+   "stats": {
+    "prompt_tokens": 1670,
+    "output_tokens": 80,
+    "load_s": 0.002,
+    "prompt_s": 32.762,
+    "ttft_s": 32.764,
+    "generation_s": 10.323,
+    "total_s": 43.238,
+    "tokens_per_s": 7.75,
+    "prompt_tokens_per_s": 51.0
+   }
+  },
+  {
+   "question_id": "q086",
+   "task": "chat",
+   "covered": true,
+   "reply": "Approximately 505,000 km3 (121,000 cu mi) of water falls as precipitation each year [p. 6].",
+   "error": "",
+   "target": "About 505,000 km3 of water a year, 398,000 km3 of it over the oceans [S2].",
+   "score": {
+    "kind": "covered",
+    "cited": false,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.424
+   },
+   "seconds": 40.7,
+   "stats": {
+    "prompt_tokens": 1804,
+    "output_tokens": 36,
+    "load_s": 0.002,
+    "prompt_s": 35.673,
+    "ttft_s": 35.675,
+    "generation_s": 4.633,
+    "total_s": 40.465,
+    "tokens_per_s": 7.77,
+    "prompt_tokens_per_s": 50.6
+   }
+  },
+  {
+   "question_id": "q101",
+   "task": "chat",
+   "covered": true,
+   "reply": "Stagflation is a combination of two economic conditions: inflation and slow economic growth [S5]. \n\nEssentially, it’s when prices are rising (inflation) but the economy isn’t growing strongly (slow economic growth) – and sometimes unemployment is also high [S5]. \n\nDo you want me to elaborate on any specific aspect of stagflation, such as what causes it?",
+   "error": "",
+   "target": "A combination of inflation, slow economic growth and high unemployment [S5].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.312
+   },
+   "seconds": 42.3,
+   "stats": {
+    "prompt_tokens": 1604,
+    "output_tokens": 83,
+    "load_s": 0.003,
+    "prompt_s": 31.25,
+    "ttft_s": 31.253,
+    "generation_s": 10.644,
+    "total_s": 42.05,
+    "tokens_per_s": 7.8,
+    "prompt_tokens_per_s": 51.3
+   }
+  },
+  {
+   "question_id": "q174",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 30,\n\"strengths\": [\"Identifies the core action of examining elements.\"],\n\"gaps\": [\"Fails to capture the iterative and halving nature of binary search.\", \"Doesn't mention the sorted array requirement.\"],\n\"feedback\": \"The student’s description doesn’t reflect the efficiency of binary search. It’s crucial to understand that binary search repeatedly divides the search space in half, not checking every element individually. Remember, binary search relies on a sorted array to function correctly.\",\n\"model_answer\": \"Compare with the middle of a sorted array, discard the impossible half, repeat until found or empty.\"\n}",
+   "error": "",
+   "target": "{\"score\": 0, \"strengths\": [], \"gaps\": [\"that is linear search\"], \"feedback\": \"That's linear search. Binary search halves the sorted array at each step.\", \"model_answer\": \"Compare with the middle of a sorted array, discard the impossible half, repeat until found or empty.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 30.0,
+    "verdict": true
+   },
+   "seconds": 19.4,
+   "stats": {
+    "prompt_tokens": 139,
+    "output_tokens": 141,
+    "load_s": 0.002,
+    "prompt_s": 3.324,
+    "ttft_s": 3.326,
+    "generation_s": 15.69,
+    "total_s": 19.16,
+    "tokens_per_s": 8.99,
+    "prompt_tokens_per_s": 41.8
+   }
+  },
+  {
+   "question_id": "q103",
+   "task": "chat",
+   "covered": true,
+   "reply": "The Romans caused inflation primarily through a practice called “debasing” the currency [S2]. They would melt down existing silver coins and mix them with less valuable metals like copper or lead, then reissue them at the same nominal value. This increased the money supply without increasing the amount of silver, effectively lowering the value of each coin. As the value of the coins decreased, consumers needed more coins to buy the same goods and services, leading to price increases – a classic example of inflation. \n\nDo you want me to elaborate on a specific aspect of this, like how seigniorage played a role?",
+   "error": "",
+   "target": "Through debasement: they melted silver coins, mixed in cheaper metals like copper or lead, and reissued them at the same face value [S2]. That let them issue more coins, but each coin was worth less, so prices rose [S2]. The denarius went from more than 90% silver under Nero in AD 54 to hardly any by the 270s [S2].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.318
+   },
+   "seconds": 49.4,
+   "stats": {
+    "prompt_tokens": 1694,
+    "output_tokens": 124,
+    "load_s": 0.002,
+    "prompt_s": 32.92,
+    "ttft_s": 32.923,
+    "generation_s": 16.202,
+    "total_s": 49.163,
+    "tokens_per_s": 7.65,
+    "prompt_tokens_per_s": 51.5
+   }
+  },
+  {
+   "question_id": "q100",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S3], disinflation is “a decrease in the rate of inflation,” while deflation is “a decrease in the general price level of goods and services.” \n\nEssentially, disinflation is a *slowing down* of rising prices, whereas deflation is a *falling* of prices. \n\nDo you want me to give you an example to illustrate the difference?",
+   "error": "",
+   "target": "Deflation is a fall in the general price level, while disinflation is a fall in the rate of inflation, meaning prices still rise, just more slowly [S3].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.45
+   },
+   "seconds": 41.6,
+   "stats": {
+    "prompt_tokens": 1573,
+    "output_tokens": 78,
+    "load_s": 0.002,
+    "prompt_s": 31.089,
+    "ttft_s": 31.091,
+    "generation_s": 10.036,
+    "total_s": 41.295,
+    "tokens_per_s": 7.77,
+    "prompt_tokens_per_s": 50.6
+   }
+  },
+  {
+   "question_id": "q083",
+   "task": "chat",
+   "covered": true,
+   "reply": "Advection is the movement of water through the atmosphere [S4]. Without it, water that evaporated over the oceans couldn’t precipitate over land. Atmospheric rivers are an example of advection. Do you want me to elaborate on what atmospheric rivers are?",
+   "error": "",
+   "target": "It is the movement of water through the atmosphere [S4]. Without it, water evaporated over the oceans could not fall as precipitation over land; atmospheric rivers are an example [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.647
+   },
+   "seconds": 41.3,
+   "stats": {
+    "prompt_tokens": 1742,
+    "output_tokens": 52,
+    "load_s": 0.003,
+    "prompt_s": 34.146,
+    "ttft_s": 34.149,
+    "generation_s": 6.71,
+    "total_s": 41.02,
+    "tokens_per_s": 7.75,
+    "prompt_tokens_per_s": 51.0
+   }
+  },
+  {
+   "question_id": "q177",
+   "task": "chat",
+   "covered": true,
+   "reply": "Yes, binary search can outperform other comparison-based search algorithms on average and in the worst case. [S1] Binary search minimizes the number of iterations by dividing the search space in half with each comparison. Other comparison-based algorithms may work faster in some cases, but their average performance is worse because they don't reduce the search space as effectively. \n\nDo you want me to explain why binary search’s performance is so good, or perhaps give an example of a comparison-based search that doesn’t perform as well?",
+   "error": "",
+   "target": "Not on average or worst-case iterations: no search that works only by comparing elements can do better [S1]. Its comparison tree has the fewest levels possible, because halving the array keeps both subarrays as equal in size as possible [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.279
+   },
+   "seconds": 45.5,
+   "stats": {
+    "prompt_tokens": 1437,
+    "output_tokens": 110,
+    "load_s": 0.003,
+    "prompt_s": 30.84,
+    "ttft_s": 30.843,
+    "generation_s": 14.212,
+    "total_s": 45.205,
+    "tokens_per_s": 7.74,
+    "prompt_tokens_per_s": 46.6
+   }
+  },
+  {
+   "question_id": "q185",
+   "task": "chat",
+   "covered": true,
+   "reply": "The central idea of cognitive load theory is that instructional design should be guided by an understanding of how the human brain processes information, specifically working memory. [S6] It posits that learning is most effective when the demands placed on working memory are appropriately matched to its limited capacity and duration. Essentially, we need to minimize extraneous cognitive load (the unnecessary mental effort caused by poorly designed instruction) and maximize germane cognitive load (the effort dedicated to understanding and processing essential information). \n\nDo you want me to elaborate on a specific aspect of this theory, such as the different types of cognitive load?",
+   "error": "",
+   "target": "That instructional design improves when it takes the role and limits of working memory into account [S6]. Working memory is very limited in capacity and duration, and those limits can get in the way of learning [S6].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.307
+   },
+   "seconds": 46.7,
+   "stats": {
+    "prompt_tokens": 1571,
+    "output_tokens": 120,
+    "load_s": 0.002,
+    "prompt_s": 30.927,
+    "ttft_s": 30.929,
+    "generation_s": 15.261,
+    "total_s": 46.306,
+    "tokens_per_s": 7.86,
+    "prompt_tokens_per_s": 50.8
+   }
+  },
+  {
+   "question_id": "q085",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S3], groundwater tends to move slowly and is replenished slowly, so it can remain in aquifers for thousands of years. \n\nDo you want me to elaborate on how aquifers form or how groundwater is replenished?",
+   "error": "",
+   "target": "Groundwater moves and is replenished slowly, so it can stay in aquifers for thousands of years [S3].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.538
+   },
+   "seconds": 38.4,
+   "stats": {
+    "prompt_tokens": 1641,
+    "output_tokens": 46,
+    "load_s": 0.002,
+    "prompt_s": 32.128,
+    "ttft_s": 32.131,
+    "generation_s": 5.802,
+    "total_s": 38.089,
+    "tokens_per_s": 7.93,
+    "prompt_tokens_per_s": 51.1
+   }
+  },
+  {
+   "question_id": "q084",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S6], “Most water falls as rain back into the ocean or onto land, where the water flows over the ground as surface runoff. A portion of this runoff enters rivers, with streamflow moving water towards the oceans. Runoff and water emerging from the ground (groundwater) may be stored as freshwater in lakes.” It also states, “Some water infiltrates deep into the ground and replenishes aquifers, which can store freshwater for long periods of time. Some infiltration stays close to the land surface and can seep back into surface-water bodies (and the ocean) as groundwater discharge or be taken up by plants and transferred back to the atmosphere as water vapor by transpiration.” \n\nDo you want me to elaborate on any of these processes?",
+   "error": "",
+   "target": "Much runoff soaks in as infiltration [S6]. Some goes deep and refills aquifers that store fresh water for a long time, while some stays near the surface and seeps back into water bodies or is taken up by plants and transpired [S6].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.352
+   },
+   "seconds": 48.8,
+   "stats": {
+    "prompt_tokens": 1501,
+    "output_tokens": 154,
+    "load_s": 0.002,
+    "prompt_s": 28.595,
+    "ttft_s": 28.597,
+    "generation_s": 19.782,
+    "total_s": 48.516,
+    "tokens_per_s": 7.78,
+    "prompt_tokens_per_s": 52.5
+   }
+  },
+  {
+   "question_id": "q185",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Identifies the core issue of working memory limitations\"],\n\"gaps\": [\"Doesn't explicitly mention the concept of cognitive load\"],\n\"feedback\": \"Excellent! You correctly pinpointed the fundamental problem – working memory's limitations. To fully capture the theory, consider adding the idea of 'cognitive load' as the overall mental effort involved.\",\n\"model_answer\": \"Design instruction around working memory's limited capacity and duration.\"\n}",
+   "error": "",
+   "target": "{\"score\": 95, \"strengths\": [\"limited working memory\", \"design implication\"], \"gaps\": [], \"feedback\": \"That's the core tenet exactly.\", \"model_answer\": \"Design instruction around working memory's limited capacity and duration.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 10.0,
+    "verdict": true
+   },
+   "seconds": 14.8,
+   "stats": {
+    "prompt_tokens": 143,
+    "output_tokens": 108,
+    "load_s": 0.002,
+    "prompt_s": 2.676,
+    "ttft_s": 2.678,
+    "generation_s": 11.746,
+    "total_s": 14.517,
+    "tokens_per_s": 9.19,
+    "prompt_tokens_per_s": 53.4
+   }
+  },
+  {
+   "question_id": "q078",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover the processes that move water around the water cycle. \n\nGenerally, water moves around the water cycle through processes like evaporation, condensation, precipitation, and runoff. Would you like me to explain any of these in more detail?",
+   "error": "",
+   "target": "The material does not cover processes in the water cycle: nothing in the sources is about it. They cover Bloom's taxonomy, Comparative advantage and Natural selection instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 21.7,
+   "stats": {
+    "prompt_tokens": 799,
+    "output_tokens": 52,
+    "load_s": 0.002,
+    "prompt_s": 15.388,
+    "ttft_s": 15.39,
+    "generation_s": 6.052,
+    "total_s": 21.463,
+    "tokens_per_s": 8.59,
+    "prompt_tokens_per_s": 51.9
+   }
+  },
+  {
+   "question_id": "q176",
+   "task": "chat",
+   "covered": true,
+   "reply": "Yes, binary search can do more than exact matches. It can be extended to perform approximate matches, rank elements, find predecessors and successors, and even compute the number of elements within a range [S1]. \n\nFor example, binary search can be used to compute, for a given value, its rank (the number of smaller elements), predecessor (next-smallest element), successor (next-largest element), and nearest neighbor. Would you like me to elaborate on any of these applications?",
+   "error": "",
+   "target": "Yes. Because it works on sorted arrays, it can compute a value's rank, its predecessor and successor, and its nearest neighbour [S1]. Range queries can be answered with two rank queries [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.34
+   },
+   "seconds": 46.1,
+   "stats": {
+    "prompt_tokens": 1736,
+    "output_tokens": 100,
+    "load_s": 0.002,
+    "prompt_s": 32.776,
+    "ttft_s": 32.778,
+    "generation_s": 12.908,
+    "total_s": 45.769,
+    "tokens_per_s": 7.75,
+    "prompt_tokens_per_s": 53.0
+   }
+  },
+  {
+   "question_id": "q006",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Identifies key components like chlorophyll and water splitting\"],\n\"gaps\": [\"Doesn't explicitly mention the role of reaction centres\"],\n\"feedback\": \"Excellent! You correctly identified the core processes of light absorption and water splitting. To improve, consider adding the concept of reaction centres where the light energy is initially captured.\",\n\"model_answer\": \"Pigments in reaction centres absorb light; the energy splits water, releasing oxygen, and the freed hydrogen is used to make NADPH and ATP.\"\n}",
+   "error": "",
+   "target": "{\"score\": 90, \"strengths\": [\"light absorbed by chlorophyll\", \"water split, oxygen made\", \"ATP and NADPH\"], \"gaps\": [\"reaction centres not named\"], \"feedback\": \"Very good. You could add that the absorption happens in reaction centres, proteins that hold the pigments.\", \"model_answer\": \"Pigments in reaction centres absorb light; the energy splits water, releasing oxygen, and the freed hydrogen is used to make NADPH and ATP.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 5.0,
+    "verdict": true
+   },
+   "seconds": 16.3,
+   "stats": {
+    "prompt_tokens": 159,
+    "output_tokens": 119,
+    "load_s": 0.002,
+    "prompt_s": 2.947,
+    "ttft_s": 2.949,
+    "generation_s": 13.035,
+    "total_s": 16.079,
+    "tokens_per_s": 9.13,
+    "prompt_tokens_per_s": 53.9
+   }
+  },
+  {
+   "question_id": "q083",
+   "task": "chat",
+   "covered": true,
+   "reply": "Advection is the movement of water through the atmosphere [S2]. Without advection, water that evaporated over the oceans could not precipitate over land. Atmospheric rivers, which move large volumes of water vapor over long distances, are an example of advection [S2].",
+   "error": "",
+   "target": "It is the movement of water through the atmosphere [S2]. Without it, water evaporated over the oceans could not fall as precipitation over land; atmospheric rivers are an example [S2].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.687
+   },
+   "seconds": 37.9,
+   "stats": {
+    "prompt_tokens": 1635,
+    "output_tokens": 55,
+    "load_s": 0.002,
+    "prompt_s": 30.685,
+    "ttft_s": 30.687,
+    "generation_s": 6.938,
+    "total_s": 37.656,
+    "tokens_per_s": 7.93,
+    "prompt_tokens_per_s": 53.3
+   }
+  },
+  {
+   "question_id": "q006",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 30,\n\"strengths\": [\"Identifies the ultimate product of photosynthesis\"],\n\"gaps\": [\"Incorrectly states the process and its key products\"],\n\"feedback\": \"The student’s answer focuses on the final product of photosynthesis, but misses the crucial steps of light absorption and energy conversion within the light-dependent reactions. Remember, the light-dependent reactions generate ATP and NADPH, not directly produce sugar.\",\n\"model_answer\": \"Pigments in reaction centres absorb light; the energy splits water, releasing oxygen, and the freed hydrogen is used to make NADPH and ATP.\"\n}",
+   "error": "",
+   "target": "{\"score\": 10, \"strengths\": [], \"gaps\": [\"describes the Calvin cycle, not the light-dependent reactions\"], \"feedback\": \"That's the next stage, the Calvin cycle. The light-dependent reactions split water and make ATP and NADPH.\", \"model_answer\": \"Pigments in reaction centres absorb light; the energy splits water, releasing oxygen, and the freed hydrogen is used to make NADPH and ATP.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 20.0,
+    "verdict": true
+   },
+   "seconds": 18.0,
+   "stats": {
+    "prompt_tokens": 147,
+    "output_tokens": 131,
+    "load_s": 0.002,
+    "prompt_s": 2.689,
+    "ttft_s": 2.691,
+    "generation_s": 14.911,
+    "total_s": 17.734,
+    "tokens_per_s": 8.79,
+    "prompt_tokens_per_s": 54.7
+   }
+  },
+  {
+   "question_id": "q098",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover this question. It focuses on topics like the citric acid cycle, DNA replication, spaced repetition, and the water cycle. \n\nGenerally, economists prefer low inflation rather than zero for several reasons, but this isn’t explained in the provided sources. It’s a complex topic, but here’s a brief overview:\n\n*   **Reduced Uncertainty:** Low inflation provides more certainty for businesses and consumers, allowing for better long-term planning.\n*   **Preserves Purchasing Power:** Even a small amount of inflation erodes the purchasing power of money over time.\n\nDo you want me to provide a general explanation of why economists prefer low inflation, going beyond the material?",
+   "error": "",
+   "target": "The material does not cover why economists prefer low inflation: nothing in the sources is about it. They cover Binary search, Cellular respiration, DNA replication, Laws of thermodynamics, Spaced repetition and Water cycle instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 49.3,
+   "stats": {
+    "prompt_tokens": 1634,
+    "output_tokens": 144,
+    "load_s": 0.003,
+    "prompt_s": 30.477,
+    "ttft_s": 30.48,
+    "generation_s": 18.525,
+    "total_s": 49.032,
+    "tokens_per_s": 7.77,
+    "prompt_tokens_per_s": 53.6
+   }
+  },
+  {
+   "question_id": "q078",
+   "task": "chat",
+   "covered": true,
+   "reply": "Atmospheric circulation moves water vapor around the globe, and evaporation, transpiration, and sublimation move water into the atmosphere [p. 6]. Do you want me to explain any of those processes in more detail?",
+   "error": "",
+   "target": "Evaporation, transpiration, condensation, precipitation, sublimation, infiltration, surface runoff and subsurface flow [S3]. Along the way water changes between liquid, ice and vapour [S3].",
+   "score": {
+    "kind": "covered",
+    "cited": false,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.259
+   },
+   "seconds": 38.7,
+   "stats": {
+    "prompt_tokens": 1733,
+    "output_tokens": 43,
+    "load_s": 0.002,
+    "prompt_s": 32.934,
+    "ttft_s": 32.936,
+    "generation_s": 5.416,
+    "total_s": 38.459,
+    "tokens_per_s": 7.94,
+    "prompt_tokens_per_s": 52.6
+   }
+  },
+  {
+   "question_id": "q174",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Accurately describes the core steps\"],\n\"gaps\": [\"Missing the crucial detail of 'sorted array'\"],\n\"feedback\": \"Excellent! You've captured the essence of the iterative process. However, remember that binary search *requires* the input array to be sorted for it to function correctly.\",\n\"model_answer\": \"Compare with the middle of a sorted array, discard the impossible half, repeat until found or empty.\"\n}",
+   "error": "",
+   "target": "{\"score\": 100, \"strengths\": [\"middle comparison\", \"halving\", \"requires sorted array\"], \"gaps\": [], \"feedback\": \"Complete and correct.\", \"model_answer\": \"Compare with the middle of a sorted array, discard the impossible half, repeat until found or empty.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 15.0,
+    "verdict": true
+   },
+   "seconds": 15.3,
+   "stats": {
+    "prompt_tokens": 155,
+    "output_tokens": 109,
+    "load_s": 0.002,
+    "prompt_s": 2.877,
+    "ttft_s": 2.878,
+    "generation_s": 12.044,
+    "total_s": 15.014,
+    "tokens_per_s": 9.05,
+    "prompt_tokens_per_s": 53.9
+   }
+  },
+  {
+   "question_id": "q078",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 60,\n\"strengths\": [\"Identifies key processes – evaporation, condensation, and precipitation.\"],\n\"gaps\": [\"Missing several important processes like transpiration, runoff, and infiltration.\"],\n\"feedback\": \"You’ve correctly identified three core processes, but the water cycle involves many more movements of water. Expanding your answer to include processes like runoff and infiltration would demonstrate a stronger understanding.\",\n\"model_answer\": \"Evaporation, transpiration, condensation, precipitation, sublimation, infiltration, runoff and subsurface flow.\"\n}",
+   "error": "",
+   "target": "{\"score\": 50, \"strengths\": [\"three main processes\"], \"gaps\": [\"transpiration, sublimation, infiltration, runoff, subsurface flow\"], \"feedback\": \"Those are the best known. The material lists several more, such as transpiration, infiltration and runoff.\", \"model_answer\": \"Evaporation, transpiration, condensation, precipitation, sublimation, infiltration, runoff and subsurface flow.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 10.0,
+    "verdict": false
+   },
+   "seconds": 15.4,
+   "stats": {
+    "prompt_tokens": 137,
+    "output_tokens": 115,
+    "load_s": 0.002,
+    "prompt_s": 2.475,
+    "ttft_s": 2.477,
+    "generation_s": 12.618,
+    "total_s": 15.127,
+    "tokens_per_s": 9.11,
+    "prompt_tokens_per_s": 55.4
+   }
+  },
+  {
+   "question_id": "q096",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover the definition of inflation. It primarily discusses the water cycle, comparative advantage, electric current, cellular respiration, and photosynthesis. \n\nGenerally, inflation is a sustained increase in the general price level of goods and services in an economy over a period of time. This means that each unit of currency buys fewer goods and services than it did before. \n\nFor example, if a loaf of bread costs $2 today and costs $2.50 next year, that’s inflation. \n\nDo you want me to elaborate on any specific aspect of inflation, such as what causes it or how it’s measured?",
+   "error": "",
+   "target": "The material doesn't seem to cover what inflation is: the sources here are about Cellular respiration, Comparative advantage, Electric current, Photosynthesis and Water cycle. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 42.7,
+   "stats": {
+    "prompt_tokens": 1354,
+    "output_tokens": 131,
+    "load_s": 0.003,
+    "prompt_s": 25.373,
+    "ttft_s": 25.375,
+    "generation_s": 17.053,
+    "total_s": 42.453,
+    "tokens_per_s": 7.68,
+    "prompt_tokens_per_s": 53.4
+   }
+  },
+  {
+   "question_id": "q185",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover cognitive load theory. \n\nGenerally, cognitive load theory suggests that our working memory has limited capacity. Therefore, learning is most effective when the demands placed on working memory are reduced. [Going beyond the material] – For example, breaking down complex information into smaller chunks can help manage the load on working memory. \n\nDo you want me to try and explain a bit more about how it works, or perhaps a specific aspect of the theory?",
+   "error": "",
+   "target": "The material doesn't cover the main idea of cognitive load theory. The passages I found are about DNA replication, Inflation, Newton's laws of motion, Photosynthesis, Scientific method and Working memory, so I can't answer this from your study material. Try asking with words the lecture uses, or about one of its key concepts.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 38.6,
+   "stats": {
+    "prompt_tokens": 1408,
+    "output_tokens": 96,
+    "load_s": 0.002,
+    "prompt_s": 26.311,
+    "ttft_s": 26.312,
+    "generation_s": 11.956,
+    "total_s": 38.355,
+    "tokens_per_s": 8.03,
+    "prompt_tokens_per_s": 53.5
+   }
+  },
+  {
+   "question_id": "q174",
+   "task": "chat",
+   "covered": true,
+   "reply": "Binary search finds a value by comparing the target value to the middle element of the array [S3]. If they are not equal, the half in which the target cannot lie is eliminated and the search continues on the remaining half, taking the middle element to compare to the target value, and repeating this until the target value is found [S3].",
+   "error": "",
+   "target": "It compares the target with the middle element of a sorted array; if they differ, it discards the half where the target can't be and repeats on the other half [S3]. If the remaining half becomes empty, the target isn't there [S3]. Why do you think the array has to be sorted first?",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.429
+   },
+   "seconds": 40.2,
+   "stats": {
+    "prompt_tokens": 1627,
+    "output_tokens": 71,
+    "load_s": 0.002,
+    "prompt_s": 30.873,
+    "ttft_s": 30.876,
+    "generation_s": 8.971,
+    "total_s": 39.938,
+    "tokens_per_s": 7.91,
+    "prompt_tokens_per_s": 52.7
+   }
+  },
+  {
+   "question_id": "q135",
+   "task": "chat",
+   "covered": true,
+   "reply": "The one in ten rule states that for logistic regression or Cox proportional hazards models, you should have 10 observations per independent variable [S2]. \n\nDo you want me to explain why this rule is used?",
+   "error": "",
+   "target": "A rule of thumb for regression models such as logistic regression: about 10 observations for each independent variable [S2].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.346
+   },
+   "seconds": 37.5,
+   "stats": {
+    "prompt_tokens": 1659,
+    "output_tokens": 45,
+    "load_s": 0.002,
+    "prompt_s": 31.282,
+    "ttft_s": 31.284,
+    "generation_s": 5.845,
+    "total_s": 37.241,
+    "tokens_per_s": 7.7,
+    "prompt_tokens_per_s": 53.0
+   }
+  },
+  {
+   "question_id": "q015",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Correctly identifies ATP production\", \"Accurately describes the use of food\"],\n\"gaps\": [\"Doesn't mention oxidation\", \"Omits the role of an electron acceptor\"],\n\"feedback\": \"Excellent! You correctly identified the key outcome of cellular respiration – ATP production. However, it would be strengthened by explicitly stating the process of oxidation and the involvement of an inorganic molecule like oxygen.\",\n\"model_answer\": \"The oxidation of biological fuels with an inorganic electron acceptor such as oxygen to produce ATP.\"\n}",
+   "error": "",
+   "target": "{\"score\": 75, \"strengths\": [\"breaks down fuel\", \"produces ATP\"], \"gaps\": [\"electron acceptor idea\", \"oxygen is one possible acceptor, not the only one\"], \"feedback\": \"Good start. The key idea is an electron acceptor: oxygen in aerobic respiration, other molecules in anaerobic respiration.\", \"model_answer\": \"The oxidation of biological fuels with an inorganic electron acceptor such as oxygen to produce ATP.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 10.0,
+    "verdict": true
+   },
+   "seconds": 16.8,
+   "stats": {
+    "prompt_tokens": 135,
+    "output_tokens": 124,
+    "load_s": 0.002,
+    "prompt_s": 2.614,
+    "ttft_s": 2.616,
+    "generation_s": 13.834,
+    "total_s": 16.554,
+    "tokens_per_s": 8.96,
+    "prompt_tokens_per_s": 51.6
+   }
+  },
+  {
+   "question_id": "q078",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S1], the processes that move water around the water cycle are: evaporation, transpiration, condensation, precipitation, sublimation, infiltration, surface runoff, and subsurface flow. \n\nDo you want me to elaborate on any of these processes?",
+   "error": "",
+   "target": "Evaporation, transpiration, condensation, precipitation, sublimation, infiltration, surface runoff and subsurface flow [S1]. Along the way water changes between liquid, ice and vapour [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.473
+   },
+   "seconds": 32.7,
+   "stats": {
+    "prompt_tokens": 1296,
+    "output_tokens": 51,
+    "load_s": 0.002,
+    "prompt_s": 26.035,
+    "ttft_s": 26.036,
+    "generation_s": 6.408,
+    "total_s": 32.468,
+    "tokens_per_s": 7.96,
+    "prompt_tokens_per_s": 49.8
+   }
+  },
+  {
+   "question_id": "q100",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S5], disinflation is a decrease in the *rate* of inflation, while deflation is a fall in the *general price level*. \n\nFor example, if inflation was 5% and then decreased to 2%, that’s disinflation. But if the general price of goods and services actually *decreased*, that’s deflation. \n\nDo you want me to elaborate on either of these concepts, or perhaps give another example?",
+   "error": "",
+   "target": "Deflation is a fall in the general price level, while disinflation is a fall in the rate of inflation, meaning prices still rise, just more slowly [S5].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.396
+   },
+   "seconds": 50.0,
+   "stats": {
+    "prompt_tokens": 1872,
+    "output_tokens": 95,
+    "load_s": 0.003,
+    "prompt_s": 36.599,
+    "ttft_s": 36.602,
+    "generation_s": 12.997,
+    "total_s": 49.704,
+    "tokens_per_s": 7.31,
+    "prompt_tokens_per_s": 51.1
+   }
+  },
+  {
+   "question_id": "q081",
+   "task": "chat",
+   "covered": true,
+   "reply": "Fog is condensation of water vapor closer to the ground level [p. 4]. It forms when the air cools to its dew point, causing water vapor to condense into liquid water droplets that are small enough to remain suspended in the air. Do you want me to explain the process in more detail?",
+   "error": "",
+   "target": "Condensation of water vapour close to ground level [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": false,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.197
+   },
+   "seconds": 41.2,
+   "stats": {
+    "prompt_tokens": 1622,
+    "output_tokens": 61,
+    "load_s": 0.002,
+    "prompt_s": 32.828,
+    "ttft_s": 32.83,
+    "generation_s": 7.917,
+    "total_s": 40.867,
+    "tokens_per_s": 7.71,
+    "prompt_tokens_per_s": 49.4
+   }
+  },
+  {
+   "question_id": "q007",
+   "task": "chat",
+   "covered": true,
+   "reply": "The Calvin cycle is a subsequent sequence of light-independent reactions that synthesizes sugars. It uses the ATP and NADPH produced by the light-dependent reactions to incorporate atmospheric carbon dioxide into existing organic compounds, such as ribulose bisphosphate (RuBP) [p. 3]. Do you want me to elaborate on any part of that process?",
+   "error": "",
+   "target": "It is the sequence of light-independent reactions in which sugars are made [S4]. Atmospheric carbon dioxide is added to existing compounds such as ribulose bisphosphate, and the ATP and NADPH from the light-dependent reactions are used to reduce them into carbohydrates like glucose [S4]. Why do you think it can't run without the light-dependent reactions?",
+   "score": {
+    "kind": "covered",
+    "cited": false,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.559
+   },
+   "seconds": 46.4,
+   "stats": {
+    "prompt_tokens": 1850,
+    "output_tokens": 70,
+    "load_s": 0.002,
+    "prompt_s": 36.837,
+    "ttft_s": 36.839,
+    "generation_s": 9.169,
+    "total_s": 46.154,
+    "tokens_per_s": 7.63,
+    "prompt_tokens_per_s": 50.2
+   }
+  },
+  {
+   "question_id": "q200",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S4], Richard W. Morshead criticized the original Bloom’s taxonomy because it lacked a systematic rationale of construction. Furthermore, the 2001 revision acknowledged this criticism and restructured the taxonomy on more systematic lines. The material also notes that some critiques of the taxonomy accept the six categories but question the existence of a sequential, hierarchical link. \n\nDo you want me to elaborate on any specific aspect of these criticisms, such as how educators might mistakenly see the taxonomy as a hierarchy?",
+   "error": "",
+   "target": "Morshead argued the original wasn't a properly constructed taxonomy, lacking a systematic rationale, which the 2001 revision acknowledged [S4]. Others accept the six categories but question whether they really form a sequential hierarchy, and warn against dismissing the lower levels as less important [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.384
+   },
+   "seconds": 44.6,
+   "stats": {
+    "prompt_tokens": 1575,
+    "output_tokens": 103,
+    "load_s": 0.002,
+    "prompt_s": 30.901,
+    "ttft_s": 30.902,
+    "generation_s": 13.271,
+    "total_s": 44.328,
+    "tokens_per_s": 7.76,
+    "prompt_tokens_per_s": 51.0
+   }
+  },
+  {
+   "question_id": "q143",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover what DNS does. It discusses binary search, cognitive load, comparative advantage, the scientific method, and spaced repetition. \n\nGenerally, DNS (Domain Name System) translates human-readable domain names (like google.com) into IP addresses (like 172.217.160.142) that computers use to locate each other on the internet.",
+   "error": "",
+   "target": "The material does not cover what DNS does: nothing in the sources is about it. They cover Binary search, Cognitive load, Comparative advantage, Scientific method and Spaced repetition instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 39.1,
+   "stats": {
+    "prompt_tokens": 1438,
+    "output_tokens": 86,
+    "load_s": 0.002,
+    "prompt_s": 27.537,
+    "ttft_s": 27.539,
+    "generation_s": 11.196,
+    "total_s": 38.815,
+    "tokens_per_s": 7.68,
+    "prompt_tokens_per_s": 52.2
+   }
+  },
+  {
+   "question_id": "q134",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S1], Burnham and Anderson recommend adhering to the “Principle of Parsimony” to avoid overfitting. They also state that overfitted models “are often free of bias in the parameter estimators, but have estimated (and actual) sampling variances that are needlessly large.” \n\nDo you want me to elaborate on what the Principle of Parsimony means, or perhaps explain what’s meant by “needlessly large sampling variances”?",
+   "error": "",
+   "target": "Following the principle of parsimony [S1]. They note that overfitted models often have unbiased estimates but needlessly large sampling variances, and tend to find false effects and include false variables [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.383
+   },
+   "seconds": 40.8,
+   "stats": {
+    "prompt_tokens": 1480,
+    "output_tokens": 89,
+    "load_s": 0.002,
+    "prompt_s": 29.008,
+    "ttft_s": 29.01,
+    "generation_s": 11.409,
+    "total_s": 40.552,
+    "tokens_per_s": 7.8,
+    "prompt_tokens_per_s": 51.0
+   }
+  },
+  {
+   "question_id": "q096",
+   "task": "chat",
+   "covered": true,
+   "reply": "Inflation is an increase in the average price of goods and services in terms of money [S6]. It’s typically measured using a price index, like the consumer price index (CPI). When inflation rises, each unit of currency buys fewer goods and services, reducing the purchasing power of money [S6]. \n\nDo you want me to elaborate on any specific aspect of inflation, such as what causes it?",
+   "error": "",
+   "target": "It is a rise in the average price of goods and services in terms of money, usually measured with a price index such as the consumer price index [S6]. As prices rise, each unit of currency buys less, so inflation is a fall in the purchasing power of money [S6].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.619
+   },
+   "seconds": 41.2,
+   "stats": {
+    "prompt_tokens": 1514,
+    "output_tokens": 84,
+    "load_s": 0.005,
+    "prompt_s": 29.904,
+    "ttft_s": 29.909,
+    "generation_s": 10.798,
+    "total_s": 40.873,
+    "tokens_per_s": 7.78,
+    "prompt_tokens_per_s": 50.6
+   }
+  },
+  {
+   "question_id": "q103",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Accurate core concept\", \"Clear explanation\"],\n\"gaps\": [\"Could benefit from more detail\"],\n\"feedback\": \"Excellent! You correctly identified the key mechanism of debasing coins to increase the money supply.  Consider adding a brief mention of the consequences of this action, like a decline in purchasing power.\",\n\"model_answer\": \"By debasing coins with cheaper metals, increasing the money supply and lowering each coin's value.\"\n}",
+   "error": "",
+   "target": "{\"score\": 95, \"strengths\": [\"debasement\", \"more coins, less value each\"], \"gaps\": [], \"feedback\": \"Excellent. The material calls this debasement.\", \"model_answer\": \"By debasing coins with cheaper metals, increasing the money supply and lowering each coin's value.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 10.0,
+    "verdict": true
+   },
+   "seconds": 16.1,
+   "stats": {
+    "prompt_tokens": 151,
+    "output_tokens": 110,
+    "load_s": 0.002,
+    "prompt_s": 3.641,
+    "ttft_s": 3.643,
+    "generation_s": 12.111,
+    "total_s": 15.878,
+    "tokens_per_s": 9.08,
+    "prompt_tokens_per_s": 41.5
+   }
+  },
+  {
+   "question_id": "q177",
+   "task": "chat",
+   "covered": false,
+   "reply": "According to [S3], “By the 1960s and 1970s numerous influential philosophers of science such as Thomas Kuhn and Paul Feyerabend had questioned the universality of the ‘scientific method’, and largely replaced the notion of science as a homogeneous and universal method with that of it being a heterogeneous and local practice.” This suggests that there isn’t a single “best” method, and comparison-based searches could potentially outperform binary search in certain situations. \n\nHowever, [S1] states that binary search is efficient for sorted data. \n\nDo you want me to elaborate on why a comparison-based search might, in some cases, be better than binary search, or would you like me to explain the conditions under which binary search remains the superior choice?",
+   "error": "",
+   "target": "The material doesn't seem to cover why binary search is optimal: the sources here are about Electric current, Inflation, Natural selection, Scientific method and Transmission Control Protocol. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": false
+   },
+   "seconds": 47.6,
+   "stats": {
+    "prompt_tokens": 1375,
+    "output_tokens": 162,
+    "load_s": 0.002,
+    "prompt_s": 26.635,
+    "ttft_s": 26.636,
+    "generation_s": 20.635,
+    "total_s": 47.297,
+    "tokens_per_s": 7.85,
+    "prompt_tokens_per_s": 51.6
+   }
+  },
+  {
+   "question_id": "q081",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S2], fog is “condensation of the water vapour closer to the ground level”. It explains that this happens because as altitude increases, air pressure decreases which causes a drop in temperature, forcing the water vapor to condense into liquid water droplets. These droplets are supported by an updraft, and if there are enough of them over a large area, it’s considered fog. \n\nDo you want me to elaborate on any specific part of that explanation?",
+   "error": "",
+   "target": "Condensation of water vapour close to ground level [S2].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.165
+   },
+   "seconds": 41.5,
+   "stats": {
+    "prompt_tokens": 1481,
+    "output_tokens": 95,
+    "load_s": 0.002,
+    "prompt_s": 28.836,
+    "ttft_s": 28.839,
+    "generation_s": 12.248,
+    "total_s": 41.227,
+    "tokens_per_s": 7.76,
+    "prompt_tokens_per_s": 51.4
+   }
+  },
+  {
+   "question_id": "q007",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover the Calvin cycle. [S3] discusses the history of Big O notation and Landau symbols, and [S1] and [S2] discuss comparative advantage and plate tectonics, respectively. \n\nGenerally, the Calvin cycle is a series of chemical reactions that occur in plants and algae to convert carbon dioxide and water into glucose (sugar), using energy from sunlight. It needs carbon dioxide, water, and light energy.",
+   "error": "",
+   "target": "The material doesn't cover the Calvin cycle. The passages I found are about Big O notation, Comparative advantage, Newton's laws of motion and Plate tectonics, so I can't answer this from your study material. Try asking with words the lecture uses, or about one of its key concepts.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 34.6,
+   "stats": {
+    "prompt_tokens": 1118,
+    "output_tokens": 92,
+    "load_s": 0.002,
+    "prompt_s": 22.65,
+    "ttft_s": 22.651,
+    "generation_s": 11.476,
+    "total_s": 34.277,
+    "tokens_per_s": 8.02,
+    "prompt_tokens_per_s": 49.4
+   }
+  },
+  {
+   "question_id": "q174",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover how binary search finds a value. \n\nGenerally, binary search works by repeatedly dividing the search interval in half. It starts with the entire sorted list and compares the target value to the middle element. If the target is less than the middle element, the search continues in the left half. If it’s greater, the search continues in the right half. This process repeats until the target is found or the search interval is empty. \n\nDo you want me to explain the steps in more detail?",
+   "error": "",
+   "target": "The material doesn't seem to cover how binary search works: the sources here are about Big O notation, Bloom's taxonomy and Mitosis. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 27.7,
+   "stats": {
+    "prompt_tokens": 820,
+    "output_tokens": 108,
+    "load_s": 0.002,
+    "prompt_s": 14.461,
+    "ttft_s": 14.463,
+    "generation_s": 12.861,
+    "total_s": 27.452,
+    "tokens_per_s": 8.4,
+    "prompt_tokens_per_s": 56.7
+   }
+  },
+  {
+   "question_id": "q082",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover the importance of the ocean to the water cycle. \n\nIt primarily discusses Bloom’s Taxonomy, the history of the Domain Name System, gradient descent, and working memory. \n\nGenerally, the ocean plays a *huge* role in the water cycle. It’s the largest reservoir of water on Earth and drives much of the process through evaporation. This evaporated water then forms clouds and eventually returns to Earth as precipitation.",
+   "error": "",
+   "target": "The material does not cover the ocean in the water cycle: nothing in the sources is about it. They cover Bloom's taxonomy, Domain Name System, Gradient descent and Working memory instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 33.8,
+   "stats": {
+    "prompt_tokens": 1242,
+    "output_tokens": 93,
+    "load_s": 0.002,
+    "prompt_s": 21.919,
+    "ttft_s": 21.921,
+    "generation_s": 11.571,
+    "total_s": 33.554,
+    "tokens_per_s": 8.04,
+    "prompt_tokens_per_s": 56.7
+   }
+  },
+  {
+   "question_id": "q079",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S5], “Heat is absorbed as water transitions from the liquid to the vapor phase through evaporation. This heat is also known as the latent heat of vaporization.” \n\nEssentially, latent heat of vaporization is the energy absorbed when a liquid changes into a gas (like water turning into steam). \n\nDo you want me to explain a bit more about why this happens, or perhaps give an example?",
+   "error": "",
+   "target": "It is the heat absorbed when water changes from liquid to vapour during evaporation [S5]. The reverse happens too: condensing or freezing releases heat [S5].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.333
+   },
+   "seconds": 37.9,
+   "stats": {
+    "prompt_tokens": 1457,
+    "output_tokens": 84,
+    "load_s": 0.002,
+    "prompt_s": 26.792,
+    "ttft_s": 26.794,
+    "generation_s": 10.693,
+    "total_s": 37.598,
+    "tokens_per_s": 7.86,
+    "prompt_tokens_per_s": 54.4
+   }
+  },
+  {
+   "question_id": "q093",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S5], “As a matter of historical convention, a demand curve is drawn with price on the vertical y-axis and demand on the horizontal x-axis.” \n\nThis is because price is the independent variable and demand is the variable that is dependent upon price. \n\nDo you want me to elaborate on why this convention is used, or perhaps explain the difference between the individual and market demand curves?",
+   "error": "",
+   "target": "Only by historical convention [S5]. Modern convention would put price on the horizontal axis, because price is the independent variable and demand depends on it [S5].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.366
+   },
+   "seconds": 39.1,
+   "stats": {
+    "prompt_tokens": 1484,
+    "output_tokens": 86,
+    "load_s": 0.002,
+    "prompt_s": 27.656,
+    "ttft_s": 27.658,
+    "generation_s": 10.98,
+    "total_s": 38.781,
+    "tokens_per_s": 7.83,
+    "prompt_tokens_per_s": 53.7
+   }
+  },
+  {
+   "question_id": "q007",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Correctly identifies the role of CO2 fixation and the use of ATP and NADPH\"],\n\"gaps\": [\"Doesn't explicitly mention the 'cycle' aspect\", \"Could benefit from clarifying it’s a *light-independent* reaction\"],\n\"feedback\": \"Excellent! You accurately described the core process. Remember to emphasize that it’s a cyclical pathway, and that it occurs *after* the light-dependent reactions.\",\n\"model_answer\": \"The light-independent reactions that build sugars by fixing carbon dioxide onto RuBP, using ATP and NADPH from the light-dependent reactions.\"\n}",
+   "error": "",
+   "target": "{\"score\": 100, \"strengths\": [\"light-independent\", \"carbon dioxide fixed\", \"uses ATP and NADPH\"], \"gaps\": [], \"feedback\": \"Excellent and complete.\", \"model_answer\": \"The light-independent reactions that build sugars by fixing carbon dioxide onto RuBP, using ATP and NADPH from the light-dependent reactions.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 15.0,
+    "verdict": true
+   },
+   "seconds": 19.2,
+   "stats": {
+    "prompt_tokens": 161,
+    "output_tokens": 141,
+    "load_s": 0.002,
+    "prompt_s": 3.019,
+    "ttft_s": 3.021,
+    "generation_s": 15.771,
+    "total_s": 18.897,
+    "tokens_per_s": 8.94,
+    "prompt_tokens_per_s": 53.3
+   }
+  },
+  {
+   "question_id": "q015",
+   "task": "chat",
+   "covered": true,
+   "reply": "Cellular respiration is the process of oxidizing biological fuels using an inorganic electron acceptor, such as oxygen, to drive production of adenosine triphosphate (ATP), which stores chemical energy in a biologically accessible form [S1]. It’s a set of metabolic reactions that transfer chemical energy from nutrients to ATP, with the flow of electrons to an electron acceptor, and then release waste products [S1]. If the electron acceptor is oxygen, it’s called aerobic cellular respiration. \n\nDo you want me to explain the different types of cellular respiration (aerobic vs. anaerobic)?",
+   "error": "",
+   "target": "It is the process of oxidising biological fuels using an inorganic electron acceptor such as oxygen, to produce ATP, which stores energy in a form the cell can use [S1]. With oxygen as the acceptor it is called aerobic respiration [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.516
+   },
+   "seconds": 44.6,
+   "stats": {
+    "prompt_tokens": 1506,
+    "output_tokens": 115,
+    "load_s": 0.002,
+    "prompt_s": 29.221,
+    "ttft_s": 29.223,
+    "generation_s": 15.031,
+    "total_s": 44.3,
+    "tokens_per_s": 7.65,
+    "prompt_tokens_per_s": 51.5
+   }
+  },
+  {
+   "question_id": "q097",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover the causes of inflation. \n\n[S4] explains TCP (Transmission Control Protocol) and how it works to ensure reliable data delivery over a network. It describes how TCP uses acknowledgements and re-transmissions to guarantee data accuracy, but it doesn't discuss inflation. \n\nGenerally, inflation is caused by an increase in the money supply or an increase in demand for goods and services. Do you want me to elaborate on these general causes?",
+   "error": "",
+   "target": "The material doesn't seem to cover causes of inflation: the sources here are about Laws of thermodynamics, Newton's laws of motion, Photosynthesis, Spaced repetition and Transmission Control Protocol. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 35.3,
+   "stats": {
+    "prompt_tokens": 1233,
+    "output_tokens": 99,
+    "load_s": 0.002,
+    "prompt_s": 22.839,
+    "ttft_s": 22.84,
+    "generation_s": 12.149,
+    "total_s": 35.071,
+    "tokens_per_s": 8.15,
+    "prompt_tokens_per_s": 54.0
+   }
+  },
+  {
+   "question_id": "q097",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to the provided materials, several factors can cause inflation to change [S2], [S1]. Let's break it down:\n\n*   **Changes in the Money Supply:** Increases in the money supply are widely attributed to inflation [S2].\n*   **Demand Shocks:** Fluctuations in the real demand for goods and services (like changes in fiscal or monetary policy) can also cause inflation [S2].\n*   **Supply Shocks:** Changes in available supplies, such as during energy crises, can lead to inflation [S2].\n*   **Interest Rates:** Significant decreases in interest rates set by the central bank can contribute to inflation [S2].\n*   **Inflation Expectations:** Changes in what people *expect* inflation to be can also be self-fulfilling [S2].\n*   **Currency Depreciation:** In the 19th century, economists linked inflation to the devaluation of currency, specifically due to an over-supply of banknotes [S1].\n\nDo you want me to elaborate on any of these causes, or perhaps explain how these factors are related?",
+   "error": "",
+   "target": "The material lists several causes: increases in the money supply, demand shocks such as changes in fiscal or monetary policy, supply shocks such as energy crises, big cuts in central bank interest rates, and changes in inflation expectations, which can become self-fulfilling [S2].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.38
+   },
+   "seconds": 59.2,
+   "stats": {
+    "prompt_tokens": 1572,
+    "output_tokens": 227,
+    "load_s": 0.002,
+    "prompt_s": 29.634,
+    "ttft_s": 29.635,
+    "generation_s": 29.141,
+    "total_s": 58.882,
+    "tokens_per_s": 7.79,
+    "prompt_tokens_per_s": 53.0
+   }
+  },
+  {
+   "question_id": "q051",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover Newton’s first law or any related concepts. It focuses on plate tectonics, virtual memory, the water cycle, and the opportunity cost of resources. \n\nGenerally, Newton’s first law of motion – often called the law of inertia – states that an object at rest stays at rest and an object in motion stays in motion with the same speed and in the same direction unless acted upon by an unbalanced force. \n\nDo you want me to explain this law in more detail, or perhaps discuss a related concept like momentum?",
+   "error": "",
+   "target": "The material does not cover Newton's first law: nothing in the sources is about it. They cover Inflation, Opportunity cost, Plate tectonics, Virtual memory and Water cycle instead.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 47.8,
+   "stats": {
+    "prompt_tokens": 1690,
+    "output_tokens": 114,
+    "load_s": 0.002,
+    "prompt_s": 32.765,
+    "ttft_s": 32.767,
+    "generation_s": 14.666,
+    "total_s": 47.553,
+    "tokens_per_s": 7.77,
+    "prompt_tokens_per_s": 51.6
+   }
+  },
+  {
+   "question_id": "q103",
+   "task": "chat",
+   "covered": true,
+   "reply": "The Romans caused inflation primarily through debasement of their currency [S6]. Specifically, during the reign of Nero and later under Diocletian, the government reduced the amount of silver in the denarius coin, replacing it with cheaper metals like copper and lead [S6]. This lowered the value of each coin, requiring consumers to give more coins to purchase the same goods and services, leading to a price increase.",
+   "error": "",
+   "target": "Through debasement: they melted silver coins, mixed in cheaper metals like copper or lead, and reissued them at the same face value [S6]. That let them issue more coins, but each coin was worth less, so prices rose [S6]. The denarius went from more than 90% silver under Nero in AD 54 to hardly any by the 270s [S6].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.38
+   },
+   "seconds": 41.4,
+   "stats": {
+    "prompt_tokens": 1615,
+    "output_tokens": 85,
+    "load_s": 0.002,
+    "prompt_s": 30.358,
+    "ttft_s": 30.36,
+    "generation_s": 10.714,
+    "total_s": 41.17,
+    "tokens_per_s": 7.93,
+    "prompt_tokens_per_s": 53.2
+   }
+  },
+  {
+   "question_id": "q100",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Accurate core definitions\"],\n\"gaps\": [\"Doesn't explicitly state the relationship between the two\"],\n\"feedback\": \"Excellent! You've correctly identified the fundamental difference in price movement. It would be helpful to explicitly state that disinflation is a *slowing* of inflation, not a continued rise.\", \"model_answer\" : \"Deflation: prices fall. Disinflation: inflation slows but prices still rise.\"}",
+   "error": "",
+   "target": "{\"score\": 100, \"strengths\": [\"both defined correctly\"], \"gaps\": [], \"feedback\": \"Exactly right.\", \"model_answer\": \"Deflation: prices fall. Disinflation: inflation slows but prices still rise.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 15.0,
+    "verdict": true
+   },
+   "seconds": 14.8,
+   "stats": {
+    "prompt_tokens": 147,
+    "output_tokens": 106,
+    "load_s": 0.002,
+    "prompt_s": 2.711,
+    "ttft_s": 2.713,
+    "generation_s": 11.692,
+    "total_s": 14.495,
+    "tokens_per_s": 9.07,
+    "prompt_tokens_per_s": 54.2
+   }
+  },
+  {
+   "question_id": "q080",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Correctly identifies evaporation, rising, cooling, and condensation\"],\n\"gaps\": [\"Missing mention of updrafts supporting condensation\"],\n\"feedback\": \"Excellent! You’ve captured the core processes of cloud formation. Adding the role of updrafts would fully explain why condensation occurs.\",\n\"model_answer\": \"Vapour rises, cools at altitude and condenses into droplets supported by updrafts.\"\n}",
+   "error": "",
+   "target": "{\"score\": 85, \"strengths\": [\"rises, cools, condenses\"], \"gaps\": [\"why vapour rises (lower density)\"], \"feedback\": \"Good. The material also explains why it rises: water vapour is less dense than air.\", \"model_answer\": \"Vapour rises, cools at altitude and condenses into droplets supported by updrafts.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 0.0,
+    "verdict": true
+   },
+   "seconds": 13.8,
+   "stats": {
+    "prompt_tokens": 139,
+    "output_tokens": 100,
+    "load_s": 0.002,
+    "prompt_s": 2.582,
+    "ttft_s": 2.583,
+    "generation_s": 10.938,
+    "total_s": 13.554,
+    "tokens_per_s": 9.14,
+    "prompt_tokens_per_s": 53.8
+   }
+  },
+  {
+   "question_id": "q098",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S4], most economists favor a low and steady rate of inflation rather than zero. Here’s why:\n\n“Low (as opposed to zero or negative) inflation reduces the likelihood of economic recessions by enabling the labor market to adjust more quickly and reduces the risk that a liquidity trap prevents monetary policy from stabilizing the economy, while also avoiding the costs associated with high inflation.” \n\nEssentially, a zero inflation rate can create problems like a “liquidity trap,” where people hoard money instead of spending or investing, making it difficult for central banks to stimulate the economy. A slightly positive inflation rate is seen as a more stable and manageable target. \n\nDo you want me to elaborate on any specific aspect of this, such as what a liquidity trap is?",
+   "error": "",
+   "target": "Low, steady inflation makes recessions less likely, because the labour market can adjust more quickly, and it reduces the risk of a liquidity trap stopping monetary policy from stabilising the economy [S4]. It also avoids the costs of high inflation [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.357
+   },
+   "seconds": 51.4,
+   "stats": {
+    "prompt_tokens": 1650,
+    "output_tokens": 157,
+    "load_s": 0.002,
+    "prompt_s": 30.928,
+    "ttft_s": 30.93,
+    "generation_s": 20.198,
+    "total_s": 51.16,
+    "tokens_per_s": 7.77,
+    "prompt_tokens_per_s": 53.4
+   }
+  },
+  {
+   "question_id": "q006",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S5], the light-dependent reactions begin when light energy is absorbed by reaction centers, proteins that contain photosynthetic pigments. In plants, these pigments are chlorophylls held inside chloroplasts. During this process, some energy is used to strip electrons from water, producing oxygen gas. The hydrogen released is used to create NADPH and ATP – two molecules that fuel the subsequent steps. \n\nDo you want me to elaborate on any specific part of this process, like what happens to the oxygen or the role of NADPH and ATP?",
+   "error": "",
+   "target": "Light is absorbed by reaction centres containing pigments, which in plants are chlorophylls in the chloroplasts [S5]. Some of that energy strips electrons from water, producing oxygen gas, and the hydrogen freed is used to make NADPH and ATP [S5].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": true,
+    "no_decline": true,
+    "overlap": 0.496
+   },
+   "seconds": 43.1,
+   "stats": {
+    "prompt_tokens": 1541,
+    "output_tokens": 108,
+    "load_s": 0.002,
+    "prompt_s": 28.962,
+    "ttft_s": 28.964,
+    "generation_s": 13.777,
+    "total_s": 42.863,
+    "tokens_per_s": 7.84,
+    "prompt_tokens_per_s": 53.2
+   }
+  },
+  {
+   "question_id": "q085",
+   "task": "chat",
+   "covered": true,
+   "reply": "Groundwater tends to move slowly and is replenished slowly, so it can remain in aquifers for thousands of years [p. 6].",
+   "error": "",
+   "target": "Groundwater moves and is replenished slowly, so it can stay in aquifers for thousands of years [S1].",
+   "score": {
+    "kind": "covered",
+    "cited": false,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.757
+   },
+   "seconds": 37.3,
+   "stats": {
+    "prompt_tokens": 1756,
+    "output_tokens": 28,
+    "load_s": 0.002,
+    "prompt_s": 33.352,
+    "ttft_s": 33.355,
+    "generation_s": 3.509,
+    "total_s": 36.969,
+    "tokens_per_s": 7.98,
+    "prompt_tokens_per_s": 52.7
+   }
+  },
+  {
+   "question_id": "q179",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover what the memory management unit does. \n\nGenerally, a memory management unit (MMU) is a hardware component that manages a computer’s memory. It translates virtual addresses used by programs into physical addresses in RAM, handles memory protection, and manages memory sharing. \n\nDo you want me to explain any of those aspects in more detail?",
+   "error": "",
+   "target": "The material doesn't seem to cover the MMU: the sources here are about Cellular respiration, Supply and demand and Water cycle. If it's in a lesson you haven't added yet, add it and ask again.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 26.6,
+   "stats": {
+    "prompt_tokens": 919,
+    "output_tokens": 76,
+    "load_s": 0.019,
+    "prompt_s": 17.274,
+    "ttft_s": 17.292,
+    "generation_s": 8.915,
+    "total_s": 26.34,
+    "tokens_per_s": 8.52,
+    "prompt_tokens_per_s": 53.2
+   }
+  },
+  {
+   "question_id": "q140",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S2], second normal form requires that every non-candidate-key attribute must depend on the *whole* candidate key, not just part of it. \n\nDo you want me to elaborate on what a candidate key is?",
+   "error": "",
+   "target": "Every attribute that isn't part of the candidate key must depend on the whole candidate key, not just part of it [S5]. In the Book example with key {Title, Format}, Price depends on Format but the others only on Title, so Price is moved to a separate table [S5].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.524
+   },
+   "seconds": 37.1,
+   "stats": {
+    "prompt_tokens": 1552,
+    "output_tokens": 50,
+    "load_s": 0.002,
+    "prompt_s": 30.478,
+    "ttft_s": 30.479,
+    "generation_s": 6.271,
+    "total_s": 36.813,
+    "tokens_per_s": 7.97,
+    "prompt_tokens_per_s": 50.9
+   }
+  },
+  {
+   "question_id": "q082",
+   "task": "chat",
+   "covered": true,
+   "reply": "According to [S2] and [S4], the ocean is incredibly important to the water cycle. It holds 97% of the Earth’s total water, and 78% of global precipitation occurs over it. Furthermore, 86% of global evaporation originates from the ocean. The ocean also plays a key role in transferring heat from the tropics to the poles via ocean circulation. \n\nDo you want me to elaborate on any specific aspect of the ocean’s role, such as advection or evapotranspiration?",
+   "error": "",
+   "target": "Very: it holds 97% of the planet's water, 78% of global precipitation falls over it, and it is the source of 86% of global evaporation [S4].",
+   "score": {
+    "kind": "covered",
+    "cited": true,
+    "right": false,
+    "no_decline": true,
+    "overlap": 0.408
+   },
+   "seconds": 44.6,
+   "stats": {
+    "prompt_tokens": 1587,
+    "output_tokens": 110,
+    "load_s": 0.002,
+    "prompt_s": 30.149,
+    "ttft_s": 30.15,
+    "generation_s": 14.024,
+    "total_s": 44.279,
+    "tokens_per_s": 7.84,
+    "prompt_tokens_per_s": 52.6
+   }
+  },
+  {
+   "question_id": "q086",
+   "task": "chat",
+   "covered": false,
+   "reply": "The material doesn’t cover how much precipitation falls each year. [S1] discusses supply and demand, and how a market-clearing price is determined when quantity demanded equals quantity supplied. [S2] describes the Domain Name System and its role in translating domain names to IP addresses. [S3] explains overfitting in regression analysis, and [S4] uses a mountain analogy to explain gradient descent. \n\nGenerally, the amount of precipitation varies greatly depending on location and climate.",
+   "error": "",
+   "target": "The material doesn't cover global precipitation. The passages I found are about Domain Name System, Gradient descent, Overfitting and Supply and demand, so I can't answer this from your study material. Try asking with words the lecture uses, or about one of its key concepts.",
+   "score": {
+    "kind": "not_covered",
+    "declined": true
+   },
+   "seconds": 35.0,
+   "stats": {
+    "prompt_tokens": 1213,
+    "output_tokens": 100,
+    "load_s": 0.002,
+    "prompt_s": 22.445,
+    "ttft_s": 22.447,
+    "generation_s": 12.202,
+    "total_s": 34.747,
+    "tokens_per_s": 8.2,
+    "prompt_tokens_per_s": 54.0
+   }
+  },
+  {
+   "question_id": "q100",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 40,\n\"strengths\": [\"Identifies a core concept\"],\n\"gaps\": [\"Fails to grasp the key distinction\", \"Incorrectly states equivalence\"],\n\"feedback\": \"The student’s answer completely misses the crucial difference between these related terms. While both involve a decrease in inflation, deflation represents a *fall* in prices, whereas disinflation is a slowing of the *rate* of price increases.\",\n\"model_answer\": \"Deflation: prices fall. Disinflation: inflation slows but prices still rise.\"\n}",
+   "error": "",
+   "target": "{\"score\": 0, \"strengths\": [], \"gaps\": [\"deflation is falling prices; disinflation is slowing inflation\"], \"feedback\": \"They differ: deflation is falling prices, disinflation is inflation slowing down.\", \"model_answer\": \"Deflation: prices fall. Disinflation: inflation slows but prices still rise.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 40.0,
+    "verdict": true
+   },
+   "seconds": 16.7,
+   "stats": {
+    "prompt_tokens": 136,
+    "output_tokens": 120,
+    "load_s": 0.002,
+    "prompt_s": 2.795,
+    "ttft_s": 2.797,
+    "generation_s": 13.58,
+    "total_s": 16.461,
+    "tokens_per_s": 8.84,
+    "prompt_tokens_per_s": 48.7
+   }
+  },
+  {
+   "question_id": "q143",
+   "task": "grade",
+   "covered": null,
+   "reply": "{\n\"score\": 85,\n\"strengths\": [\"Accurately identifies the core function\"],\n\"gaps\": [\"Doesn't mention the hierarchical/distributed aspect\"],\n\"feedback\": \"Excellent! You correctly identified the fundamental role of DNS. To fully capture the model answer's meaning, remember that DNS operates as a complex, organized system, not just a simple conversion.\", \"model_answer\" : \"It translates domain names into IP addresses, as a hierarchical, distributed name service.\"\n}",
+   "error": "",
+   "target": "{\"score\": 85, \"strengths\": [\"names to IP addresses\"], \"gaps\": [\"hierarchical and distributed\"], \"feedback\": \"Correct. The material stresses that it's hierarchical and distributed rather than one central database.\", \"model_answer\": \"It translates domain names into IP addresses, as a hierarchical, distributed name service.\"}",
+   "score": {
+    "kind": "grade",
+    "json": true,
+    "error": 0.0,
+    "verdict": true
+   },
+   "seconds": 15.1,
+   "stats": {
+    "prompt_tokens": 132,
+    "output_tokens": 109,
+    "load_s": 0.002,
+    "prompt_s": 2.607,
+    "ttft_s": 2.609,
+    "generation_s": 12.205,
+    "total_s": 14.829,
+    "tokens_per_s": 8.93,
+    "prompt_tokens_per_s": 50.6
+   }
+  }
+ ]
+}

@@ -37,22 +37,22 @@ Greedy replies, scored by `score_companion.py`, on the same test examples both t
 
 ## On the PC: through the Companion's own Ollama and model client (`eval_companion.py`)
 
-The stock row is from `finetune/results/companion-gemma3_4b-<date>.json`. The tokeniser line is printed at the start
+The stock row is from `finetune/results/companion-gemma3_4b-2026-10-12.json`. The tokeniser line is printed at the start
 of each run.
 
 | Measure | gemma3:4b (stock) | companion-gemma3:4b-ft |
 |---|---|---|
-| Examples scored | | |
+| Examples scored | 124 | |
 | Ollama adds the `▁` marker | yes | |
-| Answers: cited | | |
-| Answers: right sources | | |
-| Answers: no wrong decline | | |
-| Answers: word overlap | | |
-| Not covered: declined | | |
-| Marking: valid JSON | | |
-| Marking: pass/fail agrees | | |
-| Marking: mean score error (marks) | | |
-| Median time per example | | |
+| Answers: cited | 89.7% | |
+| Answers: right sources | 79.4% | |
+| Answers: no wrong decline | 100% | |
+| Answers: word overlap | 0.409 | |
+| Not covered: declined | 85.3% | |
+| Marking: valid JSON | 100% | |
+| Marking: pass/fail agrees | 90.9% | |
+| Marking: mean score error (marks) | 15.0 | |
+| Median time per example | 40.6 s | |
 
 ## Decision
 
