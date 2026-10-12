@@ -444,13 +444,25 @@ import glob, os
 model.save_pretrained(f"{OUTPUT_NAME}-lora")
 tokenizer.save_pretrained(f"{OUTPUT_NAME}-lora")
 
-options = inspect.signature(model.save_pretrained_gguf).parameters
-if "quantization_method" in options:
-    model.save_pretrained_gguf(OUTPUT_NAME, tokenizer, quantization_method="q4_k_m")
+# Unsloth versions differ in what they accept for Gemma 3, so try q4_k_m first, then Q8_0, and say which worked.
+attempts = [("q4_k_m", lambda: model.save_pretrained_gguf(OUTPUT_NAME, tokenizer, quantization_method="q4_k_m")),
+            ("Q8_0",   lambda: model.save_pretrained_gguf(OUTPUT_NAME, tokenizer, quantization_method="Q8_0")),
+            ("Q8_0",   lambda: model.save_pretrained_gguf(OUTPUT_NAME, quantization_type="Q8_0"))]
+for quant, save in attempts:
+    try:
+        save()
+        print("Saved as", quant)
+        break
+    except Exception as exc:
+        print(f"{quant} didn't work here ({type(exc).__name__}: {str(exc)[:200]}); trying the next way")
 else:
-    model.save_pretrained_gguf(OUTPUT_NAME, quantization_type="Q8_0")
-gguf = sorted(set(glob.glob(f"{OUTPUT_NAME}*/*.gguf") + glob.glob(f"{OUTPUT_NAME}*.gguf")))
+    raise SystemExit("Couldn't write a GGUF file. The LoRA add-on is saved; see finetune/README.md.")
+
+# Only this run's folders and the current folder are searched: /content/drive is mounted below here.
+gguf = sorted(set(glob.glob(f"{OUTPUT_NAME}*/*.gguf") + glob.glob(f"{OUTPUT_NAME}*.gguf") + glob.glob("*.gguf")))
 gguf = [g for g in gguf if "mmproj" not in g.lower()]         # the image part isn't needed
+if not gguf:
+    raise SystemExit("The GGUF export reported success but no .gguf file was found; look in the Files panel.")
 gguf = [g for g in gguf if "q4_k_m" in g.lower()] or [g for g in gguf if "q8_0" in g.lower()] or gguf
 print("GGUF:", gguf, [f"{os.path.getsize(g)/1e9:.2f} GB" for g in gguf])
 

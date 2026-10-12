@@ -45,6 +45,16 @@ last checkpoint on Drive.
 | `../tools/finetune/install_model.ps1` | Adds the downloaded model to the Companion's Ollama, checks its tokeniser, and scores it. |
 | `../tests/test_finetune.py` | Checks the dataset, the scorer and the notebook (no GPU or model needed). |
 
+## If something goes wrong in Colab
+
+- **"No GPU":** choose **Runtime → Change runtime type → T4 GPU** and run all again.
+- **Disconnected during training:** **Run all** again. Step 10 finds the checkpoint on Drive and carries on.
+- **Out of memory in step 10:** use **Runtime → Disconnect and delete runtime** and run all again: a fresh T4
+  starts with all 15 GB free. If it happens again, set `LORA_R = 8` and `LORA_ALPHA = 8` in step 3. Don't lower
+  `MAX_SEQ_LENGTH`, because step 7 stops rather than cut examples short.
+- **Step 12 can't write a GGUF file:** the trained add-on is already saved (`companion-gemma3-4b-ft-lora`). Run
+  steps 12 and 13 again after `!pip install -q --upgrade unsloth`, or copy the `-lora` folder to Drive by hand.
+
 ## Decisions worth knowing
 
 - **The training text is Ollama's layout, not the tokenizer's.** Ollama's Gemma 3 template sends the app's
