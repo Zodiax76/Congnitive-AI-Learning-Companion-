@@ -1,4 +1,4 @@
-"""Validate authored Q/A (finetune/dataset/qa_authored.jsonl) against the source passages.
+r"""Validate authored Q/A (finetune/dataset/qa_authored.jsonl) against the source passages.
 
     .venv\Scripts\python tools\finetune\validate_qa.py finetune\dataset\qa_authored.jsonl
 
