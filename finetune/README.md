@@ -55,6 +55,21 @@ last checkpoint on Drive.
 - **Batch size 1, with 8 accumulated.** Gemma's 262,000-word vocabulary makes each example's output large. One
   example at a time keeps a 2,300-token example inside the T4's memory.
 - **Checkpoints go to Drive,** so a dropped Colab session costs minutes, not the run.
+- **Two of the app's three model jobs.** Chat answers and marking are trained. Study-pack generation
+  (`study_pack`: outline, concepts, quiz, flashcards) is not, for two reasons:
+  - it runs once per lesson, in the background;
+  - Ollama's JSON-schema decoding already holds it to its structure.
+
+  Citing, declining and marking are interactive, and they are where grounding matters most. Study packs would be
+  the next dataset to add.
+
+## Licences
+
+- **The model:** Gemma 3 is released under the [Gemma Terms of Use](https://ai.google.dev/gemma/terms). A
+  fine-tuned Gemma is a "model derivative" under those terms. It carries the same use restrictions, and the terms
+  must go with it if it is shared.
+- **The data:** the passages are Wikipedia text under CC BY-SA 4.0 (`dataset/SOURCES.md`), and so are the
+  datasets built from them.
 
 ## Checked, and not checked
 
