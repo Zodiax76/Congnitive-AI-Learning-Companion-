@@ -55,6 +55,9 @@ any of them can be reversed.
   on this CPU. The datasets are near the ceiling, so the gain is small; a larger, harder set would test it better.
   No PyTorch: ONNX Runtime and `tokenizers` were already installed. Model rewriting of follow-ups is opt-in
   (a minute per follow-up here); the rule-based rewrite is on.
+- **§17 A stopped answer isn't saved.** The plan offered "keep"; a partial answer has unchecked citations (the
+  post hooks need the whole text), so it stays on screen, marked, and is not stored. The non-streaming endpoint
+  stays for scripts, the evaluation and group chat; quiz answers (JSON under a schema) arrive in one piece.
 - **§17 Tool calling is opt-in** (`COMPANION_TOOL_CALLING=1`): gemma3:4b can't call tools, and qwen3:4b took
   about 8 minutes an answer on this CPU without calling one. The retrieval and mastery hooks give the model the
   same information.

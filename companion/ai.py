@@ -29,6 +29,10 @@ class AIError(Exception):
     pass
 
 
+class GenerationCancelled(Exception):
+    """The learner stopped the answer (or closed the page): never a reason to fall back to the offline engine."""
+
+
 # ---------------------------------------------------------------- engine selection
 
 def _llm_available() -> bool:
@@ -74,6 +78,8 @@ def _with_fallback(label, model_fn, offline_fn):
     if engine != "offline":
         try:
             return model_fn(engine), engine
+        except GenerationCancelled:
+            raise
         except Exception as exc:  # any model failure degrades to offline, never to an error page
             log.warning("%s: %s failed, using offline engine: %s", label, engine, exc)
     return offline_fn(), "offline"
@@ -88,10 +94,31 @@ def _generate(messages, *, schema=None, max_tokens=4096) -> str:
         raise AIError(str(exc)) from exc
 
 
-def _complete(engine: str, system: str, user: str, *, schema=None, max_tokens=4096, history=None, task: str = "text"):
+def _generate_stream(messages, *, schema=None, max_tokens=4096, on_token, should_stop) -> str:
+    """Stream the reply to on_token(piece) and return it whole; GenerationCancelled if should_stop() turned true."""
+    llm, pieces = models.llm(), []
+    stream = getattr(llm, "chat_stream", None)
+    try:
+        if stream is None:                     # a model without streaming answers in one piece
+            pieces.append(llm.chat(messages, schema=schema, max_tokens=max_tokens))
+            on_token(pieces[-1])
+        else:
+            for piece in stream(messages, schema=schema, max_tokens=max_tokens, should_stop=should_stop):
+                pieces.append(piece)
+                on_token(piece)
+    except models.ModelError as exc:
+        raise AIError(str(exc)) from exc
+    if should_stop():
+        raise GenerationCancelled("stopped by the learner")
+    return "".join(pieces).strip()
+
+
+def _complete(engine: str, system: str, user: str, *, schema=None, max_tokens=4096, history=None, task: str = "text",
+              on_token=None, should_stop=None):
     """One request to the chosen engine, through the generation hook pipeline (companion/hooks.py): the prompt's
     size is checked first; a schema reply is parsed, mended if it can be, and conformed to its schema. Returns
-    parsed JSON when a schema is given, else text."""
+    parsed JSON when a schema is given, else text. With on_token, the reply streams to it as it is generated, and
+    should_stop() can end it early (GenerationCancelled)."""
     from platform_core.hooks import HookContext
 
     from . import hooks as model_hooks
@@ -104,6 +131,9 @@ def _complete(engine: str, system: str, user: str, *, schema=None, max_tokens=40
 
     def model(c):
         c.engine = "ollama"
+        if on_token is not None:
+            return _generate_stream(msgs, schema=schema, max_tokens=max_tokens, on_token=on_token,
+                                    should_stop=should_stop or (lambda: False))
         return _generate(msgs, schema=schema, max_tokens=max_tokens)
 
     model_hooks.generation_pipeline(task).run(ctx, model)
@@ -580,6 +610,10 @@ def _chat_model(ctx) -> str | dict:
 
     system = f"{SOCRATIC_PROMPT if intent == 'socratic' else CHAT_PROMPT}{focus_line}\n\n{sources_block}"
 
+    cancel = ctx.request.get("cancel")
+    streaming = dict(on_token=lambda piece: ctx.emit("token", text=piece),
+                     should_stop=cancel.is_set if cancel is not None else None) if ctx.request.get("stream") else {}
+
     def model(engine):
         llm = models.llm()
         # Opt-in: on this CPU a tool-calling model (qwen3:4b) took ~8 minutes an answer and called no tool, and the
@@ -587,7 +621,7 @@ def _chat_model(ctx) -> str | dict:
         if config.flag("COMPANION_TOOL_CALLING") and llm.supports_tools():
             return _tool_loop(ctx, llm, [{"role": "system", "content": system}, *prior,
                                          {"role": "user", "content": question}], model_hooks.TOOLS)
-        return _complete(engine, system, question, history=prior, max_tokens=1500, task="chat")
+        return _complete(engine, system, question, history=prior, max_tokens=1500, task="chat", **streaming)
 
     def fallback():
         reply = offline.answer_from(question, numbered, ctx.request["sources"]) if covered else NOT_COVERED
@@ -596,6 +630,8 @@ def _chat_model(ctx) -> str | dict:
         return reply
 
     reply, ctx.engine = _with_fallback("chat", model, fallback)
+    if streaming and ctx.engine == "offline":   # the offline engine answers at once: one piece
+        ctx.emit("token", text=reply)
     return reply
 
 
@@ -627,7 +663,7 @@ def _tool_loop(ctx, llm, messages: list[dict], registry, rounds: int = 3) -> str
 def answer_question(question: str, sources: list[dict], history: list[dict], retrieve: Retriever | None = None,
                     k: int = RAG_K, with_text: bool = False, graph: dict | None = None,
                     graph_expand: bool | None = None, mode: str | None = None, mastery: dict | None = None,
-                    listeners: list | None = None, reranker=...) -> dict:
+                    listeners: list | None = None, reranker=..., stream: bool = False, cancel=None) -> dict:
     """The RAG pipeline, as the lesson_chat hook pipeline (companion/hooks.py): sanitise → guard → route the
     intent → transform the query → retrieve → (mastery) → generate → repair a quiz → resolve and verify
     citations → check unsupported specifics.
@@ -642,7 +678,8 @@ def answer_question(question: str, sources: list[dict], history: list[dict], ret
 
     t0 = time.time()
     request = {"question": question, "sources": sources, "history": history, "retrieve": retrieve, "k": k,
-               "graph": graph, "graph_expand": graph_expand, "mode": mode, "mastery": mastery}
+               "graph": graph, "graph_expand": graph_expand, "mode": mode, "mastery": mastery,
+               "stream": stream, "cancel": cancel}
     if reranker is not ...:            # the evaluation chooses (None = off); otherwise COMPANION_RERANKER decides
         request["reranker"] = reranker
     ctx = HookContext("lesson_chat", request=request, listeners=list(listeners or []))

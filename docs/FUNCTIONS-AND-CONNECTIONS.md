@@ -675,6 +675,9 @@ Chat with a lesson, group chat, private messages, and live events. Message text 
 | `_material()` | Lesson text and graph from learning, with the access check. | `get_chat()`, `post_chat()`, `clear_chat()` | HTTP `GET /internal/lessons/{lesson_id}/material` |
 | `GET /api/lessons/{lesson_id}/chat` → `get_chat()` | The user's chat history with a lesson. | app.js `tabChat()` | `_material()`, `crypto.decrypt_text()` |
 | `POST /api/lessons/{lesson_id}/chat` → `post_chat()` | Asks a question (RAG); stores both messages. Needs `chat:use`. | app.js `tabChat()` | `_material()`, `ai.answer_question()`, `_retriever()`, `ground_citations()`, `crypto.encrypt_text()` |
+| `POST /api/lessons/{lesson_id}/chat/stream` → `stream_chat()` | The same turn as Server-Sent Events (status, sources, token, citations, final, cancelled, error); a closed connection stops the model. See [phase-17/STREAMING.md](phase-17/STREAMING.md). | app.js `streamApi()` from `tabChat()` | `_chat_inputs()`, `ai.answer_question(stream=True)`, `_chat_result()`, `event_stream()` |
+| `_chat_inputs()`, `_chat_result()` | A chat turn's lesson, history and sources; storing the turn and building the response. Shared by both chat endpoints. | `post_chat()`, `stream_chat()` | `_material()`, `crypto`, `db` |
+| `event_stream()`, `_sse()` | The SSE body: forwards events, keep-alives every 5 s, checks `is_disconnected()` every 50 ms and sets the cancel event; one event's text. | `stream_chat()` | — |
 | `DELETE /api/lessons/{lesson_id}/chat` → `clear_chat()` | Clears the history. | app.js `tabChat()` | `_material()` |
 | `_members()`, `_require_member()` | Group members from users; 403 if not a member. | group endpoints | HTTP `GET /internal/groups/{group_id}/members` |
 | `_post_group()` | Stores a group message encrypted and pushes an event. | `post_group_message()`, `internal_group_message()` | `crypto.encrypt_text()`, `Hub.publish()` |
@@ -957,7 +960,7 @@ The model abstraction layer. Code asks for a capability, not a product; provider
 
 #### platform_core/models/base.py — [base.py](../platform_core/models/base.py)
 
-Interfaces every provider implements: `LanguageModel` (`available()`, `version()`, `settings()`, `chat()`, and optionally `supports_tools()` / `chat_tools()` for tool calling, off by default), `Embedder` (`available()`, `embed()`), `SpeechToText` (`available()`, `transcribe()`), `TextReader` (`available()`, `read()`), and `ModelError`, which callers catch to fall back instead of failing.
+Interfaces every provider implements: `LanguageModel` (`available()`, `version()`, `settings()`, `chat()`, `chat_stream()` (one piece by default), and optionally `supports_tools()` / `chat_tools()` for tool calling, off by default), `Embedder` (`available()`, `embed()`), `SpeechToText` (`available()`, `transcribe()`), `TextReader` (`available()`, `read()`), and `ModelError`, which callers catch to fall back instead of failing.
 
 #### platform_core/models/ollama.py — [ollama.py](../platform_core/models/ollama.py)
 
@@ -970,6 +973,7 @@ Ollama providers for the project's own instance. A non-local host is refused (un
 | `installed()` | Installed models and digests (`/api/tags`), cached 10 s. | `OllamaLLM.available()`, `version()`, `OllamaEmbedder.available()`, gateway `admin_status()` | `permitted()` |
 | `OllamaLLM.from_config()`, `available()`, `version()`, `settings()` | Build from settings; is the model installed; its digest; its options. | `models.llm()`, `ai.status()`, `ai.provenance()` | `installed()` |
 | `OllamaLLM.chat()` | Calls Ollama's `/api/chat` with the messages, optional JSON schema (`format`), context size grown to fit; records metrics and a `model.chat` event; raises `ModelError` on failure, cut-off or empty reply. | `ai._generate()` | `_guard()`, `stats()`, `metrics.Timer`, `logs.event()` |
+| `OllamaLLM.chat_stream()`, `_body()`, `_record()` | Streaming `/api/chat`: yields pieces, closes the connection when `should_stop()` turns true (Ollama stops); the request body and metrics shared with `chat()`. | `ai._generate_stream()` | `httpx.stream`, `stats()` |
 | `OllamaLLM.supports_tools()`, `chat_tools()` | Whether the model can call tools (Ollama `/api/show` capabilities, cached 10 min); one chat turn with tools offered, returning content and tool calls. | `ai._chat_model()`, `ai._tool_loop()` | `permitted()`, `_guard()`, `stats()` |
 | `OllamaEmbedder.from_config()`, `available()` | Build; is the embedding model installed. | `models.embedder()`, rag checks | `installed()` |
 | `OllamaEmbedder.embed()` | Calls Ollama's `/api/embed` in batches of 32; returns L2-normalised vectors. | rag `index()`, `search()`; `chunking._similarities()` (passed as `embed`) | `_guard()`, `metrics.Timer`, `logs.span()` |
@@ -1126,6 +1130,7 @@ All AI features on top of the model layer: the study kit, RAG chat, grading and 
 | `provenance()` | What produced a result (engine, model digest, prompt version, time). | `study_pack()` | `models.llm()` |
 | `_with_fallback()` | Runs the model function; on any error runs the offline function. | `study_pack()`, `answer_question()`, `evaluate_explanation()`, `learning_report()`, `grade_answer()` | `engine_name()` |
 | `_generate()` | The single function that sends anything to the model. | `_complete()` | `models.llm().chat()` → `OllamaLLM.chat()` |
+| `_generate_stream()`, `GenerationCancelled` | The same, streamed to a callback; raises `GenerationCancelled` when stopped, which `_with_fallback()` re-raises rather than falling back. | `_complete(on_token=...)` | `LanguageModel.chat_stream()` |
 | `_complete()` | One model request through the `generation.<task>` hook pipeline (`check_prompt_size`, then `parse_json` and `check_schema` for schema replies); returns parsed JSON or text. | all model functions; `evaluation.judge_claims()` | `hooks.generation_pipeline()`, `_generate()` |
 | `render_material()` | Segments as lines starting with their locator. | `study_pack()`, `_condense()` | `ingest.locator()` |
 | `_obj()`, `_text()`, `_list()`, `outline_schema()` | Build bounded JSON schemas (bounds stop small models looping). | module constants, `study_pack()` | — |
@@ -1376,6 +1381,7 @@ One JavaScript file, no build step and no CDN (the CSP allows scripts only from 
 
 | Function | What it does | Called by | Calls |
 |---|---|---|---|
+| `streamApi()` | `fetch` POST reading Server-Sent Events, with an `AbortController` signal; renews an expired session once. | `tabChat()` `send()` | `refreshSession()`, `signedOut()` |
 | `api()` | `fetch` wrapper: JSON body, error messages, and on 401 one `refreshSession()` then retry, else `signedOut()`. | almost every page function | `refreshSession()`, `signedOut()` |
 | `refreshSession()` | `POST /api/auth/refresh`; concurrent callers share one request. | `api()`, `boot()` (every 12 minutes), `connectLive()` | — |
 | `signedOut()`, `toast()` | Back to sign-in; short notice. | `api()`; many | `disconnectLive()`, `renderAuth()` |

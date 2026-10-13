@@ -5,16 +5,20 @@ Message bodies and lecture-chat history are encrypted at rest. A WebSocket hub p
 other services publish through POST /internal/events.
 """
 import asyncio
+import contextvars
 import json
 import logging
+import queue
 import re
+import threading
 
 import jwt
 from fastapi import Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from companion import ai, rag
-from platform_core import audit, auth, config, crypto, db, http, metrics, security
+from platform_core import audit, auth, config, crypto, db, http, logs, metrics, security
 from platform_core.service import client_ip, create_app
 
 log = logging.getLogger("companion.chat")
@@ -187,17 +191,18 @@ def get_chat(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     return out
 
 
-@app.post("/api/lessons/{lesson_id}/chat")
-def post_chat(lesson_id: int, body: ChatIn, user: auth.User = Depends(auth.require("chat:use"))):
+def _chat_inputs(lesson_id: int, user: auth.User) -> tuple[dict, list[dict], list[dict]]:
+    """(lesson, the last 10 messages, sources) for a chat turn; access is checked by learning."""
     lesson = _material(lesson_id, user)
     with db.connect(DB) as conn:
         history = [{"role": r["role"], "content": crypto.decrypt_text(r["content"])} for r in db.all_(
             conn, "SELECT role, content FROM lesson_chat WHERE lesson_id=? AND user_id=? ORDER BY id DESC LIMIT 10",
             lesson_id, user.id)][::-1]
-    sources = [{"lesson_id": lesson_id, "title": lesson["title"], "segments": lesson["segments"]}]
-    # The lesson_chat hook pipeline (companion/hooks.py) also verifies every locator against the lesson.
-    result = ai.answer_question(body.message, sources, history, retrieve=_retriever(sources), graph=lesson.get("graph"),
-                                mode=body.mode, mastery=lesson.get("mastery"))
+    return lesson, history, [{"lesson_id": lesson_id, "title": lesson["title"], "segments": lesson["segments"]}]
+
+
+def _chat_result(lesson_id: int, user: auth.User, message: str, result: dict) -> dict:
+    """Store the turn (both messages encrypted, the answer with what the pipeline did) and return the response."""
     reply, removed = result["reply"], result["citations_removed"]
     if removed:
         log.info("removed %s citation(s) not found in lesson %s", removed, lesson_id)
@@ -207,7 +212,7 @@ def post_chat(lesson_id: int, body: ChatIn, user: auth.User = Depends(auth.requi
             "flags": result["flags"], "unsupported": result["unsupported"],
             "proposed_actions": result["proposed_actions"], "metrics": result["metrics"]}
     with db.connect(DB, immediate=True) as conn:
-        for role, content, extra in (("user", body.message, {}), ("assistant", reply, meta)):
+        for role, content, extra in (("user", message, {}), ("assistant", reply, meta)):
             db.insert(conn, "INSERT INTO lesson_chat (lesson_id, user_id, role, content, created_at, meta) VALUES (?,?,?,?,?,?)",
                       lesson_id, user.id, role, crypto.encrypt_text(content), db.now(), json.dumps(extra))
     return {"reply": reply, "engine": result["engine"], "citations_removed": removed, "sources": result["sources"],
@@ -215,6 +220,96 @@ def post_chat(lesson_id: int, body: ChatIn, user: auth.User = Depends(auth.requi
             "graph_terms": result["graph_terms"], "related": result["related"], "intent": result["intent"],
             "hooks": result["hooks"], "flags": result["flags"], "unsupported": result["unsupported"],
             "proposed_actions": result["proposed_actions"], "metrics": result["metrics"], "rerank": result["rerank"]}
+
+
+@app.post("/api/lessons/{lesson_id}/chat")
+def post_chat(lesson_id: int, body: ChatIn, user: auth.User = Depends(auth.require("chat:use"))):
+    lesson, history, sources = _chat_inputs(lesson_id, user)
+    # The lesson_chat hook pipeline (companion/hooks.py) also verifies every locator against the lesson.
+    result = ai.answer_question(body.message, sources, history, retrieve=_retriever(sources), graph=lesson.get("graph"),
+                                mode=body.mode, mastery=lesson.get("mastery"))
+    return _chat_result(lesson_id, user, body.message, result)
+
+
+KEEP_ALIVE_S = 5   # a comment line this often: it keeps proxies open and lets a closed page be noticed
+POLL_S = 0.05      # how often the stream checks for the next event and for a closed connection
+
+
+async def event_stream(events: queue.Queue, cancel: threading.Event, is_disconnected):
+    """The SSE body: events from the worker as they come, a keep-alive comment when it's quiet, and the cancel
+    event set the moment the browser goes away (Stop, or leaving the page), which stops the model. Checking
+    is_disconnected() explicitly matters: the server doesn't promise to close a stream promptly on its own."""
+    quiet = 0.0
+    try:
+        while True:
+            try:
+                item = events.get_nowait()
+            except queue.Empty:
+                if await is_disconnected():
+                    return
+                await asyncio.sleep(POLL_S)
+                quiet += POLL_S
+                if quiet >= KEEP_ALIVE_S:
+                    quiet = 0.0
+                    yield ": keep-alive\n\n"
+                continue
+            quiet = 0.0
+            if item is None:
+                return
+            event, data = item
+            if event != "done":          # the pipeline's own end; "final" follows from the worker
+                yield _sse(event, data)
+    finally:
+        cancel.set()                     # finished, or the browser went away
+
+
+def _sse(event: str, data) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
+
+
+@app.post("/api/lessons/{lesson_id}/chat/stream")
+def stream_chat(lesson_id: int, body: ChatIn, request: Request,
+                user: auth.User = Depends(auth.require("chat:use"))):
+    """The same chat turn as POST .../chat, as Server-Sent Events while it happens:
+
+        status    {"stage": "retrieving" | "generating"}
+        sources   the numbered passages the model is given
+        token     {"text": piece} as the model writes (raw: still [S1] style citations)
+        citations the sources the answer cites, once checked
+        final     the whole response, as POST .../chat returns it (citations resolved, hooks, metrics)
+        cancelled the learner stopped it: nothing is stored
+        error     {"detail"}
+
+    Closing the connection (the browser's AbortController, or leaving the page) stops the model: the stream's
+    end sets the cancel event, which the Ollama stream checks between pieces and answers by closing its own
+    connection, so Ollama stops generating."""
+    lesson, history, sources = _chat_inputs(lesson_id, user)    # access errors stay ordinary HTTP errors
+    events: queue.Queue = queue.Queue()
+    cancel = threading.Event()
+
+    def work():
+        try:
+            events.put(("status", {"stage": "retrieving"}))
+            result = ai.answer_question(body.message, sources, history, retrieve=_retriever(sources),
+                                        graph=lesson.get("graph"), mode=body.mode, mastery=lesson.get("mastery"),
+                                        listeners=[lambda event, data: events.put((event, data))],
+                                        stream=True, cancel=cancel)
+            if cancel.is_set():
+                raise ai.GenerationCancelled("stopped")
+            events.put(("final", _chat_result(lesson_id, user, body.message, result)))
+        except ai.GenerationCancelled:
+            logs.event("chat.cancelled", "ok", None, lesson_id=lesson_id)
+            events.put(("cancelled", {"detail": "Stopped. This answer wasn't saved."}))
+        except Exception as exc:   # the stream must end with a reason, not a dropped connection
+            log.exception("streamed chat failed")
+            events.put(("error", {"detail": f"The answer failed: {type(exc).__name__}"}))
+        finally:
+            events.put(None)
+
+    threading.Thread(target=contextvars.copy_context().run, args=(work,), daemon=True).start()
+
+    return StreamingResponse(event_stream(events, cancel, request.is_disconnected), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.delete("/api/lessons/{lesson_id}/chat")

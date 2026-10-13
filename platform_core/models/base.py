@@ -27,6 +27,12 @@ class LanguageModel:
         reply is JSON text valid against it."""
         raise NotImplementedError
 
+    def chat_stream(self, messages: list[dict], *, schema: dict | None = None, max_tokens: int = 4096,
+                    should_stop=lambda: False):
+        """The reply as it is generated, piece by piece. Stops early when should_stop() turns true. A model that
+        can't stream yields its whole reply once."""
+        yield self.chat(messages, schema=schema, max_tokens=max_tokens)
+
     def supports_tools(self) -> bool:
         """Can the model ask for tools while it answers (tool calling)? Most small local models can't."""
         return False

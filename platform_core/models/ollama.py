@@ -4,6 +4,7 @@ Brief section 12: lecture text must not leave the machine. A host that isn't loc
 counts as unavailable, so the platform falls back to its offline engine instead of sending anything,
 unless COMPANION_ALLOW_REMOTE_AI=1 says a remote host is intended.
 """
+import json
 import logging
 import time
 
@@ -87,15 +88,58 @@ class OllamaLLM(LanguageModel):
     def settings(self) -> dict:
         return {"temperature": TEMPERATURE, "seed": SEED}
 
-    def chat(self, messages, *, schema=None, max_tokens=4096) -> str:
+    def _body(self, messages, schema, max_tokens, stream: bool) -> dict:
         prompt_chars = sum(len(m["content"]) for m in messages)
         num_ctx = 8192
         while num_ctx < prompt_chars / 3 + max_tokens and num_ctx < 32768:
             num_ctx *= 2
-        body = {"model": self.name, "messages": messages, "stream": False, "think": False, "keep_alive": "30m",
+        body = {"model": self.name, "messages": messages, "stream": stream, "think": False, "keep_alive": "30m",
                 "options": {"temperature": TEMPERATURE, "seed": SEED, "num_ctx": num_ctx, "num_predict": max_tokens}}
         if schema:
             body["format"] = schema  # Ollama constrains decoding to this JSON schema
+        return body
+
+    def _record(self, data: dict, schema) -> None:
+        self.last_stats = stats(data)
+        metrics.MODEL_TOKENS.labels(self.name, "prompt").inc(self.last_stats["prompt_tokens"])
+        metrics.MODEL_TOKENS.labels(self.name, "output").inc(self.last_stats["output_tokens"])
+        metrics.MODEL_TTFT.labels(self.name).observe(self.last_stats["ttft_s"])
+        logs.event("model.chat", "ok", self.last_stats["total_s"] * 1000, model=self.name, **{
+            k: self.last_stats[k] for k in ("prompt_tokens", "output_tokens", "ttft_s", "tokens_per_s")}, json_schema=bool(schema))
+
+    def chat_stream(self, messages, *, schema=None, max_tokens=4096, should_stop=lambda: False):
+        """Ollama's streaming chat: each piece as it is generated. When should_stop() turns true the connection is
+        closed, which makes Ollama stop generating (the learner pressed Stop, or closed the page)."""
+        body = self._body(messages, schema, max_tokens, stream=True)
+        _guard(self.host)
+        produced = False
+        try:
+            with httpx.stream("POST", f"{self.host}/api/chat", json=body, timeout=httpx.Timeout(1800, connect=5)) as r:
+                r.raise_for_status()
+                for line in r.iter_lines():
+                    if should_stop():
+                        logs.event("model.chat", "cancelled", None, model=self.name)
+                        return
+                    if not line.strip():
+                        continue
+                    data = json.loads(line)
+                    piece = data.get("message", {}).get("content", "")
+                    if piece:
+                        produced = True
+                        yield piece
+                    if data.get("done"):
+                        self._record(data, schema)
+                        if data.get("done_reason") == "length":
+                            raise ModelError("the local model's answer was cut off (num_predict)")
+        except httpx.HTTPError as exc:
+            metrics.MODEL_ERRORS.labels("llm", self.name).inc()
+            logs.event("model.chat", "error", None, str(exc)[:300], model=self.name)
+            raise ModelError(f"Ollama request failed: {exc}") from exc
+        if not produced:
+            raise ModelError("the local model returned no text")
+
+    def chat(self, messages, *, schema=None, max_tokens=4096) -> str:
+        body = self._body(messages, schema, max_tokens, stream=False)
         _guard(self.host)
         try:
             with metrics.Timer(metrics.MODEL_SECONDS, kind="llm", model=self.name):
@@ -106,12 +150,7 @@ class OllamaLLM(LanguageModel):
             logs.event("model.chat", "error", None, str(exc)[:300], model=self.name)
             raise ModelError(f"Ollama request failed: {exc}") from exc
         data = r.json()
-        self.last_stats = stats(data)
-        metrics.MODEL_TOKENS.labels(self.name, "prompt").inc(self.last_stats["prompt_tokens"])
-        metrics.MODEL_TOKENS.labels(self.name, "output").inc(self.last_stats["output_tokens"])
-        metrics.MODEL_TTFT.labels(self.name).observe(self.last_stats["ttft_s"])
-        logs.event("model.chat", "ok", self.last_stats["total_s"] * 1000, model=self.name, **{
-            k: self.last_stats[k] for k in ("prompt_tokens", "output_tokens", "ttft_s", "tokens_per_s")}, json_schema=bool(schema))
+        self._record(data, schema)
         if data.get("done_reason") == "length":
             raise ModelError("the local model's answer was cut off (num_predict)")
         text = data.get("message", {}).get("content", "").strip()

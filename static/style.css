@@ -425,3 +425,9 @@ table.privacy { width: 100%; margin-bottom: 8px; }
 .hook-trace summary { cursor: pointer; color: var(--muted); }
 .hook-trace ol { margin: 6px 0 0 18px; padding: 0; }
 .hook-trace li { margin: 2px 0; }
+
+/* chat: an answer being written, and the Stop button */
+.md.streaming::after { content: "▍"; animation: blink 1s steps(2) infinite; color: var(--accent); }
+@keyframes blink { 50% { opacity: 0; } }
+#chat-form button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+@media (prefers-reduced-motion: reduce) { .md.streaming::after { animation: none; } }

@@ -44,6 +44,42 @@ async function api(path, opts = {}, retried = false) {
   return data;
 }
 
+// Server-Sent Events over POST (EventSource can only GET): each event goes to onEvent(name, data). Aborting
+// `signal` closes the connection, which stops the model on the server.
+async function streamApi(path, json, onEvent, signal, retried = false) {
+  const res = await fetch(path, { method: "POST", credentials: "same-origin", signal,
+                                  headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+                                  body: JSON.stringify(json) });
+  if (res.status === 401 && !retried) {
+    if (await refreshSession()) return streamApi(path, json, onEvent, signal, true);
+    signedOut();
+    throw new Error("Please sign in");
+  }
+  if (!res.ok) {
+    const data = res.headers.get("content-type")?.includes("json") ? await res.json() : {};
+    const d = data.detail;
+    throw new Error(Array.isArray(d) ? d.map((e) => `${e.loc?.slice(-1)[0]}: ${e.msg}`).join("; ") : d || `Request failed (${res.status})`);
+  }
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      let name = "message", data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) name = line.slice(6).trim();
+        else if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      if (data) onEvent(name, JSON.parse(data));          // comment lines (keep-alives) carry no data
+    }
+  }
+}
+
 function signedOut() {
   state.me = null;
   disconnectLive();
@@ -1578,15 +1614,44 @@ async function tabChat(panel, L) {
       b.outerHTML = `<span class="small">✓ ${r.cards_due} card${r.cards_due === 1 ? "" : "s"} on ${esc(r.concept)} due now, in Flashcards and Review.</span>`;
     } catch (err) { toast(err.message); b.disabled = false; }
   });
+  // The answer streams in as the model writes it; Send becomes Stop meanwhile. The final event replaces the raw
+  // text with the checked answer (citations resolved, sources, what the pipeline did).
+  const sendBtn = $("#chat-form button.primary");
+  let running = null;
+  const setRunning = (ctrl) => {
+    running = ctrl;
+    sendBtn.textContent = ctrl ? "Stop" : "Send";
+    sendBtn.classList.toggle("danger", !!ctrl);
+    sendBtn.type = ctrl ? "button" : "submit";
+    // preventDefault: the abort settles before the click's default action, by which time the button is a submit
+    // button again, and the browser would "send" the empty box ("Please fill out this field").
+    sendBtn.onclick = ctrl ? (e) => { e.preventDefault(); ctrl.abort(); } : null;
+  };
   const send = async (message) => {
+    if (running) return;
     add("user", message);
     const pending = add("assistant", "…");
-    pending.innerHTML = `<span class="spinner"></span> Thinking…`;
+    pending.innerHTML = `<span class="spinner"></span> Finding the passages…`;
+    const ctrl = new AbortController();
+    setRunning(ctrl);
+    let raw = "";
+    const stopped = () => `${raw ? `<div class="md">${md(raw)}</div>` : ""}<div class="small muted">⏹ Stopped. This answer wasn't saved.</div>`;
     try {
       const mode = $("input[name=chat-mode]:checked", panel)?.value || null;
-      const r = await api(`/api/lessons/${L.id}/chat`, { json: { message, mode } });
-      pending.innerHTML = `<div class="md">${md(r.reply)}</div>${sourcesHtml(r.sources, r.covered)}${relatedHtml(r.related)}${extrasHtml(r)}`;
-    } catch (err) { pending.innerHTML = `<span class="error">${esc(err.message)}</span>`; }
+      await streamApi(`/api/lessons/${L.id}/chat/stream`, { message, mode }, (event, d) => {
+        if (event === "status" && d.stage === "generating") pending.innerHTML = `<span class="spinner"></span> Writing the answer…`;
+        else if (event === "token") {
+          raw += d.text;
+          pending.innerHTML = `<div class="md streaming">${md(raw)}</div>`;
+          log.scrollTop = log.scrollHeight;
+        } else if (event === "final") {
+          pending.innerHTML = `<div class="md">${md(d.reply)}</div>${sourcesHtml(d.sources, d.covered)}${relatedHtml(d.related)}${extrasHtml(d)}`;
+        } else if (event === "cancelled") pending.innerHTML = stopped();
+        else if (event === "error") pending.innerHTML = `<span class="error">${esc(d.detail)}</span>`;
+      }, ctrl.signal);
+    } catch (err) {
+      pending.innerHTML = err.name === "AbortError" ? stopped() : `<span class="error">${esc(err.message)}</span>`;
+    } finally { setRunning(null); }
     log.scrollTop = log.scrollHeight;
   };
   // Handlers go on before the history loads, so an early Enter is handled rather than lost.
