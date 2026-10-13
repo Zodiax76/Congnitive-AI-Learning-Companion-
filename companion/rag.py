@@ -17,12 +17,13 @@ be invented.
 """
 import re
 
-from .ingest import fmt_time
+from .ingest import fmt_time, locator
 
 MAX_CONTEXT_CHARS = 12_000
 MIN_COSINE = 0.30        # below this best semantic match, the material doesn't cover the question
 CITE = re.compile(r"\[S(\d+)\]")
 CITE_GROUP = re.compile(r"\[S\d+(?:\s*[,;]\s*S?\d+)+\]")      # "[S1, S3]" or "[S1; 3]"
+LOCATOR = re.compile(r"\[(?:\d{1,2}:\d{2}(?::\d{2})?|p\. ?\d+)\]")
 
 
 def span_label(hit: dict) -> str:
@@ -117,3 +118,18 @@ def covered(hits: list[dict]) -> bool:
     if cosines:
         return max(cosines) >= MIN_COSINE
     return any((h.get("bm25") or 0) > 0 for h in hits) or any((h.get("score") or 0) > 0 for h in hits)
+
+
+def verify_locators(reply: str, segments: list[dict]) -> tuple[str, int]:
+    """Remove locators the material doesn't contain, so a click never leads nowhere. Returns (text, removed)."""
+    allowed = {locator(s) for s in segments} | {locator(s).replace("p. ", "p.") for s in segments}
+    removed = 0
+
+    def check(match):
+        nonlocal removed
+        if match.group(0) in allowed:
+            return match.group(0)
+        removed += 1
+        return ""
+
+    return LOCATOR.sub(check, reply), removed

@@ -13,8 +13,7 @@ import jwt
 from fastapi import Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from companion import ai
-from companion.ingest import locator
+from companion import ai, rag
 from platform_core import audit, auth, config, crypto, db, http, metrics, security
 from platform_core.service import client_ip, create_app
 
@@ -142,22 +141,9 @@ async def publish_event(body: EventIn):
 
 # ================================================================ chat with a lecture
 
-LOCATOR = re.compile(r"\[(?:\d{1,2}:\d{2}(?::\d{2})?|p\. ?\d+)\]")
-
-
 def ground_citations(reply: str, segments: list[dict]) -> tuple[str, int]:
-    """Remove locators the source doesn't contain, so a click never leads nowhere. Returns (text, removed)."""
-    allowed = {locator(s) for s in segments} | {locator(s).replace("p. ", "p.") for s in segments}
-    removed = 0
-
-    def check(match):
-        nonlocal removed
-        if match.group(0) in allowed:
-            return match.group(0)
-        removed += 1
-        return ""
-
-    return LOCATOR.sub(check, reply), removed
+    """Remove locators the source doesn't contain (now the pipeline's verify_locators hook; kept for callers)."""
+    return rag.verify_locators(reply, segments)
 
 
 def _retriever(sources: list[dict]):
@@ -173,6 +159,8 @@ def _retriever(sources: list[dict]):
 
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
+    # explain (default), socratic (guide me with questions) or quiz; None lets the intent router decide
+    mode: str | None = Field(None, pattern="^(explain|socratic|quiz)$")
 
 
 def _material(lesson_id: int, user: auth.User) -> dict:
@@ -193,7 +181,9 @@ def get_chat(lesson_id: int, user: auth.User = Depends(auth.current_user)):
     for r in rows:
         meta = db.loads(r.pop("meta"), {})
         out.append({**r, "content": crypto.decrypt_text(r["content"]), "sources": meta.get("sources", []),
-                    "covered": meta.get("covered"), "related": meta.get("related", [])})
+                    "covered": meta.get("covered"), "related": meta.get("related", []), "intent": meta.get("intent"),
+                    "hooks": meta.get("hooks", []), "flags": meta.get("flags", []),
+                    "proposed_actions": meta.get("proposed_actions", [])})
     return out
 
 
@@ -205,21 +195,26 @@ def post_chat(lesson_id: int, body: ChatIn, user: auth.User = Depends(auth.requi
             conn, "SELECT role, content FROM lesson_chat WHERE lesson_id=? AND user_id=? ORDER BY id DESC LIMIT 10",
             lesson_id, user.id)][::-1]
     sources = [{"lesson_id": lesson_id, "title": lesson["title"], "segments": lesson["segments"]}]
-    result = ai.answer_question(body.message, sources, history, retrieve=_retriever(sources), graph=lesson.get("graph"))
-    reply, removed = ground_citations(result["reply"], lesson["segments"])
-    removed += result["invalid_citations"]
+    # The lesson_chat hook pipeline (companion/hooks.py) also verifies every locator against the lesson.
+    result = ai.answer_question(body.message, sources, history, retrieve=_retriever(sources), graph=lesson.get("graph"),
+                                mode=body.mode, mastery=lesson.get("mastery"))
+    reply, removed = result["reply"], result["citations_removed"]
     if removed:
         log.info("removed %s citation(s) not found in lesson %s", removed, lesson_id)
     meta = {"sources": result["sources"], "covered": result["covered"], "engine": result["engine"],
             "retrieved": len(result["retrieved"]), "seconds": result["seconds"], "graph_terms": result["graph_terms"],
-            "related": result["related"]}
+            "related": result["related"], "intent": result["intent"], "hooks": result["hooks"],
+            "flags": result["flags"], "unsupported": result["unsupported"],
+            "proposed_actions": result["proposed_actions"]}
     with db.connect(DB, immediate=True) as conn:
         for role, content, extra in (("user", body.message, {}), ("assistant", reply, meta)):
             db.insert(conn, "INSERT INTO lesson_chat (lesson_id, user_id, role, content, created_at, meta) VALUES (?,?,?,?,?,?)",
                       lesson_id, user.id, role, crypto.encrypt_text(content), db.now(), json.dumps(extra))
     return {"reply": reply, "engine": result["engine"], "citations_removed": removed, "sources": result["sources"],
             "covered": result["covered"], "retrieved": result["retrieved"], "seconds": result["seconds"],
-            "graph_terms": result["graph_terms"], "related": result["related"]}
+            "graph_terms": result["graph_terms"], "related": result["related"], "intent": result["intent"],
+            "hooks": result["hooks"], "flags": result["flags"], "unsupported": result["unsupported"],
+            "proposed_actions": result["proposed_actions"]}
 
 
 @app.delete("/api/lessons/{lesson_id}/chat")
@@ -283,7 +278,7 @@ def post_group_message(group_id: int, body: MessageIn, user: auth.User = Depends
             reply = "Nobody has shared any material in this group yet — share a lesson and ask again."
         else:
             result = ai.answer_question(question, sources, [], retrieve=_retriever(sources))
-            reply, _ = ground_citations(result["reply"], [s for src in sources for s in src["segments"]])
+            reply = result["reply"]   # locators already verified by the pipeline's verify_locators hook
             if result["sources"]:   # a group message is plain text: the sources go at the end
                 reply += "\n\nSources: " + " · ".join(
                     f"{s['title']} {s['loc'] or s['span']}" if len(sources) > 1 else (s["loc"] or s["span"]) for s in result["sources"])

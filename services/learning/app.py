@@ -540,6 +540,25 @@ def due_cards(lesson_id: int, chapter: str | None = None, bloom: str | None = No
     return {"due": cards, "total": total, "next_due_at": next_due}
 
 
+class ConceptIn(BaseModel):
+    concept: str = Field(min_length=1, max_length=120)
+
+
+@app.post("/api/lessons/{lesson_id}/review-concept")
+def review_concept(lesson_id: int, body: ConceptIn, user: auth.User = Depends(auth.current_user)):
+    """Put a concept's flashcards back into today's reviews: what the chat's schedule_review proposal does once the
+    learner confirms it. Cards never reviewed are due already; reviewed ones become due now."""
+    with db.connect(DB, immediate=True) as conn:
+        Access(conn).load(lesson_id, user.id, need="interact", item="flashcards")
+        ids = [r["id"] for r in db.all_(conn, "SELECT id FROM flashcards WHERE lesson_id=? AND lower(concept)=lower(?)",
+                                        lesson_id, body.concept.strip())]
+        if not ids:
+            raise HTTPException(404, f"This lesson has no flashcards on {body.concept.strip()!r}")
+        conn.execute(f"UPDATE card_reviews SET due_at=? WHERE user_id=? AND card_id IN ({db.placeholders(ids)})",
+                     (db.now(), user.id, *ids))
+    return {"concept": body.concept.strip(), "cards_due": len(ids)}
+
+
 class ReviewIn(BaseModel):
     grade: str = Field(pattern="^(again|hard|good|easy)$")
 
@@ -1176,8 +1195,10 @@ def internal_material(lesson_id: int, user_id: int):
     """A lesson's text for the chat service, after checking the user may chat with it."""
     with db.connect(DB) as conn:
         lesson = Access(conn).load(lesson_id, user_id, need="interact", item="lecture")
+        # the learner's own mastery, for the chat pipeline's mastery_lookup hook (guided answers and quizzes)
+        mastery = learning.concept_mastery(conn, user_id, lesson_id) if lesson["status"] == "ready" else {}
     return {"lesson_id": lesson_id, "title": lesson["title"], "status": lesson["status"],
-            "segments": db.loads(lesson["segments"], []), "graph": _lesson_graph(lesson)}
+            "segments": db.loads(lesson["segments"], []), "graph": _lesson_graph(lesson), "mastery": mastery}
 
 
 ORDINALS = {w: i for i, w in enumerate(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",

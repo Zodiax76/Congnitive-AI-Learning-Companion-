@@ -88,19 +88,31 @@ def _generate(messages, *, schema=None, max_tokens=4096) -> str:
         raise AIError(str(exc)) from exc
 
 
-def _complete(engine: str, system: str, user: str, *, schema=None, max_tokens=4096, history=None):
-    """One request to the chosen engine. Returns parsed JSON when a schema is given, else text."""
+def _complete(engine: str, system: str, user: str, *, schema=None, max_tokens=4096, history=None, task: str = "text"):
+    """One request to the chosen engine, through the generation hook pipeline (companion/hooks.py): the prompt's
+    size is checked first; a schema reply is parsed, mended if it can be, and conformed to its schema. Returns
+    parsed JSON when a schema is given, else text."""
+    from platform_core.hooks import HookContext
+
+    from . import hooks as model_hooks
+
     history = history or []
     if engine != "ollama":
         raise AIError(f"engine {engine} cannot generate text")
     msgs = [{"role": "system", "content": system}, *history, {"role": "user", "content": user}]
-    text = _generate(msgs, schema=schema, max_tokens=max_tokens)
-    if schema is None:
-        return text
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise AIError(f"model returned invalid JSON: {exc}") from exc
+    ctx = HookContext(f"generation.{task}", request={"messages": msgs, "schema": schema})
+
+    def model(c):
+        c.engine = "ollama"
+        return _generate(msgs, schema=schema, max_tokens=max_tokens)
+
+    model_hooks.generation_pipeline(task).run(ctx, model)
+    if schema is not None and isinstance(ctx.output, str):   # parse_json couldn't mend it
+        try:
+            return json.loads(ctx.output)
+        except json.JSONDecodeError as exc:
+            raise AIError(f"model returned invalid JSON: {exc}") from exc
+    return ctx.output
 
 
 def render_material(segments: list[dict], words_per_line: int = 45) -> str:
@@ -268,7 +280,7 @@ def _condense_once(engine: str, title: str, lines: list[str], progress, round_: 
     for n, part in enumerate(parts, 1):
         progress(f"Summarising {'the summaries, ' if round_ > 1 else ''}part {n} of {len(parts)}")
         p = _complete(engine, PART_PROMPT, f"Lecture: {title} (part {n} of {len(parts)})\n\n<material>\n{part}\n</material>",
-                      schema=PART_SCHEMA, max_tokens=2048)
+                      schema=PART_SCHEMA, max_tokens=2048, task="condense")
         first_loc = part.split("]", 1)[0] + "]" if part.startswith("[") else ""
         notes.append(f"{first_loc} PART {n}: {p['title']}. {p['summary']}")
         notes += [pt for pt in p["points"]]
@@ -458,23 +470,23 @@ def study_pack(title: str, segments: list[dict], structure: dict | None = None, 
         user = f"Title: {title}\n\n<material>\n{material}\n</material>"
         failed = {}
 
-        def call(name, system, prompt, schema, max_tokens):
+        def call(name, system, prompt, schema, max_tokens, task):
             """One part of the kit. A failed part is filled in by the offline engine; the others are kept."""
             try:
-                return _complete(engine, system, prompt, schema=schema, max_tokens=max_tokens)
+                return _complete(engine, system, prompt, schema=schema, max_tokens=max_tokens, task=task)
             except AIError as exc:
                 failed[name] = str(exc)[:200]
                 log.warning("study_pack %s: the model failed, that part comes from the offline engine: %s", name, exc)
                 return {}
 
         outline = call("outline", OUTLINE_PROMPT, f"{_chapter_list(skeleton)}\n\n{user}",
-                       outline_schema([c["id"] for c in skeleton]), 4096)
-        concepts = call("concepts", CONCEPTS_PROMPT, user, CONCEPTS_SCHEMA, 6144)
+                       outline_schema([c["id"] for c in skeleton]), 4096, "outline")
+        concepts = call("concepts", CONCEPTS_PROMPT, user, CONCEPTS_SCHEMA, 6144, "concepts")
         if not outline and not concepts:
             raise AIError(f"the model produced nothing usable: {failed}")
         terms = ", ".join(c["term"] for c in concepts.get("concepts", []))
-        quiz = call("quiz", QUIZ_PROMPT, f"Concepts to test: {terms}\n\n{user}", QUIZ_SCHEMA, 6144).get("quiz", [])
-        cards = call("cards", CARDS_PROMPT, f"Concepts: {terms}\n\n{user}", CARDS_SCHEMA, 4096).get("cards", [])
+        quiz = call("quiz", QUIZ_PROMPT, f"Concepts to test: {terms}\n\n{user}", QUIZ_SCHEMA, 6144, "quiz").get("quiz", [])
+        cards = call("cards", CARDS_PROMPT, f"Concepts: {terms}\n\n{user}", CARDS_SCHEMA, 4096, "cards").get("cards", [])
         analysis, quiz, cards, repairs = _repair(title, segments, outline, concepts, quiz, cards, skeleton, structure)
         if failed:
             repairs["model_failures"] = failed
@@ -518,57 +530,134 @@ def _keyword_retrieve(question: str, sources: list[dict], k: int, lexical_query:
     return retrieval.rank(lexical_query or question, chunks, [None] * len(chunks), None, k=k, mode="bm25")[0]
 
 
-def answer_question(question: str, sources: list[dict], history: list[dict], retrieve: Retriever | None = None,
-                    k: int = RAG_K, with_text: bool = False, graph: dict | None = None,
-                    graph_expand: bool | None = None) -> dict:
-    """The RAG pipeline: retrieve → construct context → generate → ground citations → source list.
+SOCRATIC_PROMPT = """You are a Socratic tutor. The student wants to work the answer out, not be told it. Use only \
+the numbered sources below, retrieved from their material. Don't state the full answer, and don't list the \
+facts that make it up. Reply in at most three sentences: one naming the idea the question rests on, citing its \
+source as [S1]; at most one small hint from the sources if they seem stuck; then ONE guiding question that moves \
+them a step closer. Reveal the answer only if they ask for it outright or have already tried twice. If the \
+sources don't cover the question, say so plainly."""
 
-    Returns {"reply", "sources" (the passages the answer cites), "retrieved" (all passages given to the
-    model), "engine", "covered", "invalid_citations", "seconds": {"retrieval", "generation"}}."""
-    from . import rag
+CHAT_QUIZ_PROMPT = """You write practice questions from the numbered sources below, which were retrieved from the \
+student's material. Write 3 multiple-choice questions (qtype mcq) that test understanding, not trivia: \
+4 options each, plain text without "A)" labels, wrong options plausible, answer is the letter of the correct \
+option. bloom is the level tested; use at least two different levels. The explanation says why the answer is \
+right and ends with the source it comes from, as [S1]. Use only what the sources say."""
 
-    t0 = time.time()
-    expanded, named, related = question, [], []
-    if graph and graph.get("nodes"):
-        from . import graph as kg
-        expanded, named = kg.expand_query(question, graph)
-        related = list(dict.fromkeys(t for n in named for t in kg.neighbours(graph, n, limit=4) if t not in named))[:6]
-    # Graph-aided retrieval adds the question's concepts' neighbours to the keyword side of the search. The
-    # section 6 evaluation found it lowered top-rank precision (query drift), so it is off unless configured.
-    if graph_expand is None:
-        graph_expand = config.flag("COMPANION_GRAPH_RETRIEVAL")
-    lexical = expanded if graph_expand and expanded != question else None
-    hits = retrieve(question, k, lexical) if retrieve else _keyword_retrieve(question, sources, k, lexical)
-    t1 = time.time()
-    context, numbered = rag.build_context(hits)
-    covered = rag.covered(hits)
-    retrieved = [{key: v for key, v in s.items() if key != "text" or with_text} for s in numbered]
+CHAT_QUIZ_SCHEMA = _obj({"quiz": _list(_obj({
+    "concept": _text(80), "qtype": {"type": "string", "enum": ["mcq"]}, "bloom": {"type": "string", "enum": BLOOM},
+    "difficulty": {"type": "string", "enum": practice.DIFFICULTY}, "question": _text(400),
+    "options": _list(_text(160), 4, 4), "answer": _text(4), "explanation": _text(400)}), 3, 1)})
+
+
+def _chat_model(ctx) -> str | dict:
+    """The model stage of the chat pipeline: the prompt for the intent, the local model, the offline fallback,
+    and tool calls when the model supports them."""
+    from . import hooks as model_hooks
+
+    question, intent = ctx.request["question"], ctx.state.get("intent", "explain")
+    numbered, covered, context = ctx.state["numbered"], ctx.state["covered"], ctx.state["context"]
+    if not covered and engine_name() == "offline":
+        ctx.engine = "offline"
+        return NOT_COVERED
+    sources_block = f"<sources>\n{context}\n</sources>" if numbered else "<sources>\n(no passages were found)\n</sources>"
+    focus = ctx.state.get("focus") or []
+    focus_line = f"\nThe student is weakest on: {', '.join(focus)}. Prefer these where the sources allow." if focus else ""
+    prior = [{"role": m["role"], "content": m["content"]} for m in (ctx.request.get("history") or [])[-10:]]
+
+    if intent == "quiz":
+        def quiz_model(engine):
+            return _complete(engine, f"{CHAT_QUIZ_PROMPT}{focus_line}\n\n{sources_block}", question,
+                             schema=CHAT_QUIZ_SCHEMA, max_tokens=1800, task="chat_quiz")
+
+        def quiz_fallback():
+            if not covered:
+                return NOT_COVERED
+            return (offline.answer_from(question, numbered, ctx.request["sources"]) + "\n\n(The local model isn't "
+                    "running, so I can't write new questions now; the Quiz tab has this lesson's questions.)")
+
+        result, ctx.engine = _with_fallback("chat.quiz", quiz_model, quiz_fallback)
+        return result
+
+    system = f"{SOCRATIC_PROMPT if intent == 'socratic' else CHAT_PROMPT}{focus_line}\n\n{sources_block}"
 
     def model(engine):
-        system = f"{CHAT_PROMPT}\n\n<sources>\n{context}\n</sources>" if numbered else \
-            f"{CHAT_PROMPT}\n\n<sources>\n(no passages were found)\n</sources>"
-        prior = [{"role": m["role"], "content": m["content"]} for m in history[-10:]]
-        return _complete(engine, system, question, history=prior, max_tokens=1500)
+        llm = models.llm()
+        # Opt-in: on this CPU a tool-calling model (qwen3:4b) took ~8 minutes an answer and called no tool, and the
+        # retrieval and mastery hooks already give the model what the tools would.
+        if config.flag("COMPANION_TOOL_CALLING") and llm.supports_tools():
+            return _tool_loop(ctx, llm, [{"role": "system", "content": system}, *prior,
+                                         {"role": "user", "content": question}], model_hooks.TOOLS)
+        return _complete(engine, system, question, history=prior, max_tokens=1500, task="chat")
 
     def fallback():
-        return offline.answer_from(question, numbered, sources) if covered else NOT_COVERED
+        reply = offline.answer_from(question, numbered, ctx.request["sources"]) if covered else NOT_COVERED
+        if intent == "socratic" and covered:
+            reply += "\n\nWhat do you think the key idea here is? Try putting it in your own words."
+        return reply
 
-    if not covered and engine_name() == "offline":
-        reply, engine = NOT_COVERED, "offline"
-    else:
-        reply, engine = _with_fallback("chat", model, fallback)
-    reply, used, invalid = rag.resolve(reply, numbered)
-    reply, uncited = rag.strip_general_citations(reply)
-    if uncited:   # a general answer beyond the material keeps no source either
-        used = [u for u in used if u["loc"] in reply]
-    if not used and engine == "offline" and covered:   # the offline engine cites lines, not numbers
-        from . import evaluation
+    reply, ctx.engine = _with_fallback("chat", model, fallback)
+    return reply
 
-        cited = re.findall(r"\[[^\]]+\]", reply)
-        used = [{**r, "cited": True} for r in retrieved if any(evaluation.contains(r, c) for c in cited)]
-    return {"reply": reply, "sources": used, "retrieved": retrieved, "engine": engine, "covered": covered,
-            "invalid_citations": invalid, "graph_terms": [w for w in expanded[len(question):].split() if w] if lexical else [],
-            "concepts": named, "related": related,
+
+def _tool_loop(ctx, llm, messages: list[dict], registry, rounds: int = 3) -> str:
+    """Let a tool-calling model ask for allow-listed tools (at most `rounds` times) before it answers."""
+    from platform_core.hooks import ToolNotAllowed
+
+    for _ in range(rounds):
+        try:
+            turn = llm.chat_tools(messages, registry.schemas())
+        except models.ModelError as exc:
+            raise AIError(str(exc)) from exc
+        if not turn["tool_calls"]:
+            if not turn["content"]:
+                raise AIError("the local model returned no text")
+            return turn["content"]
+        messages.append({"role": "assistant", "content": turn["content"],
+                         "tool_calls": [{"function": {"name": c["name"], "arguments": c["arguments"]}}
+                                        for c in turn["tool_calls"]]})
+        for call in turn["tool_calls"]:
+            try:
+                result = registry.call(ctx, call["name"], call["arguments"] or {})
+            except ToolNotAllowed as exc:
+                result = {"error": str(exc)}
+            messages.append({"role": "tool", "tool_name": call["name"], "content": json.dumps(result)[:4000]})
+    raise AIError("the model kept asking for tools without answering")
+
+
+def answer_question(question: str, sources: list[dict], history: list[dict], retrieve: Retriever | None = None,
+                    k: int = RAG_K, with_text: bool = False, graph: dict | None = None,
+                    graph_expand: bool | None = None, mode: str | None = None, mastery: dict | None = None,
+                    listeners: list | None = None) -> dict:
+    """The RAG pipeline, as the lesson_chat hook pipeline (companion/hooks.py): sanitise → guard → route the
+    intent → transform the query → retrieve → (mastery) → generate → repair a quiz → resolve and verify
+    citations → check unsupported specifics.
+
+    Returns {"reply", "sources" (the passages the answer cites), "retrieved" (all passages given to the
+    model), "engine", "covered", "invalid_citations", "seconds": {"retrieval", "generation"}, "intent",
+    "hooks" (the trace), "flags", "unsupported", "proposed_actions", "citations_removed"}."""
+    from platform_core.hooks import HookContext
+
+    from . import hooks as model_hooks
+
+    t0 = time.time()
+    ctx = HookContext("lesson_chat", request={"question": question, "sources": sources, "history": history,
+                                              "retrieve": retrieve, "k": k, "graph": graph, "graph_expand": graph_expand,
+                                              "mode": mode, "mastery": mastery}, listeners=list(listeners or []))
+    marks: dict[str, float] = {}
+    ctx.listeners.append(lambda event, data: marks.setdefault(event, time.time()))
+    model_hooks.chat_pipeline().run(ctx, _chat_model)
+    numbered = ctx.state.get("numbered", [])
+    retrieved = [{key: v for key, v in s.items() if key != "text" or with_text} for s in numbered]
+    t1 = marks.get("status", time.time())
+    expanded, query = ctx.state.get("lexical_query") or "", ctx.state.get("retrieval_query", "")
+    return {"reply": ctx.output if isinstance(ctx.output, str) else str(ctx.output or ""),
+            "sources": ctx.state.get("used", []), "retrieved": retrieved, "engine": ctx.engine or "rules",
+            "covered": ctx.state.get("covered", False), "invalid_citations": ctx.state.get("invalid_citations", 0),
+            "citations_removed": ctx.state.get("invalid_citations", 0) + ctx.state.get("locators_removed", 0),
+            "graph_terms": expanded[len(query):].split() if expanded else [],
+            "concepts": ctx.state.get("concepts", []), "related": ctx.state.get("related", []),
+            "intent": ctx.state.get("intent", "explain"), "hooks": ctx.trace, "flags": ctx.flags,
+            "unsupported": ctx.state.get("unsupported", []), "proposed_actions": ctx.state.get("proposed_actions", []),
             "seconds": {"retrieval": round(t1 - t0, 3), "generation": round(time.time() - t1, 3)}}
 
 
@@ -586,7 +675,7 @@ def evaluate_explanation(term: str, definition: str, context: str, text: str):
                   "gaps are short phrases. feedback is 2-3 encouraging, specific sentences. model_answer is a "
                   "simple explanation a beginner would understand.")
         return _complete(engine, "You are a fair, encouraging tutor grading a student's explanation.", prompt,
-                         schema=EXPLANATION_SCHEMA, max_tokens=1024)
+                         schema=EXPLANATION_SCHEMA, max_tokens=1024, task="explain_back")
 
     return _with_fallback("evaluate", model, lambda: offline.evaluate_explanation(term, definition, context, text))
 
@@ -597,7 +686,7 @@ def learning_report(stats: dict):
                   f"{json.dumps(stats, indent=1)}\n\nWrite a short learning report: a one-sentence headline, "
                   "strengths, weak areas, and 3-5 concrete recommendations for their next study session.")
         return _complete(engine, "You are a learning coach who gives specific, actionable advice.", prompt,
-                         schema=REPORT_SCHEMA, max_tokens=1024)
+                         schema=REPORT_SCHEMA, max_tokens=1024, task="report")
 
     return _with_fallback("report", model, lambda: offline.learning_report(stats))
 
@@ -610,6 +699,6 @@ def grade_answer(question: str, model_answer: str, response: str):
                   "right; wording doesn't matter, wrong statements cost points. strengths and gaps are short "
                   "phrases. feedback is 1-2 specific sentences. model_answer repeats the model answer.")
         return _complete(engine, "You are a fair tutor marking a short answer.", prompt, schema=EXPLANATION_SCHEMA,
-                         max_tokens=600)
+                         max_tokens=600, task="grade")
 
     return _with_fallback("grade", model, lambda: offline.evaluate_explanation("", model_answer, "", response))

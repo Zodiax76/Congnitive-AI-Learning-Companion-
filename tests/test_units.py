@@ -214,7 +214,7 @@ def test_long_material_is_condensed_part_by_part(monkeypatch):
 def test_very_long_material_is_condensed_until_it_fits(monkeypatch):
     said = []
 
-    def complete(engine, system, user, *, schema=None, max_tokens=4096, history=None):
+    def complete(engine, system, user, *, schema=None, max_tokens=4096, history=None, **kw):
         return {"title": "Part", "summary": "notes " * 400, "points": [], "terms": []}
 
     monkeypatch.setattr(ai, "_complete", complete)
