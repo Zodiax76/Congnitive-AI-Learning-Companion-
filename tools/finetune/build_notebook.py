@@ -31,18 +31,23 @@ md(f"""
 
 # Fine-tuning the Cognitive Companion's tutor model (Gemma 3 4B)
 
-**What this notebook does.** The Companion answers a student's questions from their own study material, and marks
-their typed answers. Both jobs go to a local model, **Gemma 3 4B**, run by the Companion's own Ollama. This notebook
-fine-tunes that model on the two jobs, using **the app's own prompts**, captured from its code:
+**What this notebook does.** The Companion answers a student's questions from their own study material, tutors them
+Socratically, quizzes them and marks their typed answers. These jobs go to a local model, **Gemma 3 4B**, run by the
+Companion's own Ollama. This notebook fine-tunes that model on four jobs (dataset v2), using **the app's own
+prompts**, captured from its code:
 
 1. **Answer from the sources, and cite them.** The app retrieves passages, numbers them `[S1]`, `[S2]`... and asks
    for an answer that cites every claim. When the passages don't cover the question, the model must say so plainly
    rather than invent an answer.
 2. **Mark a short answer.** Given the question, the model answer and the student's answer, it returns marks out of
    100, strengths, gaps and one or two sentences of feedback, as JSON.
+3. **Tutor Socratically.** When the student wants to work it out, it names the idea the question rests on (cited),
+   gives at most one hint, and asks ONE guiding question, in at most three sentences, without giving the answer away.
+4. **Write a quiz.** Three multiple-choice questions from the sources, at least two Bloom levels, as JSON, each
+   explanation citing its source. The app's own repair step must accept them unchanged.
 
 **The data.** 174 passages from 30 Wikipedia articles (CC BY-SA, listed in `finetune/dataset/SOURCES.md`), with 209
-questions and 141 student answers written and marked against them. Each question is placed among unrelated
+questions, 141 student answers written and marked against them, a Socratic turn for every question and 120 quizzes. Each question is placed among unrelated
 passages at random positions, so the model must find the right source rather than learn that it is always `[S1]`.
 Each also appears once with its passages removed, so it learns to decline.
 
@@ -55,7 +60,7 @@ Google Drive as it goes, so if Colab disconnects, **Run all** again and it carri
 **What you need.**
 1. A **T4 GPU**: **Runtime → Change runtime type → T4 GPU → Save**.
 2. Three files from the PC, in `F:\\Dhruv\\Dhruv\\Msc IT\\CognitiveCompanion\\finetune\\dataset\\` on the
-   `finetune` branch: `companion_train.jsonl`, `companion_valid.jsonl` and `companion_test.jsonl`.
+   `finetune` branch: `companion2_train.jsonl`, `companion2_valid.jsonl` and `companion2_test.jsonl`.
 
 **Then:** **Runtime → Run all**. Step 4 asks for the three files and to connect Google Drive.
 """)
@@ -94,22 +99,22 @@ md("""
 ## Step 3 - Settings
 
 - **BASE_MODEL** - Gemma 3 4B Instruct, the model the Companion uses today (`gemma3:4b` in Ollama).
-- **MAX_SEQ_LENGTH** - the examples were measured with Gemma's tokenizer: the longest is 2,044 tokens of prompt plus
-  at most 114 of answer, so 2,304 fits every one without cutting any off.
-- **EPOCHS** - passes over the 1,237 training examples. Two: the validation loss (step 10) shows whether that was
+- **MAX_SEQ_LENGTH** - the examples were measured with Gemma's tokenizer: the longest is a quiz of 2,300 tokens
+  (1,885 of prompt, 487 of answer, at most), so 2,432 fits every one without cutting any off.
+- **EPOCHS** - passes over the 1,821 training examples. Two: the validation loss (step 10) shows whether that was
   too many.
-- **SCORE_SAMPLES** - how many of the 124 test examples are scored before and after. All 124 take about 15 minutes
-  each time; 60 halves that, at the cost of a less precise score.
+- **SCORE_SAMPLES** - how many of the 204 test examples are scored before and after. All 204 take about 30-40
+  minutes each time (quizzes are long); fewer is quicker, at the cost of a less precise score.
 """)
 code(r"""
 BASE_MODEL     = "unsloth/gemma-3-4b-it"
-MAX_SEQ_LENGTH = 2304
+MAX_SEQ_LENGTH = 2432
 EPOCHS         = 2
 LEARNING_RATE  = 2e-4
 LORA_R         = 16
 LORA_ALPHA     = 16
-SCORE_SAMPLES  = 124
-OUTPUT_NAME    = "companion-gemma3-4b-ft"
+SCORE_SAMPLES  = 204
+OUTPUT_NAME    = "companion-gemma3-4b-ft2"
 SEED           = 3407
 """)
 
@@ -118,9 +123,10 @@ md("""
 
 Pick **all three** files when the button appears (hold Ctrl):
 
-- `companion_train.jsonl` - 1,237 examples the model learns from (1,127 answers, 161 of them declines; 110 markings).
-- `companion_valid.jsonl` - 51 used to watch for over-training while it learns (the subject Mitosis, held out).
-- `companion_test.jsonl` - 124 it never sees in training, used for the before-and-after score.
+- `companion2_train.jsonl` - 1,821 examples the model learns from: 1,127 answers (161 of them declines), 110
+  markings, 376 Socratic turns (54 of them declines) and 208 quizzes.
+- `companion2_valid.jsonl` - 83 used to watch for over-training while it learns (the subject Mitosis, held out).
+- `companion2_test.jsonl` - 204 it never sees in training, used for the before-and-after score.
 
 Each line is one conversation exactly as the app sends it: the app's instructions with the numbered sources, any
 earlier turns of the chat, the student's question, and the answer it should give.
@@ -137,14 +143,14 @@ DRIVE_DIR = "/content/drive/MyDrive/companion-finetune"
 os.makedirs(DRIVE_DIR, exist_ok=True)
 
 uploaded = files.upload()
-need = {"companion_train.jsonl", "companion_valid.jsonl", "companion_test.jsonl"}
+need = {"companion2_train.jsonl", "companion2_valid.jsonl", "companion2_test.jsonl"}
 if need - set(uploaded):
     raise SystemExit(f"Please also upload: {', '.join(sorted(need - set(uploaded)))}")
 
 def read_jsonl(name):
     return [json.loads(line) for line in uploaded[name].decode("utf-8").splitlines() if line.strip()]
 
-train_rows, valid_rows, test_rows = (read_jsonl(f"companion_{s}.jsonl") for s in ("train", "valid", "test"))
+train_rows, valid_rows, test_rows = (read_jsonl(f"companion2_{s}.jsonl") for s in ("train", "valid", "test"))
 print(len(train_rows), "train |", len(valid_rows), "valid |", len(test_rows), "test")
 example = next(r for r in train_rows if r["task"] == "chat" and r["covered"])
 print("\nOne example - question:", example["messages"][-2]["content"])
@@ -264,6 +270,17 @@ For each test example the model writes its reply, which is scored the way the ap
 - **pass/fail agrees** - its mark and the reference mark are on the same side of the app's 60-mark pass line;
 - **mean score error** - how far its mark is from the reference mark, out of 100.
 
+**Socratic tutoring**
+- **tutor OK** - all of: it cites an existing source, asks exactly one question and ends with it, uses at most three
+  sentences, doesn't use any of the words that would give the answer away, and doesn't wrongly decline;
+- when the material doesn't cover the question, **declined**, as for answers.
+
+**Quizzes**
+- **valid JSON** - exactly three questions, each with every field the app's schema needs;
+- **well formed** - multiple choice with 4 distinct options, an answer letter, a known Bloom level and difficulty;
+- **two Bloom levels**, and **cited** / **right sources** - every explanation cites a source that is really there,
+  and one the written quiz uses.
+
 The scoring code below is `tools/finetune/score_companion.py` from the repository, copied in unchanged, so the
 numbers here mean the same as the ones `eval_companion.py` prints on the PC (step 13). Replies here are greedy
 (the most likely word each time); the app uses temperature 0.2 with a fixed seed, which is nearly the same.
@@ -275,7 +292,7 @@ import time
 def reply_for(row, max_new_tokens=None):
     prompt, _ = layout(row["messages"])
     inputs = text_tokenizer(prompt, add_special_tokens=True, return_tensors="pt").to("cuda")
-    limit = max_new_tokens or (300 if row["task"] == "grade" else 250)
+    limit = max_new_tokens or {"grade": 300, "quiz": 640, "socratic": 160}.get(row["task"], 250)
     with torch.no_grad():
         out = model.generate(**inputs, max_new_tokens=limit, do_sample=False, eos_token_id=END_ID)
     return text_tokenizer.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
@@ -331,7 +348,7 @@ model (`attention_mask` 0) and by the learning step (label `-100`).
 
 Two numbers are printed as it trains:
 - **training loss** falls as it learns;
-- **validation loss** is on the 51 validation examples it doesn't learn from. If it starts rising while the training
+- **validation loss** is on the 83 validation examples it doesn't learn from. If it starts rising while the training
   loss keeps falling, the model is memorising rather than learning.
 
 One example per step at a time, with 8 added up before each update: Gemma's vocabulary of 262,000 words makes every
@@ -507,17 +524,18 @@ md("""
 The files go to **My Drive → companion-finetune** (leave out the `checkpoints` folder, which is only for resuming).
 Download the rest and put it in:
 
-`F:\\Dhruv\\Dhruv\\Msc IT\\CognitiveCompanion-env\\models\\companion-gemma3-4b-ft\\`
+`F:\\Dhruv\\Dhruv\\Msc IT\\CognitiveCompanion-env\\models\\companion-gemma3-4b-ft2\\`
 
 Then in PowerShell, in the CognitiveCompanion folder:
 
 ```powershell
-.\\tools\\finetune\\install_model.ps1
+.\\tools\\finetune\\install_model.ps1 -Folder ..\\CognitiveCompanion-env\\models\\companion-gemma3-4b-ft2 `
+    -Name companion-gemma3:4b-ft2 -Data finetune\\dataset\\companion2_test.jsonl
 ```
 
-That adds it as `companion-gemma3:4b-ft` to **the Companion's own** Ollama (port 11435) and runs
-`tools/finetune/eval_companion.py` on the test set, through the app's real model client. To use it in the app, set
-`COMPANION_LLM=companion-gemma3:4b-ft` in `.env` and restart.
+That adds it to **the Companion's own** Ollama (port 11435) and runs `tools/finetune/eval_companion.py` on the
+test set, through the app's real model client. To use it in the app, set `COMPANION_LLM` in `.env` to the model's
+name and restart.
 """)
 code(r"""
 import shutil
@@ -527,7 +545,7 @@ for f in gguf + ["Modelfile", f"{OUTPUT_NAME}-loss.png"]:
     shutil.copy(f, target)
 shutil.copytree(f"{OUTPUT_NAME}-lora", f"{target}/{OUTPUT_NAME}-lora", dirs_exist_ok=True)
 with open(f"{target}/run-summary.json", "w") as out:
-    json.dump({"base_model": BASE_MODEL, "epochs": EPOCHS, "learning_rate": LEARNING_RATE,
+    json.dump({"dataset": "companion2", "base_model": BASE_MODEL, "epochs": EPOCHS, "learning_rate": LEARNING_RATE,
                "lora_r": LORA_R, "lora_alpha": LORA_ALPHA, "max_seq_length": MAX_SEQ_LENGTH,
                "train": len(train_rows), "scored": len(score_rows), "gguf": os.path.basename(gguf[0]),
                "gguf_add_space_prefix": space_prefix,

@@ -16,7 +16,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from companion import offline, practice                          # noqa: E402
+from companion import offline, practice, rag                     # noqa: E402
 
 DATA = ROOT / "finetune" / "dataset"
 CITE = re.compile(r"\[P:([a-z0-9-]+)\]")
@@ -43,6 +43,8 @@ def check_socratic(item, sources, qa) -> list[str]:
         p.append("the tutor turn doesn't end with its guiding question")
     if tutor.count("?") != 1:
         p.append(f"the tutor turn has {tutor.count('?')} question marks; exactly one")
+    if rag._DECLINED.search(CITE.sub("", tutor)):
+        p.append("the app reads this as a decline (rag._DECLINED, e.g. \"doesn't mention\"); reword it")
     if len(sentences(tutor)) > 3:
         p.append(f"{len(sentences(tutor))} sentences; at most three")
     cited = CITE.findall(tutor)

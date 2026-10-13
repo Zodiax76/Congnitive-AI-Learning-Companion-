@@ -24,6 +24,9 @@
   Where the .gguf and Modelfile are. Default: ..\CognitiveCompanion-env\models\companion-gemma3-4b-ft
 .PARAMETER Name
   The Ollama model name to create. Default: companion-gemma3:4b-ft
+.PARAMETER Data
+  The test file to score, relative to the repository. Default: v1's finetune\dataset\companion_test.jsonl
+  (124 examples). For a model trained on dataset v2: finetune\dataset\companion2_test.jsonl (204).
 .PARAMETER Limit
   Score only the first N test examples (all 124 take one to three hours on this PC's CPU).
 .PARAMETER SkipEval
@@ -33,6 +36,7 @@
 param(
     [string]$Folder = "",
     [string]$Name = "companion-gemma3:4b-ft",
+    [string]$Data = "",
     [int]$Limit = 0,
     [switch]$SkipEval
 )
@@ -90,8 +94,9 @@ $env:COMPANION_ENGINE = "ollama"
 Push-Location $Repo
 & $Python -m tools.finetune.eval_companion --model $Name --probe-only
 if (-not $SkipEval) {
-    Write-Host "`nScoring it on the test set (one to three hours on this PC for all 124)..." -ForegroundColor White
+    Write-Host "`nScoring it on the test set (one to three hours on this PC)..." -ForegroundColor White
     $evalArgs = @("-m", "tools.finetune.eval_companion", "--model", $Name)
+    if ($Data) { $evalArgs += @("--data", $Data) }
     if ($Limit -gt 0) { $evalArgs += @("--limit", "$Limit") }
     & $Python @evalArgs
 }

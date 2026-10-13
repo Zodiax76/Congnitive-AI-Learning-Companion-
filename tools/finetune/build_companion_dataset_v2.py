@@ -86,7 +86,8 @@ def socratic_example(item: dict, q: dict, sources: dict, rng: random.Random, cov
         target = rng.choice(v1.DECLINES).format(topic=q["topic"], subjects=joined)
         assert rag._DECLINED.search(target), target
     assert seen["system"].startswith(ai.SOCRATIC_PROMPT), "not the Socratic prompt"
-    return {"task": "socratic", "covered": covered, "question_id": q["id"], "messages": [
+    # reveal: the words that would give the answer away; score_companion checks a reply withholds them.
+    return {"task": "socratic", "covered": covered, "question_id": q["id"], "reveal": item["reveal"], "messages": [
         {"role": "system", "content": seen["system"]}, *seen["history"],
         {"role": "user", "content": seen["user"]}, {"role": "assistant", "content": target}]}
 

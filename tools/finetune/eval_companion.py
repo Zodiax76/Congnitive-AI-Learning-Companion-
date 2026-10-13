@@ -46,7 +46,8 @@ from tools.finetune import score_companion as sc                 # noqa: E402
 
 DATA = ROOT / "finetune" / "dataset" / "companion_test.jsonl"
 RESULTS = ROOT / "finetune" / "results"
-MAX_TOKENS = {"chat": 1500, "grade": 600}       # what answer_question and grade_answer allow
+MAX_TOKENS = {"chat": 1500, "grade": 600, "socratic": 1500, "quiz": 1800}   # what the app allows each call
+SCHEMAS = {"grade": ai.EXPLANATION_SCHEMA, "quiz": ai.CHAT_QUIZ_SCHEMA}        # and the JSON it asks for
 
 
 def space_prefix(host: str, model: str) -> bool:
@@ -63,6 +64,8 @@ def main(argv=None) -> int:
     ap.add_argument("--model", required=True)
     ap.add_argument("--limit", type=int, default=0, help="score only the first N examples")
     ap.add_argument("--probe-only", action="store_true", help="only report the tokeniser check")
+    ap.add_argument("--data", type=pathlib.Path, default=DATA,
+                    help="test file (default v1's companion_test.jsonl; v2 is finetune/dataset/companion2_test.jsonl)")
     a = ap.parse_args(argv)
 
     host = config.ollama_host()
@@ -76,12 +79,12 @@ def main(argv=None) -> int:
     if a.probe_only:
         return 0
 
-    rows = [json.loads(l) for l in DATA.read_text(encoding="utf-8").splitlines() if l.strip()]
+    rows = [json.loads(l) for l in a.data.read_text(encoding="utf-8").splitlines() if l.strip()]
     rows = rows[:a.limit] if a.limit else rows
     results, records, seconds = [], [], []
     for i, row in enumerate(rows, 1):
         started = time.time()
-        schema = ai.EXPLANATION_SCHEMA if row["task"] == "grade" else None
+        schema = SCHEMAS.get(row["task"])
         try:
             reply, error = llm.chat(row["messages"][:-1], schema=schema, max_tokens=MAX_TOKENS[row["task"]]), ""
         except ModelError as exc:
@@ -92,15 +95,17 @@ def main(argv=None) -> int:
         records.append({"question_id": row["question_id"], "task": row["task"], "covered": row.get("covered"),
                         "reply": reply, "error": error, "target": row["messages"][-1]["content"],
                         "score": result, "seconds": round(seconds[-1], 1), "stats": llm.last_stats})
-        print(f"  {i}/{len(rows)} {row['task']:5s} {seconds[-1]:5.1f}s {json.dumps(result)}")
+        print(f"  {i}/{len(rows)} {row['task']:8s} {seconds[-1]:5.1f}s {json.dumps(result)}")
 
     summary = sc.summarise(results)
     summary["median_seconds"] = round(statistics.median(seconds), 2)
     print(sc.report(summary, f"{a.model} on {len(rows)} test examples (median {summary['median_seconds']} s each)"))
 
     RESULTS.mkdir(parents=True, exist_ok=True)
-    out = RESULTS / f"companion-{a.model.replace(':', '_').replace('/', '_')}-{datetime.date.today()}.json"
+    data = "" if a.data.resolve() == DATA.resolve() else f"-{a.data.stem}"       # v1's reports keep their names
+    out = RESULTS / f"companion-{a.model.replace(':', '_').replace('/', '_')}{data}-{datetime.date.today()}.json"
     out.write_text(json.dumps({"model": a.model, "host": host, "date": str(datetime.date.today()),
+                               "data": a.data.resolve().relative_to(ROOT).as_posix(),
                                "examples": len(rows), "space_prefix": prefix, "summary": summary,
                                "settings": llm.settings(), "replies": records}, indent=1, ensure_ascii=False),
                    encoding="utf-8")
