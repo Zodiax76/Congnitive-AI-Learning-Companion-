@@ -3,7 +3,14 @@
 The passages in `sources.jsonl` are excerpts of the Wikipedia articles below, at the revisions listed,
 used under the **Creative Commons Attribution-ShareAlike 4.0** licence
 (https://creativecommons.org/licenses/by-sa/4.0/). They were split into passages and are otherwise
-unchanged. The datasets built from them (`companion_*.jsonl`) are shared under the same licence.
+unchanged. The Working memory revision carries a vandalised sentence ("It was renamed the awareness buffer in
+2026.") in `working-memory-3`, found on 14 Oct 2026. `sources.jsonl` keeps it, exactly as captured.
+- Dataset v1 (`companion_*.jsonl`) includes it, but only in retrieved passages (49 training, 1 validation and 2 test
+  conversations), never in a target reply.
+- Dataset v2 (`companion2_*.jsonl`) removes it as it loads the passages (`REDACTIONS` in
+  `tools/finetune/build_companion_dataset_v2.py`).
+
+The datasets built from these passages are shared under the same licence.
 
 | Article | Revision | Passages |
 |---|---|---|
