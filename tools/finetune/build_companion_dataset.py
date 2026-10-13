@@ -100,7 +100,7 @@ def capture(call):
     """Run one app call with ai._complete intercepted; return what it would have sent the model."""
     seen: dict = {}
 
-    def fake(engine, system, user, *, schema=None, max_tokens=4096, history=None):
+    def fake(engine, system, user, *, schema=None, max_tokens=4096, history=None, **kw):   # task= since phase 17
         seen.update(system=system, user=user, history=list(history or []), schema=schema)
         return {} if schema else "(captured)"
 
@@ -154,7 +154,7 @@ def chat_example(q, sources, rng, covered: bool, split: str, history_q=None) -> 
         history = [{"role": "user", "content": history_q["question"]},
                    {"role": "assistant", "content": located(history_q["answer"])}]
 
-    seen = capture(lambda: ai.answer_question(q["question"], [], history, retrieve=lambda question, k, lexical=None: hits))
+    seen = capture(lambda: ai.answer_question(q["question"], [], history, retrieve=lambda question, k, lexical_query=None: hits))
 
     if covered:
         target = cite(q["answer"], numbers)
