@@ -417,3 +417,11 @@ table.privacy { width: 100%; margin-bottom: 8px; }
 .yt-card #yt-open { white-space: nowrap; display: inline-block; }
 .yt-card.yt-pulse { animation: yt-flash .9s ease-out; }
 @keyframes yt-flash { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: 0 0 0 0 transparent; } }
+
+/* chat: what the hook pipeline did */
+.chat-modes { gap: 12px; flex-wrap: wrap; margin: 6px 0; align-items: center; }
+.answer-extras { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.warn-line { color: var(--warn, #b45309); }
+.hook-trace summary { cursor: pointer; color: var(--muted); }
+.hook-trace ol { margin: 6px 0 0 18px; padding: 0; }
+.hook-trace li { margin: 2px 0; }

@@ -301,12 +301,12 @@ sequenceDiagram
 1. `tabChat()` (app.js) — `send()` posts `POST /api/lessons/{lesson_id}/chat`. The gateway regex `^/api/lessons/\d+/chat$` routes it to chat.
 2. `post_chat()` ([chat/app.py](../services/chat/app.py)) — needs `chat:use`; `_material()` → HTTP `GET /internal/lessons/{lesson_id}/material` → learning `internal_material()` → `Access.load(need="interact", item="lecture")` and `_lesson_graph()`; returns title, segments and graph.
 3. `post_chat()` reads the last 10 messages from `lesson_chat` and decrypts them with `crypto.decrypt_text()`.
-4. `ai.answer_question()` ([ai.py](../companion/ai.py)) — with a graph: `graph.expand_query()` finds the concepts the question names, `graph.neighbours()` gives "related concepts". Graph-expanded keyword search is used only when `COMPANION_GRAPH_RETRIEVAL` is on.
-5. **Retrieve.** The `retrieve` function from `_retriever()` (chat) → HTTP `POST /internal/search` → rag `search()`: `vectors.store().passages()` loads the lesson's stored passages and vectors; `models.embedder().embed([question])`; `retrieval.rank()` ([retrieval.py](../companion/retrieval.py)) scores every passage with BM25 (`offline.BM25.scores()`) and cosine similarity, blended 0.8 meaning + 0.2 keywords, and returns the top 6. If rag cannot be reached, `ai._keyword_retrieve()` does BM25 only.
-6. **Build context.** `rag.build_context()` ([rag.py](../companion/rag.py)) numbers the passages `[S1]`, `[S2]` and orders them by time or page, within 12,000 characters. `rag.covered()` checks the best cosine is at least 0.30.
-7. **Generate.** `_with_fallback("chat", model, fallback)` — `model()` calls `_complete()` with `CHAT_PROMPT`, the sources and the history → `OllamaLLM.chat()`. The offline `fallback()` uses `offline.answer_from()` (quotes the best-matching sentences). If nothing is covered and the engine is offline, the reply is `NOT_COVERED`.
-8. **Ground citations.** `rag.resolve()` turns `[S2]` into the passage's real locator (for example `[12:32]`), drops citations of sources that were not given, and returns the list of sources used; `rag.strip_general_citations()` removes citations from a clearly labelled "general" answer.
-9. Back in `post_chat()`: `ground_citations()` removes any locator that is not in the lesson's segments (checked with `ingest.locator()`); both messages are stored encrypted with `crypto.encrypt_text()`.
+4. `ai.answer_question()` ([ai.py](../companion/ai.py)) runs the **`lesson_chat` hook pipeline** (`hooks.chat_pipeline()` in [companion/hooks.py](../companion/hooks.py), on the framework in [platform_core/hooks.py](../platform_core/hooks.py)); the learner's chosen `mode` and their `mastery` (sent by learning with the material) go in with the question. Each hook's time and note are recorded in the answer's trace.
+5. **Pre-execution hooks.** `sanitise_prompt` removes control characters and prompt or template markers; `input_guardrails` (critical) refuses requests to ignore or reveal the instructions without calling the model; `route_intent` chooses explain, socratic, quiz, review or small talk (small talk is answered there and then); `transform_query` adds the previous question to a short follow-up and, with `COMPANION_GRAPH_RETRIEVAL` on, `graph.expand_query()` terms to the keyword side.
+6. **Tool hooks.** `retrieve_passages`: the `retrieve` function from `_retriever()` (chat) → HTTP `POST /internal/search` → rag `search()`: `vectors.store().passages()`, `models.embedder().embed([question])`, `retrieval.rank()` ([retrieval.py](../companion/retrieval.py)) blending BM25 (`offline.BM25.scores()`) and cosine 0.2 / 0.8, top 6 (if rag cannot be reached, `ai._keyword_retrieve()`); then `rag.build_context()` ([rag.py](../companion/rag.py)) numbers the passages `[S1]`, `[S2]` in reading order within 12,000 characters, and `rag.covered()` checks the best cosine is at least 0.30. `mastery_lookup` makes the learner's weakest concepts in these passages the focus for guided and quiz answers; `propose_review` turns "remind me to review X" into a `schedule_review` proposal.
+7. **Model.** `ai._chat_model()` picks `CHAT_PROMPT`, `SOCRATIC_PROMPT` or `CHAT_QUIZ_PROMPT` (with `CHAT_QUIZ_SCHEMA`), adds the focus and the sources, and calls `_with_fallback()` → `_complete()` → `_generate()` → `OllamaLLM.chat()`; a tool-calling model goes through `_tool_loop()` with the allow-listed `hooks.TOOLS`. The offline fallback uses `offline.answer_from()`; if nothing is covered and the engine is offline, the reply is `NOT_COVERED`.
+8. **Post-execution hooks.** `repair_quiz_schema` and `render_quiz` (quiz intent: `practice.repair_questions()` with `bloom.reconcile()`, then a message with the answers last); `resolve_citations` (`rag.resolve()` turns `[S2]` into the passage's locator, drops citations of sources not given; `rag.strip_general_citations()`); `verify_locators` (`rag.verify_locators()`: every locator must exist in the lesson's segments); `check_hallucination` (`textmetrics.novel_specifics()` flags numbers and named terms the passages don't contain).
+9. Back in `post_chat()`: both messages are stored encrypted with `crypto.encrypt_text()`, the assistant's with its sources, intent, hook trace, flags and proposed actions; the response returns them too.
 10. `tabChat()` draws the reply with `md()` and the source list; `linkLocators()` makes `[12:30]` clickable, and the document-wide click handler calls `seek()` to jump the player.
 
 ```mermaid
@@ -320,17 +320,18 @@ sequenceDiagram
     C->>L: GET /internal/lessons/ID/material
     L->>L: Access.load interact lecture
     L-->>C: segments and knowledge graph
-    C->>C: ai.answer_question
+    C->>C: ai.answer_question runs the lesson_chat hooks
+    C->>C: pre hooks sanitise, guard, route intent, transform query
     C->>R: POST /internal/search
     R->>O: embed the question
     R->>R: retrieval.rank hybrid BM25 plus cosine
     R-->>C: top 6 passages
     C->>C: rag.build_context numbered S1 to S6
-    C->>O: chat with CHAT_PROMPT and sources
+    C->>O: chat with the intent's prompt and sources
     O-->>C: reply citing S numbers
-    C->>C: rag.resolve and ground_citations
+    C->>C: post hooks resolve and verify citations, flag unsupported specifics
     C->>C: store both messages encrypted
-    C-->>B: reply, sources, related concepts
+    C-->>B: reply, sources, intent, hook trace, flags
     B->>B: linkLocators and seek on click
 ```
 
@@ -607,7 +608,8 @@ The biggest service: lessons, the study kit, practice and review, sharing, progr
 | `_ids()` | Parses "1,2,3" into ints. | internal endpoints | — |
 | `GET /internal/topics` → `internal_topics()` | Study topics per user. | users `_topics()` | — |
 | `GET /internal/groups/share-counts` → `internal_share_counts()` | Shares per group. | users `list_groups()` | `_ids()` |
-| `GET /internal/lessons/{lesson_id}/material` → `internal_material()` | Lesson text and graph for chat, after an interact check. | chat `_material()` | `Access.load()`, `_lesson_graph()` |
+| `GET /internal/lessons/{lesson_id}/material` → `internal_material()` | Lesson text, graph and the learner's own concept mastery for chat, after an interact check. | chat `_material()` | `Access.load()`, `_lesson_graph()`, `learning.concept_mastery()` |
+| `POST /api/lessons/{lesson_id}/review-concept` → `review_concept()` (`ConceptIn`) | Makes a concept's flashcards due now: what a confirmed `schedule_review` proposal from the chat does. 404 if the lesson has no cards on it. | HTTP from `tabChat()`'s Confirm button | `Access.load(item="flashcards")`, `db.placeholders()` |
 | `ordinal_concept()` | "the third concept" → 3. | `internal_reference()` | — |
 | `normal_loc()` | "18:42" or "page 14" → `[18:42]` or `[p. 14]`. | `internal_reference()` | — |
 | `GET /internal/lessons/{lesson_id}/reference` → `internal_reference()` | Resolves what a message reference points at. | chat `_reference()` | `Access.load()`, `shared_analysis()`, `ordinal_concept()`, `normal_loc()` |
@@ -668,7 +670,7 @@ Chat with a lesson, group chat, private messages, and live events. Message text 
 | `Hub.publish()` | Fire-and-forget send from any thread. | `_post_group()`, `send_direct()` | `Hub.send()` |
 | `WS /ws` → `websocket()` | Accepts a socket after checking the JWT; answers "ping". | gateway `websocket_proxy()` | `security.verify_access_token()`, `Hub.add()`, `Hub.remove()` |
 | `POST /internal/events` → `publish_event()` | Other services push an event to users. | learning `store.set_status()`; users `request_connection()`, `answer_request()` | `Hub.send()` |
-| `ground_citations()` | Removes locators the lesson does not contain (`LOCATOR` regex). | `post_chat()`, `post_group_message()` | `ingest.locator()` |
+| `ground_citations()` | Removes locators the lesson does not contain; now a wrapper of `rag.verify_locators()`, which the pipeline's `verify_locators` hook calls. | kept for callers | `rag.verify_locators()` |
 | `_retriever()` | Returns a `retrieve()` function that searches through rag, or falls back to keywords. | `post_chat()`, `post_group_message()` | HTTP `POST /internal/search` (rag), `ai._keyword_retrieve()` |
 | `_material()` | Lesson text and graph from learning, with the access check. | `get_chat()`, `post_chat()`, `clear_chat()` | HTTP `GET /internal/lessons/{lesson_id}/material` |
 | `GET /api/lessons/{lesson_id}/chat` → `get_chat()` | The user's chat history with a lesson. | app.js `tabChat()` | `_material()`, `crypto.decrypt_text()` |
@@ -788,6 +790,19 @@ Machine metrics: CPU, RAM, GPU, disk, database sizes, vector DB size, Ollama mem
 | `_size_mb()`, `ollama_mb()` | Size of a file/folder; memory of Ollama processes. | `snapshot()` | — |
 | `snapshot()` | All numbers as a dict. | gateway `admin_monitoring()`, `Collector.collect()` | the above, `config.data_dir()` |
 | `Collector.collect()` | Exports the snapshot as Prometheus gauges at scrape time. | Prometheus registry | `snapshot()` |
+
+#### platform_core/hooks.py — [hooks.py](../platform_core/hooks.py)
+
+The Hook API: lifecycle interceptors around every model call. A `HookContext` (request, state, output, engine, flags, trace) passes through pre → tools → model → post; a hook is `fn(ctx) -> note or None`. A failing hook is recorded and skipped, a critical one stops the request. See [phase-17/HOOKS.md](phase-17/HOOKS.md).
+
+| Function / class | What it does | Called by | Calls |
+|---|---|---|---|
+| `HookContext` (`finish()`, `flag()`, `emit()`) | One model call's request, shared state, output and trace; `finish()` answers without the model, `flag()` adds a warning, `emit()` tells listeners (status, sources, citations, done). | `ai.answer_question()`, `ai._complete()`, every hook | listeners |
+| `hook()` | Gives a hook function its display name and `critical` flag. | `companion/hooks.py` | — |
+| `ModelHookPipeline` (`pre()`, `tools()`, `post()`, `on_event()`, `describe()`, `run()`) | Registers hooks by stage and runs pre → tools → model → post, recording each hook in `ctx.trace` and the log. | `hooks.chat_pipeline()`, `hooks.generation_pipeline()` | `_add()`, `_stage()`, `_record()` |
+| `_add()`, `_stage()`, `_record()` | Register hooks; run one stage (skipping a failing hook, raising `HookError` for a critical one); record timing and note. | `ModelHookPipeline` | `logs.event()` |
+| `HookError`, `ToolNotAllowed` | A critical hook failed; a model asked for a tool that isn't registered. | `_stage()`; `ToolRegistry.call()` | — |
+| `Tool`, `ToolRegistry` (`schemas()`, `call()`) | The allow-list of tools a model may call; a tool that writes becomes a proposal the learner confirms instead of running. | `hooks.TOOLS`, `ai._tool_loop()` | the tool's function |
 
 #### platform_core/http.py — [http.py](../platform_core/http.py)
 
@@ -942,7 +957,7 @@ The model abstraction layer. Code asks for a capability, not a product; provider
 
 #### platform_core/models/base.py — [base.py](../platform_core/models/base.py)
 
-Interfaces every provider implements: `LanguageModel` (`available()`, `version()`, `settings()`, `chat()`), `Embedder` (`available()`, `embed()`), `SpeechToText` (`available()`, `transcribe()`), `TextReader` (`available()`, `read()`), and `ModelError`, which callers catch to fall back instead of failing.
+Interfaces every provider implements: `LanguageModel` (`available()`, `version()`, `settings()`, `chat()`, and optionally `supports_tools()` / `chat_tools()` for tool calling, off by default), `Embedder` (`available()`, `embed()`), `SpeechToText` (`available()`, `transcribe()`), `TextReader` (`available()`, `read()`), and `ModelError`, which callers catch to fall back instead of failing.
 
 #### platform_core/models/ollama.py — [ollama.py](../platform_core/models/ollama.py)
 
@@ -955,6 +970,7 @@ Ollama providers for the project's own instance. A non-local host is refused (un
 | `installed()` | Installed models and digests (`/api/tags`), cached 10 s. | `OllamaLLM.available()`, `version()`, `OllamaEmbedder.available()`, gateway `admin_status()` | `permitted()` |
 | `OllamaLLM.from_config()`, `available()`, `version()`, `settings()` | Build from settings; is the model installed; its digest; its options. | `models.llm()`, `ai.status()`, `ai.provenance()` | `installed()` |
 | `OllamaLLM.chat()` | Calls Ollama's `/api/chat` with the messages, optional JSON schema (`format`), context size grown to fit; records metrics and a `model.chat` event; raises `ModelError` on failure, cut-off or empty reply. | `ai._generate()` | `_guard()`, `stats()`, `metrics.Timer`, `logs.event()` |
+| `OllamaLLM.supports_tools()`, `chat_tools()` | Whether the model can call tools (Ollama `/api/show` capabilities, cached 10 min); one chat turn with tools offered, returning content and tool calls. | `ai._chat_model()`, `ai._tool_loop()` | `permitted()`, `_guard()`, `stats()` |
 | `OllamaEmbedder.from_config()`, `available()` | Build; is the embedding model installed. | `models.embedder()`, rag checks | `installed()` |
 | `OllamaEmbedder.embed()` | Calls Ollama's `/api/embed` in batches of 32; returns L2-normalised vectors. | rag `index()`, `search()`; `chunking._similarities()` (passed as `embed`) | `_guard()`, `metrics.Timer`, `logs.span()` |
 
@@ -1109,7 +1125,8 @@ All AI features on top of the model layer: the study kit, RAG chat, grading and 
 | `status()` | Engine, model, host, availability of LLM and embedder. | learning `engine()`, `_check_model()`, `internal_stats()`; pipeline `generate_lesson()` | `models.llm()`, `models.embedder()` |
 | `provenance()` | What produced a result (engine, model digest, prompt version, time). | `study_pack()` | `models.llm()` |
 | `_with_fallback()` | Runs the model function; on any error runs the offline function. | `study_pack()`, `answer_question()`, `evaluate_explanation()`, `learning_report()`, `grade_answer()` | `engine_name()` |
-| `_generate()`, `_complete()` | One model request; parses JSON when a schema is given. | all model functions; `evaluation.judge_claims()` | `OllamaLLM.chat()` |
+| `_generate()` | The single function that sends anything to the model. | `_complete()` | `models.llm().chat()` → `OllamaLLM.chat()` |
+| `_complete()` | One model request through the `generation.<task>` hook pipeline (`check_prompt_size`, then `parse_json` and `check_schema` for schema replies); returns parsed JSON or text. | all model functions; `evaluation.judge_claims()` | `hooks.generation_pipeline()`, `_generate()` |
 | `render_material()` | Segments as lines starting with their locator. | `study_pack()`, `_condense()` | `ingest.locator()` |
 | `_obj()`, `_text()`, `_list()`, `outline_schema()` | Build bounded JSON schemas (bounds stop small models looping). | module constants, `study_pack()` | — |
 | `_condense()`, `_condense_once()` | Map step for long material: summarise 2,500-word parts, repeat while still long. | `study_pack()` | `render_material()`, `_complete()` |
@@ -1118,11 +1135,39 @@ All AI features on top of the model layer: the study kit, RAG chat, grading and 
 | `_span()`, `_chapter_list()` | Chapter span fields; the chapter list for the prompt. | `_repair()`, `study_pack()` | — |
 | `study_pack()` | Builds the whole study kit (four schema-constrained calls, repair, finish) or the offline kit. | pipeline `generate_lesson()`; tools | `chunking.analyse()`, `chapters.skeleton()`, `_condense()`, `_complete()`, `_repair()`, `offline.finish_pack()`, `offline.study_pack()`, `provenance()` |
 | `_keyword_retrieve()` | BM25 search when rag is unavailable. | `answer_question()`, chat `_retriever()` | `chunking.analyse()`, `retrieval.rank()` |
-| `answer_question()` | The RAG pipeline: retrieve → context → generate → ground citations → sources. | chat `post_chat()`, `post_group_message()`, `chat()`; tools | `graph.expand_query()`, `graph.neighbours()`, `rag.build_context()`, `rag.covered()`, `_complete()`, `offline.answer_from()`, `rag.resolve()`, `rag.strip_general_citations()`, `evaluation.contains()` |
+| `answer_question()` | Lesson chat as the `lesson_chat` hook pipeline; returns the reply, sources, retrieved passages, engine, coverage, intent, hook trace, flags, unsupported specifics and proposed actions. | chat `post_chat()`, `post_group_message()`, `chat()`; tools | `hooks.chat_pipeline()`, `_chat_model()` |
+| `_chat_model()` | The chat pipeline's model stage: `CHAT_PROMPT`, `SOCRATIC_PROMPT` or `CHAT_QUIZ_PROMPT`/`CHAT_QUIZ_SCHEMA` by intent, the learner's focus, the sources; offline fallback. | `answer_question()` (as the pipeline's model) | `_with_fallback()`, `_complete()`, `_tool_loop()`, `offline.answer_from()` |
+| `_tool_loop()` | With `COMPANION_TOOL_CALLING=1` and a tool-calling model: offers `hooks.TOOLS` up to 3 rounds and returns the answer. | `_chat_model()` | `LanguageModel.chat_tools()`, `ToolRegistry.call()` |
 | `chat()` | `answer_question()` returning only (reply, engine). | tests only | `answer_question()` |
 | `evaluate_explanation()` | Grades a learner's explanation 0–100 with feedback. | learning `explain_back()` | `_complete()`, `offline.evaluate_explanation()` |
 | `learning_report()` | Coach-style report from progress data. | learning `progress_report()` | `_complete()`, `offline.learning_report()` |
 | `grade_answer()` | Grades a typed short answer against the model answer. | learning `attempt()` | `_complete()`, `offline.evaluate_explanation()` |
+
+#### companion/hooks.py — [hooks.py](../companion/hooks.py)
+
+The Companion's hooks and its two pipelines. Most hooks are existing logic given one place and a name.
+
+| Function | What it does | Called by | Calls |
+|---|---|---|---|
+| `chat_pipeline()` | `lesson_chat`: the hooks below in order. | `ai.answer_question()` | `ModelHookPipeline` |
+| `generation_pipeline()` | `generation.<task>`: `check_prompt_size`, `strip_reasoning`, `parse_json`, `check_schema`. | `ai._complete()` | `ModelHookPipeline` |
+| `sanitise_prompt` | Removes control characters and prompt or chat-template markers; caps at 4,000 characters. | pre stage | — |
+| `input_guardrails` (critical) | Refuses requests to ignore or reveal the instructions, without the model. | pre stage | `HookContext.finish()` |
+| `route_intent` | explain, socratic, quiz, review or small talk, by rules; the learner's chosen mode wins. | pre stage | — |
+| `transform_query` | Follow-ups carry the previous question; graph terms on the keyword side when enabled. | pre stage | `graph.expand_query()`, `graph.neighbours()` |
+| `retrieve_passages` | Retrieval, numbered context, coverage. | tools stage | the `retrieve` function or `ai._keyword_retrieve()`, `rag.build_context()`, `rag.covered()` |
+| `mastery_lookup` | The learner's weakest concepts in the passages become the focus (guided and quiz answers). | tools stage | — |
+| `propose_review`, `_concept_in()` | "Remind me to review X" → a `schedule_review` proposal and a confirmation message. | tools stage | — |
+| `TOOLS`, `_search_tool()`, `_mastery_tool()` | The registry a tool-calling model may use: `search_material`, `learner_mastery`, `schedule_review` (writes: proposed). | `ai._tool_loop()` | the `retrieve` function, `rag.build_context()` |
+| `strip_reasoning` | Removes inline `<think>…</think>` reasoning from a reply. | post stage, both pipelines | — |
+| `repair_quiz_schema` | Chat-quiz questions repaired type by type; unsound ones dropped. | post stage | `practice.repair_questions()` |
+| `render_quiz` | The repaired questions as a message, answers last. | post stage | — |
+| `resolve_citations` | `[Sn]` → locators; invalid numbers removed; general answers uncited. | post stage | `rag.resolve()`, `rag.strip_general_citations()`, `evaluation.contains()` |
+| `verify_locators` | Locators must exist in the material. | post stage | `rag.verify_locators()` |
+| `check_hallucination` | Flags numbers and named terms the passages don't contain. | post stage | `textmetrics.novel_specifics()` |
+| `check_prompt_size` | Estimates prompt tokens; flags one near the context limit. | generation pre stage | — |
+| `parse_json` | Parses a schema reply, mending a code fence or trailing comma. | generation post stage | — |
+| `check_schema`, `conform()`, `_Invalid` | Conforms the JSON to its schema: trims, converts, matches enums, cuts arrays, drops invalid items. | generation post stage | — |
 
 #### companion/offline.py — [offline.py](../companion/offline.py)
 
@@ -1243,6 +1288,7 @@ The answer side of RAG: build numbered context, turn `[Sn]` citations into real 
 | `resolve()` | Replaces `[Sn]` with locators, lists sources used, counts invalid citations. | `ai.answer_question()` | — |
 | `strip_general_citations()` | Removes citations from a labelled general answer after "not covered". | `ai.answer_question()` | — |
 | `covered()` | Whether retrieval found something relevant. | `ai.answer_question()` | — |
+| `verify_locators()` | Removes `[12:30]` / `[p. 4]` locators the material doesn't contain; returns (text, removed). | `hooks.verify_locators`, chat `ground_citations()` | `ingest.locator()` |
 
 #### companion/retrieval.py — [retrieval.py](../companion/retrieval.py)
 

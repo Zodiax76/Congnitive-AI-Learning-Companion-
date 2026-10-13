@@ -38,6 +38,22 @@ platform (ports 8200–8205) went through it in a browser.
 Decisions that would normally have been checked with you are listed here, each with its reason, so
 any of them can be reversed.
 
+- **§17 The Hook API keeps every existing check and gives it a name** ([phase-17/HOOKS.md](phase-17/HOOKS.md)).
+  Citation resolution, locator checks, quiz repair and the unsupported-specifics test were already in the code;
+  they became hooks rather than being rewritten, so their tests still hold. New: sanitising, guardrails, intent
+  routing, follow-up rewriting, the learner's focus, the schema check, review proposals and the tool registry.
+- **§17 Intents are routed by rules, not by the model.** A model call to classify each message would add a minute
+  on this CPU; the rules cover the cases the brief names (Socratic, quiz, off-topic), and a mode the learner picks
+  in the chat tab overrides them.
+- **§17 Guardrails refuse; they don't rewrite.** A request to ignore or reveal the instructions gets a fixed reply
+  without a model call. Unsupported specifics in an answer are flagged for the learner, not deleted, because
+  deleting words can change what a sentence means.
+- **§17 A model never changes a learner's data.** `schedule_review` is a proposal with a Confirm button; the
+  learner's click makes the cards due.
+- **§17 Tool calling is opt-in** (`COMPANION_TOOL_CALLING=1`): gemma3:4b can't call tools, and qwen3:4b took
+  about 8 minutes an answer on this CPU without calling one. The retrieval and mastery hooks give the model the
+  same information.
+
 - **§4 No speaker diarisation for Whisper.** It needs pyannote's models from Hugging Face, which this
   network blocks. Speakers are taken from the source where it names them, and YouTube's `>>` marks
   become numbered turns, rather than inventing names.

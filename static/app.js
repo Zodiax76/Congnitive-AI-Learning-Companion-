@@ -1531,6 +1531,10 @@ async function tabChat(panel, L) {
         <button class="ghost small" id="clear-chat">Clear</button></div>
       <div class="log" id="chat-log"></div>
       <div class="suggest">${suggestions.map((s) => `<button type="button">${esc(s)}</button>`).join("")}</div>
+      <div class="row chat-modes small" role="radiogroup" aria-label="How to answer">
+        ${[["", "Auto"], ["explain", "Explain"], ["socratic", "Guide me"], ["quiz", "Quiz me"]].map(([v, l]) =>
+          `<label class="check"><input type="radio" name="chat-mode" value="${v}" ${v ? "" : "checked"}> ${l}</label>`).join("")}
+        <span class="muted">Guide me asks you questions instead of telling you; Quiz me writes practice questions.</span></div>
       <form id="chat-form"><input name="m" placeholder="Ask about the lecture…" autocomplete="off" required><button class="primary">Send</button></form>
     </div>`;
   const log = $("#chat-log");
@@ -1547,19 +1551,41 @@ async function tabChat(panel, L) {
   };
   const relatedHtml = (related) => related?.length
     ? `<div class="sources small"><b>Related concepts:</b> ${related.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : "";
-  const add = (role, content, into = log, sources = null, covered = null, related = null) => {
+  // What the hook pipeline did: the intent it chose, specifics to check, actions to confirm, and every hook's trace.
+  const INTENT_LABEL = { socratic: "Guided", quiz: "Practice questions", review: "Review", refused: "Refused", smalltalk: "" };
+  const extrasHtml = (r) => {
+    const parts = [];
+    if (INTENT_LABEL[r.intent]) parts.push(`<span class="chip">${esc(INTENT_LABEL[r.intent])}</span>`);
+    (r.flags || []).forEach((f) => parts.push(`<div class="small warn-line">⚠ ${esc(f)}</div>`));
+    (r.proposed_actions || []).filter((a) => a.tool === "schedule_review").forEach((a) =>
+      parts.push(`<button class="small-btn" data-review-concept="${esc(a.args.concept)}">Confirm: review ${esc(a.args.concept)} now</button>`));
+    if (r.hooks?.length) parts.push(`<details class="hook-trace small"><summary>How this answer was made</summary><ol>${r.hooks.map((h) =>
+      `<li><span class="muted">${esc(h.stage)}</span> <b>${esc(h.hook)}</b> <span class="muted">${h.ms} ms</span>${h.note ? ` — ${esc(h.note)}` : ""}${h.error ? ` <span class="error">${esc(h.error)}</span>` : ""}</li>`).join("")}</ol></details>`);
+    return parts.length ? `<div class="answer-extras">${parts.join("")}</div>` : "";
+  };
+  const add = (role, content, into = log, sources = null, covered = null, related = null, extra = {}) => {
     const div = document.createElement("div");
     div.className = `msg ${role === "user" ? "user" : "ai"}`;
-    div.innerHTML = role === "user" ? text(content) : `<div class="md">${md(content)}</div>${sourcesHtml(sources, covered)}${relatedHtml(related)}`;
+    div.innerHTML = role === "user" ? text(content) : `<div class="md">${md(content)}</div>${sourcesHtml(sources, covered)}${relatedHtml(related)}${extrasHtml(extra)}`;
     into.appendChild(div); log.scrollTop = log.scrollHeight; return div;
   };
+  log.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-review-concept]");
+    if (!b) return;
+    b.disabled = true;
+    try {
+      const r = await api(`/api/lessons/${L.id}/review-concept`, { json: { concept: b.dataset.reviewConcept } });
+      b.outerHTML = `<span class="small">✓ ${r.cards_due} card${r.cards_due === 1 ? "" : "s"} on ${esc(r.concept)} due now, in Flashcards and Review.</span>`;
+    } catch (err) { toast(err.message); b.disabled = false; }
+  });
   const send = async (message) => {
     add("user", message);
     const pending = add("assistant", "…");
     pending.innerHTML = `<span class="spinner"></span> Thinking…`;
     try {
-      const r = await api(`/api/lessons/${L.id}/chat`, { json: { message } });
-      pending.innerHTML = `<div class="md">${md(r.reply)}</div>${sourcesHtml(r.sources, r.covered)}${relatedHtml(r.related)}`;
+      const mode = $("input[name=chat-mode]:checked", panel)?.value || null;
+      const r = await api(`/api/lessons/${L.id}/chat`, { json: { message, mode } });
+      pending.innerHTML = `<div class="md">${md(r.reply)}</div>${sourcesHtml(r.sources, r.covered)}${relatedHtml(r.related)}${extrasHtml(r)}`;
     } catch (err) { pending.innerHTML = `<span class="error">${esc(err.message)}</span>`; }
     log.scrollTop = log.scrollHeight;
   };
@@ -1570,7 +1596,7 @@ async function tabChat(panel, L) {
   log.appendChild(earlier);
   const history = await api(`/api/lessons/${L.id}/chat`);
   if (!history.length) add("assistant", `Hi! I've studied **${L.title}**. Ask me to explain a concept, quiz you, or clarify something from the lecture.`, earlier);
-  history.forEach((m) => add(m.role, m.content, earlier, m.sources, m.covered, m.related));
+  history.forEach((m) => add(m.role, m.content, earlier, m.sources, m.covered, m.related, m));
   $("#clear-chat").onclick = async () => { await api(`/api/lessons/${L.id}/chat`, { method: "DELETE" }); tabChat(panel, L); };
 }
 

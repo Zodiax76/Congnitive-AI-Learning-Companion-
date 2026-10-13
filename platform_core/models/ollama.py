@@ -17,6 +17,7 @@ SEED = 42           # fixed seed + low temperature: the same input gives the sam
 TEMPERATURE = 0.2
 
 _tags_cache: dict[str, tuple[float, dict]] = {}
+_capabilities: dict[tuple[str, str], tuple[float, list]] = {}
 log = logging.getLogger("companion.models")
 _warned: set[str] = set()
 
@@ -117,6 +118,41 @@ class OllamaLLM(LanguageModel):
         if not text:
             raise ModelError("the local model returned no text")
         return text
+
+    def supports_tools(self) -> bool:
+        """Ollama lists a model's capabilities ("tools" for tool calling); cached per model for 10 minutes."""
+        cached = _capabilities.get((self.host, self.name))
+        if cached and time.time() - cached[0] < 600:
+            return "tools" in cached[1]
+        caps: list = []
+        if permitted(self.host):
+            try:
+                r = httpx.post(f"{self.host}/api/show", json={"model": self.name}, timeout=3)
+                r.raise_for_status()
+                caps = r.json().get("capabilities") or []
+            except Exception:
+                caps = []
+        _capabilities[(self.host, self.name)] = (time.time(), caps)
+        return "tools" in caps
+
+    def chat_tools(self, messages, tools, *, max_tokens=1500) -> dict:
+        # think=True: a reasoning model (qwen3) with tools and think=False wrote its reasoning into the answer;
+        # with it, the reasoning comes back separately in message.thinking and is left out.
+        body = {"model": self.name, "messages": messages, "tools": tools, "stream": False, "think": True,
+                "keep_alive": "30m", "options": {"temperature": TEMPERATURE, "seed": SEED, "num_predict": max_tokens}}
+        _guard(self.host)
+        try:
+            r = httpx.post(f"{self.host}/api/chat", json=body, timeout=httpx.Timeout(1800, connect=5))
+            r.raise_for_status()
+        except httpx.HTTPError as exc:
+            metrics.MODEL_ERRORS.labels("llm", self.name).inc()
+            raise ModelError(f"Ollama request failed: {exc}") from exc
+        data = r.json()
+        self.last_stats = stats(data)
+        message = data.get("message", {})
+        calls = [{"name": c.get("function", {}).get("name", ""), "arguments": c.get("function", {}).get("arguments") or {}}
+                 for c in message.get("tool_calls") or []]
+        return {"content": (message.get("content") or "").strip(), "tool_calls": calls}
 
 
 class OllamaEmbedder(Embedder):

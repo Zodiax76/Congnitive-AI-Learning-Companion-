@@ -27,6 +27,15 @@ class LanguageModel:
         reply is JSON text valid against it."""
         raise NotImplementedError
 
+    def supports_tools(self) -> bool:
+        """Can the model ask for tools while it answers (tool calling)? Most small local models can't."""
+        return False
+
+    def chat_tools(self, messages: list[dict], tools: list[dict], *, max_tokens: int = 1500) -> dict:
+        """One turn with tools offered: {"content": str, "tool_calls": [{"name": str, "arguments": dict}]}.
+        Tool results go back as {"role": "tool", "tool_name": name, "content": json}."""
+        raise NotImplementedError
+
 
 class Embedder:
     name = "unknown"
