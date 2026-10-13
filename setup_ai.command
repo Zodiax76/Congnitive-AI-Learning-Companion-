@@ -30,6 +30,12 @@ echo "Downloading $COMPANION_LLM (language model) ..."
 "$OLLAMA" pull "$COMPANION_LLM" || { echo "Download failed - check your internet connection and try again."; pause_and_exit 1; }
 echo "Downloading $COMPANION_EMBED_MODEL (embeddings for semantic search) ..."
 "$OLLAMA" pull "$COMPANION_EMBED_MODEL" || { echo "Download failed - check your internet connection and try again."; pause_and_exit 1; }
+# The re-ranker (about 90 MB, not an Ollama model): optional - without it search re-ranks by keywords.
+if [ -x .venv/bin/python ]; then
+    echo "Downloading the re-ranking model for search ..."
+    .venv/bin/python -c "from platform_core.models import rerank; print('  saved to', rerank.download())" \
+        || echo "  The re-ranking model could not be downloaded; search will re-rank by keywords instead."
+fi
 echo
 echo "Local AI is ready. Start the app with run.command"
 pause_and_exit 0

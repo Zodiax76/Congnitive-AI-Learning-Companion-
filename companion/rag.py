@@ -49,7 +49,9 @@ def build_context(hits: list[dict], max_chars: int = MAX_CONTEXT_CHARS) -> tuple
                         "end_loc": h.get("end_loc") or h.get("loc", ""), "span": span_label(h), "topic": h.get("topic"),
                         "chunk_id": h.get("chunk_id"), "chapter_id": h.get("chapter_id"),
                         "timestamp_start": h.get("timestamp_start"), "timestamp_end": h.get("timestamp_end"),
-                        "page": h.get("page_number") or h.get("page"), "score": h.get("score"), "text": h["text"]})
+                        "page": h.get("page_number") or h.get("page"), "score": h.get("score"),
+                        "cosine": h.get("cosine"), "rerank_score": h.get("rerank_score"),
+                        "retrieval_rank": h.get("retrieval_rank"), "text": h["text"]})
     many = len({s["title"] for s in sources}) > 1
     ordered = sorted(sources, key=lambda s: (s["title"], s["timestamp_start"] if s["timestamp_start"] is not None
                                              else (s["page"] or 0), s["n"]))

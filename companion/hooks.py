@@ -129,23 +129,93 @@ def transform_query(ctx: HookContext):
         if expand and expanded != query:
             lexical = expanded
             notes.append(f"graph terms: {expanded[len(query):].strip()}")
-    ctx.state.update(retrieval_query=query, lexical_query=lexical, concepts=named, related=related)
+    ctx.state.update(retrieval_query=query, lexical_query=lexical, concepts=named, related=related,
+                     follow_up=query != q)
     return "; ".join(notes) or None
+
+
+REWRITE_PROMPT = ("Rewrite the student's follow-up question as one standalone search query about the lecture, using "
+                  "the earlier question for what words like 'it' or 'that' refer to. Reply with the query only.")
+
+
+@hook()
+def rewrite_query(ctx: HookContext):
+    """Opt-in (COMPANION_QUERY_REWRITE=1): the local model turns a follow-up into a standalone query, which reads
+    better than the rule's "previous question + follow-up". Off by default: on this CPU it adds a model call
+    (about a minute) to every follow-up, and the rule covers the common case."""
+    from . import ai
+
+    if not (ctx.state.get("follow_up") and config.flag("COMPANION_QUERY_REWRITE") and ai.engine_name() == "ollama"):
+        return None
+    history = ctx.request.get("history") or []
+    previous = next((m["content"] for m in reversed(history) if m.get("role") == "user"), "")
+    try:
+        text = ai._complete("ollama", REWRITE_PROMPT, f"Earlier question: {previous}\nFollow-up: {ctx.request['question']}",
+                            max_tokens=60, task="rewrite")
+    except Exception as exc:          # the rule's query stands
+        return f"kept the rule's query ({type(exc).__name__})"
+    rewritten = " ".join(str(text).split())[:300].strip("\"' ")
+    if rewritten:
+        ctx.state["retrieval_query"] = rewritten
+        return f"rewritten: {rewritten}"
+    return None
 
 
 # ================================================================ tools
 
+def _reranker(ctx: HookContext):
+    if "reranker" in ctx.request:          # the caller chose (the evaluation, tests)
+        return ctx.request["reranker"]
+    from platform_core import models
+    return models.reranker()
+
+
 @hook()
 def retrieve_passages(ctx: HookContext):
-    from . import ai, rag
+    """Hybrid retrieval; with a re-ranker on, a wider net (retrieval.CANDIDATES) for it to choose from."""
+    from . import ai, retrieval
 
     retrieve, k = ctx.request.get("retrieve"), ctx.request.get("k", ai.RAG_K)
+    n = max(k, retrieval.CANDIDATES) if _reranker(ctx) else k
     query, lexical = ctx.state["retrieval_query"], ctx.state.get("lexical_query")
-    hits = retrieve(query, k, lexical) if retrieve else ai._keyword_retrieve(query, ctx.request["sources"], k, lexical)
+    hits = retrieve(query, n, lexical) if retrieve else ai._keyword_retrieve(query, ctx.request["sources"], n, lexical)
+    ctx.state.update(candidates=hits, hits=hits[:k])
+    return f"{len(hits)} candidates"
+
+
+@hook()
+def rerank_passages(ctx: HookContext):
+    """A cross-encoder reads the question with each candidate and keeps the best k (retrieval.rerank); if the
+    model can't run, retrieval's order stands."""
+    from platform_core.models import ModelError
+
+    from . import ai, retrieval
+
+    reranker, k = _reranker(ctx), ctx.request.get("k", ai.RAG_K)
+    if reranker is None:
+        return "off"
+    try:
+        kept, info = retrieval.rerank(ctx.state["retrieval_query"], ctx.state["candidates"], k, reranker)
+    except ModelError as exc:
+        ctx.state["rerank"] = {"error": str(exc)[:200]}
+        return f"skipped: {exc}"
+    ctx.state.update(hits=kept, rerank=info)
+    return f"{info['reranker']}: kept {info['kept']} of {info['candidates']}, {info['promoted']} from beyond the top {k}"
+
+
+@hook()
+def build_context(ctx: HookContext):
+    """The kept passages numbered [S1]… in reading order (rag.build_context). Whether the material covers the
+    question is judged on every candidate, so a re-ranker dropping the closest passage can't turn a covered
+    question into "not covered"."""
+    from . import rag
+
+    hits = ctx.state.get("hits", [])
     context, numbered = rag.build_context(hits)
-    ctx.state.update(hits=hits, context=context, numbered=numbered, covered=rag.covered(hits))
+    covered = rag.covered(ctx.state.get("candidates", hits))
+    ctx.state.update(context=context, numbered=numbered, covered=covered)
     ctx.emit("sources", sources=[{key: v for key, v in s.items() if key != "text"} for s in numbered])
-    return f"{len(numbered)} passages" + ("" if ctx.state["covered"] else ", none close to the question")
+    return f"{len(numbered)} passages" + ("" if covered else ", none close to the question")
 
 
 @hook()
@@ -326,6 +396,34 @@ def check_hallucination(ctx: HookContext):
     return f"unsupported specifics: {', '.join(ctx.state['unsupported'][:6])}" if found else "all specifics supported"
 
 
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+_LOC_ANY = re.compile(r"\[(?:\d{1,2}:\d{2}(?::\d{2})?|p\. ?\d+)\]")
+
+
+@hook()
+def rag_metrics(ctx: HookContext):
+    """Per-answer retrieval and grounding numbers, returned with the answer and logged: how close the passages
+    were, what re-ranking changed, and how much of the answer is cited."""
+    numbered = ctx.state.get("numbered", [])
+    cosines = [s["cosine"] for s in numbered if s.get("cosine") is not None]
+    claims = [x for x in _SENTENCE.split(re.sub(r"\*\*Answers\*\*.*", "", str(ctx.output or ""), flags=re.S))
+              if len(x.split()) >= 4 and not x.rstrip().endswith("?")]
+    cited = [x for x in claims if _LOC_ANY.search(x)]
+    used = ctx.state.get("used", [])
+    metrics = {"passages": len(numbered), "candidates": len(ctx.state.get("candidates", numbered)),
+               "best_cosine": round(max(cosines), 3) if cosines else None,
+               "mean_cosine": round(sum(cosines) / len(cosines), 3) if cosines else None,
+               "reranked": bool(ctx.state.get("rerank", {}).get("reranker")),
+               "promoted": ctx.state.get("rerank", {}).get("promoted", 0),
+               "claims": len(claims), "citation_coverage": round(len(cited) / len(claims), 3) if claims else None,
+               "sources_cited": len(used), "sources_used_share": round(len(used) / len(numbered), 3) if numbered else None,
+               "invalid_citations": ctx.state.get("invalid_citations", 0) + ctx.state.get("locators_removed", 0),
+               "unsupported_specifics": len(ctx.state.get("unsupported", []))}
+    ctx.state["rag_metrics"] = metrics
+    return (f"{metrics['sources_cited']}/{metrics['passages']} sources cited, "
+            f"citation coverage {metrics['citation_coverage']}" if claims else "no claims to measure")
+
+
 # ---------------------------------------------------------------- generation (study kit, grading, reports)
 
 @hook()
@@ -439,10 +537,10 @@ def conform(value, schema: dict, repairs: list, path: str):
 
 def chat_pipeline() -> ModelHookPipeline:
     return (ModelHookPipeline("lesson_chat")
-            .pre(sanitise_prompt, input_guardrails, route_intent, transform_query)
-            .tools(retrieve_passages, mastery_lookup, propose_review)
+            .pre(sanitise_prompt, input_guardrails, route_intent, transform_query, rewrite_query)
+            .tools(retrieve_passages, rerank_passages, build_context, mastery_lookup, propose_review)
             .post(strip_reasoning, repair_quiz_schema, render_quiz, resolve_citations, verify_locators,
-                  check_hallucination))
+                  check_hallucination, rag_metrics))
 
 
 def generation_pipeline(task: str) -> ModelHookPipeline:

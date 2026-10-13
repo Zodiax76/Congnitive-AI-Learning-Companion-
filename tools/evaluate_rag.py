@@ -4,6 +4,7 @@
     python tools/evaluate_rag.py --engine offline       retrieval and the extractive engine only
     python tools/evaluate_rag.py --no-embed             BM25 only, no embedding model
     python tools/evaluate_rag.py --judge                also have the local model judge each claim
+    python tools/evaluate_rag.py --rerank none          leave out the re-ranked modes (default: both re-rankers)
 
 Each dataset's material is chunked and embedded exactly as the RAG service does it, then:
 1. retrieval is measured for each mode (bm25, dense, hybrid) on its own, independent of generation;
@@ -98,11 +99,18 @@ def run(args) -> dict:
         os.environ["COMPANION_ENGINE"] = args.engine
     embedder = models.embedder()
     embed = embedder.embed if (not args.no_embed and embedder.available()) else None
+    from platform_core.models import rerank as rr
+    rerankers = {}
+    if args.rerank in ("both", "ce") and rr.installed():
+        rerankers["ce"] = rr.CrossEncoderReranker()
+    if args.rerank in ("both", "lex"):
+        rerankers["lex"] = rr.LexicalReranker()
     engine = ai.engine_name()
     sim = ev.Similarity(embed)
     report = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "engine": engine,
               "model": models.llm().name if engine == "ollama" else "offline heuristics",
               "embedding_model": embedder.name if embed else None, "k": args.k,
+              "rerankers": {tag: r.name for tag, r in rerankers.items()}, "rerank_candidates": retrieval.CANDIDATES,
               "support_measure": "embedding cosine >= %.2f" % ev.SUPPORT_COSINE if embed else "stem F1 >= %.2f" % ev.SUPPORT_F1,
               "machine": {"platform": platform.platform(), "processor": platform.processor(), "python": platform.python_version()},
               "datasets": []}
@@ -110,6 +118,8 @@ def run(args) -> dict:
     for f in files:
         data = json.loads(f.read_text(encoding="utf-8"))
         if args.only and data["name"] not in args.only:
+            continue
+        if "source" not in data or "questions" not in data:   # e.g. summaries.json, for evaluate_generation.py
             continue
         title, source_type, segs = load_material(data["source"])
         t0 = time.time()
@@ -124,17 +134,23 @@ def run(args) -> dict:
         # The lesson's knowledge graph, as the platform builds it (brief section 9), for graph-aided retrieval.
         lesson_graph = offline.study_pack(title, segs, structure)["analysis"]["graph"]
 
-        # 1. retrieval on its own
+        # 1. retrieval on its own; "+ce" / "+lex": the top retrieval.CANDIDATES re-ranked to k (phase 17)
         modes = ["bm25", "bm25+graph"] + (["dense", "hybrid", "hybrid+graph"] if embed else [])
+        bases = ["bm25"] + (["hybrid"] if embed else [])
+        modes += [f"{b}+{tag}" for b in bases for tag in rerankers]
         retrieval_rows = {m: [] for m in modes}
         for q in in_scope:
             qv = embed([q["question"]])[0] if embed else None
             expanded, _named = kg.expand_query(q["question"], lesson_graph)
             for m in modes:
                 t = time.time()
-                base, graph_aided = m.split("+")[0], m.endswith("+graph")
-                hits, _ = retrieval.rank(q["question"], passages, vectors, qv, k=args.k, mode=base,
-                                         lexical_query=expanded if graph_aided else None)
+                base, extra = m.split("+")[0], (m.split("+") + [""])[1]
+                if extra in rerankers:
+                    candidates, _ = retrieval.rank(q["question"], passages, vectors, qv, k=retrieval.CANDIDATES, mode=base)
+                    hits, _info = retrieval.rerank(q["question"], candidates, args.k, rerankers[extra])
+                else:
+                    hits, _ = retrieval.rank(q["question"], passages, vectors, qv, k=args.k, mode=base,
+                                             lexical_query=expanded if extra == "graph" else None)
                 row = ev.retrieval_metrics(hits, q["evidence"], args.k)
                 for cut in (1, 3):   # small documents have few passages: precision at k=6 mostly measures k
                     m1 = ev.retrieval_metrics(hits, q["evidence"], cut)
@@ -160,7 +176,8 @@ def run(args) -> dict:
         for q in questions:
             t = time.time()
             result = ai.answer_question(q["question"], sources, [], retrieve=retriever, k=args.k, with_text=True,
-                                        graph=lesson_graph, graph_expand=args.graph)
+                                        graph=lesson_graph, graph_expand=args.graph,
+                                        reranker=rerankers.get(args.pipeline_rerank) if args.pipeline_rerank else None)
             row = ev.answer_metrics(result, q, sim, evidence_text(passages, q))
             row.update(id=q["id"], kind=q["kind"], question=q["question"], reply=result["reply"], engine=result["engine"],
                        expected=q.get("expected", ""), evidence_text=evidence_text(passages, q),
@@ -250,6 +267,9 @@ if __name__ == "__main__":
     parser.add_argument("--graph", action="store_true", help="graph-aided retrieval in the full pipeline")
     parser.add_argument("--rescore", help="re-measure the answers of a previous results JSON (no generation)")
     parser.add_argument("--k", type=int, default=6)
+    parser.add_argument("--rerank", choices=["both", "ce", "lex", "none"], default="both",
+                        help="re-ranked retrieval modes to measure (ce needs the model in models/)")
+    parser.add_argument("--pipeline-rerank", choices=["ce", "lex"], help="re-rank in the full pipeline too")
     parser.add_argument("--only", nargs="*")
     parser.add_argument("--out", default=str(ROOT / "evaluation" / "results"))
     args = parser.parse_args()

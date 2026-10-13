@@ -13,6 +13,11 @@ echo Downloading %COMPANION_LLM% (language model) ...
 ollama pull %COMPANION_LLM% || goto :error
 echo Downloading %COMPANION_EMBED_MODEL% (embeddings for semantic search) ...
 ollama pull %COMPANION_EMBED_MODEL% || goto :error
+rem The re-ranker (about 90 MB, not an Ollama model): optional - without it search re-ranks by keywords.
+if exist .venv\Scripts\python.exe (
+    echo Downloading the re-ranking model for search ...
+    .venv\Scripts\python -c "from platform_core.models import rerank; print('  saved to', rerank.download())" || echo   The re-ranking model could not be downloaded; search will re-rank by keywords instead.
+)
 echo.
 echo Local AI is ready. Start the app with run.bat
 goto :eof

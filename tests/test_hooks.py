@@ -332,3 +332,82 @@ def test_inline_reasoning_never_reaches_the_learner(monkeypatch):
     monkeypatch.setattr(ai, "_generate", lambda *a, **k: '<think>hmm</think>{"score": 70, "strengths": [], "gaps": [], '
                         '"feedback": "ok", "model_answer": "x"}')
     assert ai._complete("ollama", "s", "u", schema=ai.EXPLANATION_SCHEMA, task="grade")["score"] == 70
+
+
+# ---------------------------------------------------------------- re-ranking and per-answer metrics
+
+class Reverse:
+    """A re-ranker that prefers what retrieval ranked last, so its effect is unmistakable."""
+    name = "reverse"
+
+    def score(self, question, passages, batch=16):
+        return [float(i) for i in range(len(passages))]
+
+
+def test_rerank_keeps_the_best_k_of_the_candidates():
+    from companion import retrieval
+
+    hits = [{"text": f"p{i}", "score": 1 - i / 10} for i in range(8)]
+    kept, info = retrieval.rerank("q", hits, 3, Reverse())
+    assert [h["text"] for h in kept] == ["p7", "p6", "p5"] and [h["retrieval_rank"] for h in kept] == [8, 7, 6]
+    assert info == {"reranker": "reverse", "candidates": 8, "kept": 3, "moved": 3, "promoted": 3}
+    assert retrieval.rerank("q", hits, 3, None)[0] == hits[:3]
+
+
+def test_the_chat_pipeline_widens_retrieval_and_reranks(monkeypatch):
+    asked = []
+
+    def retrieve(question, k, lexical=None):
+        asked.append(k)
+        return [{"text": f"Overfitting fact number {i}.", "loc": f"[0:{10 + i:02d}]", "timestamp_start": 10 + i,
+                 "timestamp_end": 11 + i, "title": "ML", "score": 1 - i / 30, "cosine": 0.6 - i / 100} for i in range(20)]
+
+    monkeypatch.setenv("COMPANION_ENGINE", "ollama")
+    monkeypatch.setattr(ai, "_generate", lambda *a, **k: "Overfitting is memorising [S1].")
+    r = ai.answer_question("What is overfitting?", SOURCES, [], retrieve=retrieve, reranker=Reverse())
+    assert asked == [20] and r["rerank"]["promoted"] == 6
+    assert [s["retrieval_rank"] for s in r["retrieved"]][:1] and max(s["retrieval_rank"] for s in r["retrieved"]) == 20
+    m = r["metrics"]
+    assert m["candidates"] == 20 and m["passages"] == 6 and m["reranked"] and m["citation_coverage"] == 1.0
+    off = ai.answer_question("What is overfitting?", SOURCES, [], retrieve=retrieve, reranker=None)
+    assert asked[-1] == ai.RAG_K and not off["metrics"]["reranked"]
+
+
+def test_a_reranker_that_fails_leaves_retrievals_order():
+    from platform_core.models import ModelError
+
+    class Broken:
+        name = "broken"
+
+        def score(self, *a, **k):
+            raise ModelError("no model")
+
+    r = ai.answer_question("What is overfitting?", SOURCES, [], reranker=Broken())
+    note = next(t for t in r["hooks"] if t["hook"] == "rerank_passages")["note"]
+    assert note.startswith("skipped") and r["reply"]
+
+
+def test_the_cross_encoder_prefers_the_passage_that_answers():
+    from platform_core.models import rerank
+
+    if not rerank.installed():
+        pytest.skip("re-ranking model not downloaded (platform_core.models.rerank.download())")
+    scores = rerank.CrossEncoderReranker().score("What is overfitting?", [
+        "Overfitting is when a model memorises its training data, noise included, and does badly on new data.",
+        "A label is the value we want to predict."])
+    assert scores[0] > scores[1]
+
+
+def test_follow_ups_can_be_rewritten_by_the_model_when_enabled(monkeypatch):
+    monkeypatch.setenv("COMPANION_ENGINE", "ollama")
+    monkeypatch.setenv("COMPANION_QUERY_REWRITE", "1")
+    seen = []
+
+    def model(messages, *, schema=None, max_tokens=4096):
+        seen.append(messages[0]["content"][:30])
+        return "causes of overfitting in machine learning" if messages[0]["content"].startswith("Rewrite") else "Because [S1]."
+    monkeypatch.setattr(ai, "_generate", model)
+    history = [{"role": "user", "content": "What is overfitting?"}, {"role": "assistant", "content": "…"}]
+    r = ai.answer_question("why does that happen?", SOURCES, history)
+    note = next(t for t in r["hooks"] if t["hook"] == "rewrite_query")["note"]
+    assert note == "rewritten: causes of overfitting in machine learning" and seen[0].startswith("Rewrite")

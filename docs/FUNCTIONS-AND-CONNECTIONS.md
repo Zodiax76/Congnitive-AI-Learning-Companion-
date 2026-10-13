@@ -1155,7 +1155,10 @@ The Companion's hooks and its two pipelines. Most hooks are existing logic given
 | `input_guardrails` (critical) | Refuses requests to ignore or reveal the instructions, without the model. | pre stage | `HookContext.finish()` |
 | `route_intent` | explain, socratic, quiz, review or small talk, by rules; the learner's chosen mode wins. | pre stage | — |
 | `transform_query` | Follow-ups carry the previous question; graph terms on the keyword side when enabled. | pre stage | `graph.expand_query()`, `graph.neighbours()` |
-| `retrieve_passages` | Retrieval, numbered context, coverage. | tools stage | the `retrieve` function or `ai._keyword_retrieve()`, `rag.build_context()`, `rag.covered()` |
+| `rewrite_query`, `REWRITE_PROMPT` | Opt-in model rewrite of a follow-up into a standalone query. | pre stage | `ai._complete()` |
+| `retrieve_passages`, `_reranker()` | Retrieval: 20 candidates when a re-ranker is on (the caller's choice, else `models.reranker()`). | tools stage | the `retrieve` function or `ai._keyword_retrieve()` |
+| `rerank_passages` | Keeps the best k candidates by the re-ranker; retrieval's order if it fails. | tools stage | `retrieval.rerank()` |
+| `build_context` | Numbered context and coverage (judged on all candidates). | tools stage | `rag.build_context()`, `rag.covered()` |
 | `mastery_lookup` | The learner's weakest concepts in the passages become the focus (guided and quiz answers). | tools stage | — |
 | `propose_review`, `_concept_in()` | "Remind me to review X" → a `schedule_review` proposal and a confirmation message. | tools stage | — |
 | `TOOLS`, `_search_tool()`, `_mastery_tool()` | The registry a tool-calling model may use: `search_material`, `learner_mastery`, `schedule_review` (writes: proposed). | `ai._tool_loop()` | the `retrieve` function, `rag.build_context()` |
@@ -1165,6 +1168,7 @@ The Companion's hooks and its two pipelines. Most hooks are existing logic given
 | `resolve_citations` | `[Sn]` → locators; invalid numbers removed; general answers uncited. | post stage | `rag.resolve()`, `rag.strip_general_citations()`, `evaluation.contains()` |
 | `verify_locators` | Locators must exist in the material. | post stage | `rag.verify_locators()` |
 | `check_hallucination` | Flags numbers and named terms the passages don't contain. | post stage | `textmetrics.novel_specifics()` |
+| `rag_metrics` | Per-answer retrieval and citation numbers (`metrics` in the reply). | post stage | — |
 | `check_prompt_size` | Estimates prompt tokens; flags one near the context limit. | generation pre stage | — |
 | `parse_json` | Parses a schema reply, mending a code fence or trailing comma. | generation post stage | — |
 | `check_schema`, `conform()`, `_Invalid` | Conforms the JSON to its schema: trims, converts, matches enums, cuts arrays, drops invalid items. | generation post stage | — |
@@ -1276,6 +1280,17 @@ The knowledge graph: typed nodes (`NODE_KINDS`: concept, term, topic, person, te
 | `merge()` | Many lesson graphs into one, merging same-named nodes. | learning `library_graph()` | — |
 | `neighbours()`, `expand_query()` | Strongest neighbours of a term; a question plus its concepts' neighbours. | `ai.answer_question()` | — |
 | `_time()`, `tree()` | Sort key for locators; one lesson's graph as lesson → topics → concepts → terms (`TREE_LINKS` decide branches). | learning `graph_tree()` | — |
+
+#### platform_core/models/rerank.py — [rerank.py](../platform_core/models/rerank.py)
+
+Re-ranking ([phase-17/RAG.md](phase-17/RAG.md)): a cross-encoder on ONNX Runtime, with a lexical fallback.
+
+| Function / class | What it does | Called by | Calls |
+|---|---|---|---|
+| `reranker()` | The configured re-ranker (`COMPANION_RERANKER`), cross-encoder if installed, else lexical; None when off. | `hooks._reranker()`, `models.reranker` | `CrossEncoderReranker`, `LexicalReranker` |
+| `installed()`, `download()` | Are the model files in `models/`; fetch them, checking size and SHA-256. | `reranker()`, tests; run once by hand or setup | — |
+| `CrossEncoderReranker` (`available()`, `score()`, `_load()`) | Scores question–passage pairs with ms-marco-MiniLM-L-6-v2 in batches of 16. | `retrieval.rerank()` | `onnxruntime`, `tokenizers` |
+| `LexicalReranker` (`available()`, `score()`) | BM25 of the question over the candidates. | `retrieval.rerank()` | `offline.BM25` |
 
 #### companion/rag.py — [rag.py](../companion/rag.py)
 

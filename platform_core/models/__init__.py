@@ -5,11 +5,13 @@ The rest of the code asks for capabilities, not products:
     embedder()     -> Embedder        (texts -> normalised vectors)
     transcriber()  -> SpeechToText    (audio/video file -> timestamped segments)
     ocr()          -> TextReader      (page image -> text lines with positions)
+    reranker()     -> re-ranker       (question + passages -> relevance scores), or None when off
 Providers are chosen by configuration (COMPANION_LLM_PROVIDER=ollama, COMPANION_LLM=gemma3:4b, ...),
 so swapping a model or a runtime is a settings change. Tests install fakes with use().
 """
 from .base import Embedder, LanguageModel, ModelError, SpeechToText, TextReader
-from . import ocr as _ocr, ollama, whisper
+from . import ocr as _ocr, ollama, rerank, whisper
+from .rerank import reranker
 
 _active: dict[str, object] = {}
 
@@ -47,5 +49,5 @@ def reset() -> None:
     _active.clear()
 
 
-__all__ = ["llm", "embedder", "transcriber", "ocr", "use", "reset", "LanguageModel", "Embedder", "SpeechToText",
+__all__ = ["llm", "embedder", "transcriber", "ocr", "reranker", "use", "reset", "LanguageModel", "Embedder", "SpeechToText",
            "TextReader", "ModelError"]

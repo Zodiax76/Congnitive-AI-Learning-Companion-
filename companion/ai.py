@@ -627,22 +627,25 @@ def _tool_loop(ctx, llm, messages: list[dict], registry, rounds: int = 3) -> str
 def answer_question(question: str, sources: list[dict], history: list[dict], retrieve: Retriever | None = None,
                     k: int = RAG_K, with_text: bool = False, graph: dict | None = None,
                     graph_expand: bool | None = None, mode: str | None = None, mastery: dict | None = None,
-                    listeners: list | None = None) -> dict:
+                    listeners: list | None = None, reranker=...) -> dict:
     """The RAG pipeline, as the lesson_chat hook pipeline (companion/hooks.py): sanitise → guard → route the
     intent → transform the query → retrieve → (mastery) → generate → repair a quiz → resolve and verify
     citations → check unsupported specifics.
 
     Returns {"reply", "sources" (the passages the answer cites), "retrieved" (all passages given to the
     model), "engine", "covered", "invalid_citations", "seconds": {"retrieval", "generation"}, "intent",
-    "hooks" (the trace), "flags", "unsupported", "proposed_actions", "citations_removed"}."""
+    "hooks" (the trace), "flags", "unsupported", "proposed_actions", "citations_removed", "metrics" (per-answer RAG
+    numbers), "rerank" (what re-ranking did)}."""
     from platform_core.hooks import HookContext
 
     from . import hooks as model_hooks
 
     t0 = time.time()
-    ctx = HookContext("lesson_chat", request={"question": question, "sources": sources, "history": history,
-                                              "retrieve": retrieve, "k": k, "graph": graph, "graph_expand": graph_expand,
-                                              "mode": mode, "mastery": mastery}, listeners=list(listeners or []))
+    request = {"question": question, "sources": sources, "history": history, "retrieve": retrieve, "k": k,
+               "graph": graph, "graph_expand": graph_expand, "mode": mode, "mastery": mastery}
+    if reranker is not ...:            # the evaluation chooses (None = off); otherwise COMPANION_RERANKER decides
+        request["reranker"] = reranker
+    ctx = HookContext("lesson_chat", request=request, listeners=list(listeners or []))
     marks: dict[str, float] = {}
     ctx.listeners.append(lambda event, data: marks.setdefault(event, time.time()))
     model_hooks.chat_pipeline().run(ctx, _chat_model)
@@ -658,6 +661,7 @@ def answer_question(question: str, sources: list[dict], history: list[dict], ret
             "concepts": ctx.state.get("concepts", []), "related": ctx.state.get("related", []),
             "intent": ctx.state.get("intent", "explain"), "hooks": ctx.trace, "flags": ctx.flags,
             "unsupported": ctx.state.get("unsupported", []), "proposed_actions": ctx.state.get("proposed_actions", []),
+            "metrics": ctx.state.get("rag_metrics", {}), "rerank": ctx.state.get("rerank", {}),
             "seconds": {"retrieval": round(t1 - t0, 3), "generation": round(time.time() - t1, 3)}}
 
 

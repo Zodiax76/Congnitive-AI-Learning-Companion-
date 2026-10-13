@@ -53,3 +53,21 @@ def rank(question: str, passages: list[dict], vectors: list, query_vector=None, 
         hits.append({**passages[i], "score": round(float(scores[i]), 4), "bm25": round(float(bm25[i]), 4),
                      "cosine": None if np.isnan(cosine[i]) else round(float(cosine[i]), 4)})
     return hits, used
+
+
+CANDIDATES = 20   # how many passages retrieval hands the re-ranker, which keeps the best k
+
+
+def rerank(question: str, hits: list[dict], k: int, reranker) -> tuple[list[dict], dict]:
+    """(the best k hits by the re-ranker's score, what happened). Each hit keeps its retrieval scores and gains
+    `rerank_score` and `retrieval_rank`; with no re-ranker, or nothing to choose between, the order stays.
+    Used by the chat pipeline's rerank_passages hook and by tools/evaluate_rag.py, so both measure one thing."""
+    info = {"reranker": getattr(reranker, "name", None), "candidates": len(hits), "kept": min(k, len(hits)), "moved": 0}
+    if reranker is None or len(hits) <= 1:
+        return hits[:k], info
+    scores = reranker.score(question, [h["text"] for h in hits])
+    ranked = sorted(({**h, "rerank_score": round(s, 4), "retrieval_rank": i + 1} for i, (h, s) in enumerate(zip(hits, scores))),
+                    key=lambda h: -h["rerank_score"])[:k]
+    info["moved"] = sum(1 for new, h in enumerate(ranked, 1) if h["retrieval_rank"] != new)
+    info["promoted"] = sum(1 for h in ranked if h["retrieval_rank"] > k)   # came from beyond the top k
+    return ranked, info

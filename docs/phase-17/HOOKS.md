@@ -38,7 +38,10 @@ flowchart LR
 | pre | `input_guardrails` (critical) | Refuses requests to ignore or reveal the instructions ("ignore previous instructions", "reveal your system prompt", "developer mode") without calling the model, and flags them | new |
 | pre | `route_intent` | Chooses explain, socratic, quiz, review or small talk, by rules. A mode the learner picked in the interface wins. Small talk is answered without the model | new |
 | pre | `transform_query` | What retrieval searches for: a short follow-up ("why is that?") carries the previous question; with graph retrieval on, the keyword side adds the concepts' neighbours | `graph.expand_query()`, moved here |
-| tools | `retrieve_passages` | Hybrid retrieval, numbered context, "is it covered?" | `retrieval.rank()` via rag, `rag.build_context()`, `rag.covered()` |
+| pre | `rewrite_query` | Opt-in (`COMPANION_QUERY_REWRITE=1`): the local model rewrites a follow-up as a standalone query | new; see [RAG.md](RAG.md) |
+| tools | `retrieve_passages` | Hybrid retrieval; 20 candidates when a re-ranker is on | `retrieval.rank()` via rag |
+| tools | `rerank_passages` | A cross-encoder (or the lexical fallback) keeps the best 6 of the 20 (`retrieval.rerank()`); if it fails, retrieval's order stands | new; see [RAG.md](RAG.md) |
+| tools | `build_context` | The kept passages numbered `[S1]`… in reading order; coverage judged on all candidates | `rag.build_context()`, `rag.covered()` |
 | tools | `mastery_lookup` | For guided and quiz answers, the learner's weakest concepts in these passages become the focus the prompt mentions | `learning.concept_mastery()`, sent by the learning service with the material |
 | tools | `propose_review` | "Remind me to review overfitting" becomes a `schedule_review` proposal and a confirm button; nothing changes until the learner confirms (`POST /api/lessons/{id}/review-concept`) | new |
 | model | `_chat_model` in `ai.py` | The prompt for the intent (`CHAT_PROMPT`, `SOCRATIC_PROMPT`, `CHAT_QUIZ_PROMPT` with `CHAT_QUIZ_SCHEMA`), the local model, the offline fallback. With `COMPANION_TOOL_CALLING=1` and a tool-calling model, `_tool_loop` offers `search_material`, `learner_mastery` and `schedule_review` (a write: proposed only); off by default (see below) | `CHAT_PROMPT` and the fallback are existing |
@@ -47,6 +50,7 @@ flowchart LR
 | post | `render_quiz` | The repaired questions become a chat message, answers last | new |
 | post | `resolve_citations` | `[S1]` → the passage's locator; numbers matching no passage removed; a labelled general answer keeps no citation | `rag.resolve()`, `rag.strip_general_citations()` |
 | post | `verify_locators` | Every `[12:30]` or `[p. 4]` left must exist in the material | `rag.verify_locators()`, formerly the chat service's `ground_citations` |
+| post | `rag_metrics` | Per-answer numbers: candidates, cosines, what re-ranking promoted, citation coverage, sources used, invalid citations, unsupported specifics; returned as `metrics` | new |
 | post | `check_hallucination` | Numbers and named terms the answer states that neither the passages nor the question contain are flagged ("check: 1987, Zorblax — not found in the passages"); flagged, not deleted | `textmetrics.novel_specifics()`, from the evaluation |
 
 ### `generation.<task>`: every other model call, through `ai._complete`

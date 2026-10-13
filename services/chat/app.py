@@ -205,7 +205,7 @@ def post_chat(lesson_id: int, body: ChatIn, user: auth.User = Depends(auth.requi
             "retrieved": len(result["retrieved"]), "seconds": result["seconds"], "graph_terms": result["graph_terms"],
             "related": result["related"], "intent": result["intent"], "hooks": result["hooks"],
             "flags": result["flags"], "unsupported": result["unsupported"],
-            "proposed_actions": result["proposed_actions"]}
+            "proposed_actions": result["proposed_actions"], "metrics": result["metrics"]}
     with db.connect(DB, immediate=True) as conn:
         for role, content, extra in (("user", body.message, {}), ("assistant", reply, meta)):
             db.insert(conn, "INSERT INTO lesson_chat (lesson_id, user_id, role, content, created_at, meta) VALUES (?,?,?,?,?,?)",
@@ -214,7 +214,7 @@ def post_chat(lesson_id: int, body: ChatIn, user: auth.User = Depends(auth.requi
             "covered": result["covered"], "retrieved": result["retrieved"], "seconds": result["seconds"],
             "graph_terms": result["graph_terms"], "related": result["related"], "intent": result["intent"],
             "hooks": result["hooks"], "flags": result["flags"], "unsupported": result["unsupported"],
-            "proposed_actions": result["proposed_actions"]}
+            "proposed_actions": result["proposed_actions"], "metrics": result["metrics"], "rerank": result["rerank"]}
 
 
 @app.delete("/api/lessons/{lesson_id}/chat")
