@@ -15,7 +15,7 @@ import time
 
 import httpx
 from fastapi import Depends, HTTPException, Request, WebSocket
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from platform_core import auth, config, http, logs, metrics, security
@@ -306,6 +306,37 @@ async def proxy(path: str, request: Request):
     except httpx.TransportError as exc:
         log.warning("%s service unreachable: %s", service, exc)
         return JSONResponse({"detail": f"The {service} service is unavailable — try again shortly"}, status_code=503)
+    return _streamed(response)
+
+
+WEB_DOWN = """<!doctype html><meta charset="utf-8"><title>Cognitive Companion</title>
+<body style="font:16px system-ui;max-width:36rem;margin:4rem auto;padding:0 1rem">
+<h1>The new interface isn't running</h1>
+<p>It needs Node.js and a build (<code>cd web</code>, <code>npm install</code>, <code>npm run build</code>).
+Everything works in the <a href="/">classic interface</a> meanwhile.</p></body>"""
+
+
+@app.api_route("/app", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/app/{path:path}", methods=["GET", "HEAD", "POST"], include_in_schema=False)
+async def web_app(request: Request, path: str = ""):
+    """The Next.js front end (web/), on its own process, behind this gateway so the browser sees one origin: the
+    session cookies and /api work unchanged. Its pages carry their own nonce-based CSP, which the security
+    middleware keeps (it only sets headers that are missing)."""
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_BY_HOP | CLIENT_MAY_NOT_SET}
+    headers["x-forwarded-for"] = client_ip(request)
+    headers["x-forwarded-proto"] = request.url.scheme
+    upstream = http.async_client("web")
+    target = httpx.URL(path=request.url.path, query=request.url.query.encode())
+    try:
+        response = await upstream.send(upstream.build_request(request.method, target, headers=headers,
+                                                              content=request.stream()), stream=True)
+    except httpx.TransportError:
+        return HTMLResponse(WEB_DOWN, status_code=503)
+    return _streamed(response)
+
+
+def _streamed(response: httpx.Response) -> StreamingResponse:
+    """An upstream response passed through chunk by chunk (so SSE streams), headers and all."""
     out_headers = [(k, v) for k, v in response.headers.multi_items() if k.lower() not in HOP_BY_HOP]
 
     async def body():

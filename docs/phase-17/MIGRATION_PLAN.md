@@ -160,8 +160,11 @@ Results go to `docs/phase-17/FINETUNE_RESULTS.md`, including negative results.
 ## 5. Front end: Next.js
 
 - **Location:** `web/`, using Next.js 16 (App Router), TypeScript and Tailwind CSS. It runs as its own process on
-  port 3100 behind the gateway, so the browser sees one origin, the cookie and JWT flow is unchanged, and the CSP
-  uses a per-request nonce that Next.js middleware sets.
+  port 8106 (next to the services' 8101–8105) behind the gateway, which serves it at `/app`, so the browser sees one
+  origin, the cookie and JWT flow is unchanged, and the CSP uses a per-request nonce that `proxy.ts` sets (Next.js 16
+  renamed middleware to proxy). *As built (part 1):* sign-in, library, lesson overview and the streamed chat; the
+  other lesson tabs link to the classic UI, which stays at `/` rather than moving to `/classic`, so no existing link
+  breaks.
 - **Structure:**
   - `app/(auth)/login`
   - `app/(app)/library`

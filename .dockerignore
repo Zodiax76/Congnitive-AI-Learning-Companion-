@@ -9,3 +9,5 @@ docs
 *.pyc
 .env
 tools/benchmark-*.json
+web/node_modules
+web/.next

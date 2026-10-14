@@ -73,11 +73,16 @@ administrator** and sees the **Admin** console. Then click **Try a sample lectur
 - If Ollama isn't installed or running, everything still works on the built-in offline engine.
 - Settings: copy `.env.example` to `.env`.
 
+**The new interface (preview, Next.js):** with [Node.js 20.9+](https://nodejs.org) installed, build it once:
+`cd web`, `npm install`, `npm run build`. The launcher then starts it too, at <http://127.0.0.1:8100/app>. It has
+sign-in, the library, the lesson overview and chat that streams the answer as it's written (with Stop); the other
+tabs open in the classic interface, which stays at `/`. Without the build, everything else runs as before.
+
 **Containers** (on a machine with Docker): `docker compose up -d`, and add `--profile monitoring` for
 Prometheus. See [ARCHITECTURE §7](docs/phase-2/ARCHITECTURE.md#7-deployment).
 
 **Tests:** `.venv\Scripts\python -m pip install -r requirements-dev.txt`, then
-`.venv\Scripts\python -m pytest`. That's 257 tests, with no network or language models needed.
+`.venv\Scripts\python -m pytest`. That's 319 tests, with no network or language models needed.
 
 ## Architecture
 

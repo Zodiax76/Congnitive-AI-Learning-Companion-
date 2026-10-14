@@ -146,6 +146,16 @@ any of them can be reversed.
 - **§6 The evaluation questions were written by me** against the material. For the dissertation they should be extended
   with questions written independently.
 
+- **§17 The Next.js app lives at `/app`, beside the classic UI, not in place of it** (part 1: sign-in, library,
+  overview, streamed chat). Pages move one at a time and the classic UI stays the default at `/` until every page has
+  moved, so nothing a learner uses today disappears half-way. The gateway serves `/app` from the Next.js process
+  (port 8106), so it is one origin: the same cookies, the same `/api`, no CORS. If the web app isn't built or Node.js
+  isn't installed, the launcher skips it and `/app` explains how to build it; everything else runs as before.
+- **§17 A per-request nonce CSP, so Partial Prerendering and Cache Components are off.** A nonce needs every page
+  rendered per request; the Next.js docs say so for both features. The app is a signed-in tool, so static
+  prerendering would gain little. `script-src` has no `unsafe-inline` and, in production, no `unsafe-eval`. Next.js
+  telemetry is switched off at build and run time: nothing leaves the machine.
+
 ## Couldn't be verified on this PC
 
 - YouTube was blocked on this network until 2026-10-07; it has since been checked live: preview (metadata, chapters,

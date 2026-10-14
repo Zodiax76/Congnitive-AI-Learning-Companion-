@@ -14,6 +14,7 @@ os.environ.update({
     "COMPANION_OLLAMA_HOST": "http://127.0.0.1:9",   # nothing listens there: tests never reach a real model
     "COMPANION_EMBED_MODEL": "",
     "COMPANION_RERANKER": "off",   # tests don't depend on a downloaded model; re-ranking tests choose their own
+    "COMPANION_WEB_URL": "http://127.0.0.1:9",   # the Next.js front end is never reached from tests
     "COMPANION_RATE_AUTH": "100000", "COMPANION_RATE_API": "1000000", "COMPANION_RATE_UPLOAD": "100000",
 })
 sys.path.insert(0, str(ROOT))

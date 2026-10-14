@@ -411,3 +411,11 @@ def test_follow_ups_can_be_rewritten_by_the_model_when_enabled(monkeypatch):
     r = ai.answer_question("why does that happen?", SOURCES, history)
     note = next(t for t in r["hooks"] if t["hook"] == "rewrite_query")["note"]
     assert note == "rewritten: causes of overfitting in machine learning" and seen[0].startswith("Rewrite")
+
+
+def test_the_offline_engines_own_note_is_not_flagged(monkeypatch):
+    monkeypatch.setenv("COMPANION_ENGINE", "offline")
+    r = ai.answer_question("What is overfitting?", SOURCES, [])
+    assert r["engine"] == "offline" and r["unsupported"] == [] and not r["flags"]
+    note = next(t for t in r["hooks"] if t["hook"] == "check_hallucination")["note"]
+    assert note.startswith("offline engine")

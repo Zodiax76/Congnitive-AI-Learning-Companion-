@@ -35,6 +35,24 @@ def service_command(name: str) -> list[str]:
     return cmd
 
 
+WEB_SERVER = ROOT / "web" / ".next" / "standalone" / "server.js"
+
+
+def web_process():
+    """The Next.js front end, if it has been built (web/: npm run build) and Node.js is installed; otherwise the
+    classic interface at / is the whole UI and nothing is lost."""
+    import shutil
+
+    node = shutil.which("node")
+    if not node or not WEB_SERVER.exists():
+        return None
+    port = config.port("web")
+    return Process("web", [node, str(WEB_SERVER)],
+                   env={"PORT": str(port), "HOSTNAME": "127.0.0.1", "NODE_ENV": "production",
+                        "NEXT_TELEMETRY_DISABLED": "1"},   # nothing leaves the machine, Next.js usage data included
+                   health=f"http://127.0.0.1:{port}/app/healthz")
+
+
 class Process:
     def __init__(self, name: str, command: list[str], env: dict | None = None, health: str | None = None):
         self.name, self.command, self.env, self.health = name, command, env or {}, health
@@ -96,7 +114,8 @@ def main() -> int:
                       env={"COMPANION_WORKER_METRICS_PORT": str(metrics_base + i)}) for i in range(workers)]
     gateway = Process("gateway", service_command("gateway"),
                       health=f"{scheme}://127.0.0.1:{config.port('gateway')}/health")
-    everything = order + [gateway]
+    web = web_process()
+    everything = order + ([web] if web else []) + [gateway]
 
     stopping = {"now": False}
 
@@ -118,7 +137,8 @@ def main() -> int:
                 p.stop()
             return 1
     say(f"\n  Cognitive Companion is running at {scheme}://127.0.0.1:{config.port('gateway')}"
-        f"  ({len(order) - workers} services, {workers} worker{'s' if workers > 1 else ''}, gateway)\n"
+        f"  ({len(order) - workers} services, {workers} worker{'s' if workers > 1 else ''}, gateway"
+        f"{', web app at /app' if web else ''})\n"
         "  Press Ctrl+C to stop.\n")
 
     while not stopping["now"]:

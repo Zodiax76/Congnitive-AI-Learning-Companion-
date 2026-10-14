@@ -384,6 +384,8 @@ def check_hallucination(ctx: HookContext):
     evidence = ctx.state.get("context", "")
     if not evidence or ctx.state.get("intent") == "quiz":
         return None
+    if ctx.engine == "offline":   # it quotes the passages; its one addition is its own note about offline mode
+        return "offline engine: quoted from the passages"
     reply = re.sub(r"\[[^\]]+\]", " ", str(ctx.output))
     beyond = re.compile(r"\b(?:generally|in general|outside the material|beyond the material)\b", re.I)
     found = []

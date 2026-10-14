@@ -9,7 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # Service name -> default local port. The gateway is the only port meant to be opened in a browser.
-PORTS = {"gateway": 8100, "users": 8101, "learning": 8102, "chat": 8103, "rag": 8104}
+PORTS = {"gateway": 8100, "users": 8101, "learning": 8102, "chat": 8103, "rag": 8104,
+         "web": 8106}   # web: the Next.js front end, behind the gateway at /app (8105 is the worker's metrics)
 
 
 def env(name: str, default: str | None = None) -> str | None:

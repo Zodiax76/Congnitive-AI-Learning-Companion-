@@ -64,6 +64,7 @@ All AI runs locally (Ollama for the language and embedding models, Whisper for s
 | Part | Folder | Job |
 |---|---|---|
 | Front end | [static/app.js](../static/app.js) | A single-page app in plain JavaScript. It draws every page and calls the gateway. |
+| New front end | [web/](../web/) | The Next.js app (App Router, TypeScript, Tailwind) at `/app`, run as its own Node.js process (port 8106) behind the gateway. Part 1: sign-in, library, lesson overview, streamed chat; other tabs link to the classic UI. See §4.6. |
 | Gateway | [services/gateway/app.py](../services/gateway/app.py) | The only public entry (port 8100). Routes `/api/*` to the right service using the `ROUTES` regex table, adds security headers, rate-limits, proxies the `/ws` WebSocket, and serves the front end. |
 | Users service | [services/users/app.py](../services/users/app.py) | Accounts, sign-in, RS256 JWTs, profiles, connections, blocks, study groups, organisations (port 8101). |
 | Learning service | [services/learning/app.py](../services/learning/app.py) | Lessons, the study kit, quizzes, flashcards, sharing, exports, dashboard and knowledge graph (port 8102). Puts work on the job queue. |
@@ -437,6 +438,8 @@ The only public entry point. It serves the web client, adds security headers, ra
 | `_pct()` | Percentile of a list. | `admin_monitoring()` | — |
 | `WS /ws` → `websocket_proxy()` | Opens a WebSocket to chat with the user's `cc_access` token as a Bearer header and copies messages both ways. | app.js `connectLive()` | chat `websocket()` |
 | `/api/{path:path}` (all methods) → `proxy()` | Forwards to the service from `route_for()`, streaming body and response; drops `HOP_BY_HOP` and `CLIENT_MAY_NOT_SET` headers; adds request ID, client IP and `x-gateway-token`. 503 if the service is down. | every `/api` call from app.js | `route_for()`, `logs.request_id_var`, `client_ip()`, `security.issue_service_token()`, `http.async_client()` |
+| `/app`, `/app/{path}` → `web_app()` | Forwards to the Next.js process (`http.async_client("web")`) with the same header filtering as `proxy()`, plus `x-forwarded-for`/`-proto`. If it isn't running, returns the `WEB_DOWN` page (503) saying how to build it. The security middleware keeps the page's own nonce CSP, because it only sets missing headers. | the browser (pages under `/app`) | `client_ip()`, `http.async_client()`, `_streamed()` |
+| `_streamed()` | Passes an upstream response through chunk by chunk with its headers (minus `HOP_BY_HOP`), so SSE reaches the browser as it's written. | `proxy()`, `web_app()` | — |
 | static mount `/` | Serves [static/](../static/) (`index.html`, `app.js`, `style.css`). | the browser | — |
 
 #### services/users/app.py — [app.py](../services/users/app.py)
@@ -1370,8 +1373,9 @@ Runs the whole platform without containers (`python launcher.py`, called by `run
 | `service_command()` | The uvicorn command for `services.<name>.app:app` with host and port; adds the TLS certificate for the gateway when TLS is on. | `main()` | `config.port()`, `tools.make_cert.ensure_certificate()` |
 | `Process.start()`, `alive()`, `stop()` | Start in its own process group; check; ask to stop (Ctrl+Break on Windows, SIGTERM elsewhere). | `main()` | — |
 | `Process.wait_healthy()` | Polls `GET /health` until 200 or timeout. | `main()` | the service's `/health` |
+| `web_process()` | The Next.js server (`WEB_SERVER`, `web/.next/standalone/server.js`) run with `node` on port 8106, with telemetry off, health-checked at `/app/healthz`. Returns None when it isn't built or Node.js is missing, so the platform runs without it. | `main()` | `config.port("web")`, `Process` |
 | `say()` | Prints, ignoring a closed terminal. | `main()` | — |
-| `main()` | Migrates Phase 1 data if needed; starts users, rag, learning, chat, the worker(s) and finally the gateway in order, each waited until healthy; restarts crashed processes with backoff; stops all in reverse order on Ctrl+C. | `run.bat`, `run.command` | `tools.migrate_phase1.migrate_if_needed()`, `service_command()`, `Process` |
+| `main()` | Migrates Phase 1 data if needed; starts users, rag, learning, chat, the worker(s), the web app if built (`web_process()`) and finally the gateway in order, each waited until healthy; restarts crashed processes with backoff; stops all in reverse order on Ctrl+C. | `run.bat`, `run.command` | `tools.migrate_phase1.migrate_if_needed()`, `service_command()`, `Process` |
 
 ### 4.5 static/app.js — the front end ([app.js](../static/app.js))
 
@@ -1468,6 +1472,48 @@ One JavaScript file, no build step and no CDN (the CSP allows scripts only from 
 | `renderProfile()` | Edit profile (`PUT /api/me`), export, delete account (`DELETE /api/me`). | `route()` | `api()`, `renderAuth()` |
 
 ---
+
+### 4.6 web/ — the Next.js front end ([web/](../web/))
+
+Next.js 16 (App Router), TypeScript and Tailwind CSS v4, served under the base path `/app` by the gateway's `web_app()`.
+It is built once with `npm run build`, which runs [scripts/build.mjs](../web/scripts/build.mjs): `next build` with telemetry off,
+then `.next/static` and `public/` copied next to the standalone `server.js`. `launcher.py` `web_process()` then starts
+it. All data comes from the same `/api` as the classic UI, through the gateway, with the same cookies.
+
+**Configuration and request handling**
+
+| File / function | What it does | Called by | Calls |
+|---|---|---|---|
+| [next.config.ts](../web/next.config.ts) | `basePath "/app"`, `output "standalone"`, no `x-powered-by`, strict mode. Partial Prerendering and Cache Components stay off: a nonce needs per-request rendering. | `next build` | — |
+| [proxy.ts](../web/proxy.ts) `proxy()`, `config` | Next.js 16's proxy (formerly middleware). Makes a random nonce per request and sets the CSP: `script-src 'self' 'nonce-…' 'strict-dynamic'` (plus `unsafe-eval` in dev only), a nonce for styles, images from the app and YouTube thumbnails, frames from YouTube only, `connect-src 'self'`. `config.matcher` skips static files and prefetches. | every page request | — |
+| [app/healthz/route.ts](../web/app/healthz/route.ts) `GET()` | `{"ok": true, "service": "web"}` for the launcher's health check. | `launcher.py` `Process.wait_healthy()` | — |
+| [app/layout.tsx](../web/app/layout.tsx) `RootLayout()`, `metadata` | The HTML shell; `await connection()` makes every page render per request, so Next.js puts the nonce on its scripts. | every page | — |
+| [app/page.tsx](../web/app/page.tsx) `Home()` | Redirects `/app` to `/app/library`. | the browser | — |
+
+**Pages**
+
+| File / function | What it does | Called by | Calls |
+|---|---|---|---|
+| [app/login/page.tsx](../web/app/login/page.tsx) `LoginPage()`, `LoginForm()` | Sign in or create an account, then go back to `?next=` (a local path only, never `//…`) or the library. | `AppShell()` redirect | `api()` → `POST /api/auth/login`, `/api/auth/register` |
+| [app/(app)/layout.tsx](../web/app/%28app%29/layout.tsx) `SignedInLayout()` | Wraps every signed-in page in `AppShell`. | Next.js routing | `AppShell()` |
+| [app/(app)/library/page.tsx](../web/app/%28app%29/library/page.tsx) `LibraryPage()` | The learner's lessons as cards: source icon, status, difficulty, study time, who shared it, mastery bar, topics. It reloads every 10 s so lessons being analysed move on by themselves; `STATUS_STYLE` colours the status. "Add study material" opens the classic library. | the nav | `api()` → `GET /api/lessons`, `SOURCE_ICON`, `ClassicLink()` |
+| [app/(app)/lesson/[id]/layout.tsx](../web/app/%28app%29/lesson/[id]/layout.tsx) `LessonLayout()` | Puts the lesson's pages inside `LessonProvider`. | Next.js routing | `LessonProvider()` |
+| [app/(app)/lesson/[id]/page.tsx](../web/app/%28app%29/lesson/[id]/page.tsx) `OverviewPage()` | Summary, key takeaways and key concepts, or the lesson's status while it is still being analysed. | the lesson tabs | `useLesson()`, `Markdown()` |
+| [app/(app)/lesson/[id]/chat/page.tsx](../web/app/%28app%29/lesson/[id]/chat/page.tsx) `ChatPage()` | Chat with the lesson over SSE. The question shows at once and the words appear as they're written. Send becomes Stop: aborting closes the connection, so the server stops the model. The `final` event replaces the raw text with the checked answer. History that arrives while a question is in flight is placed before it, not over it. Also: the modes Auto, Explain, Guide me and Quiz me (`MODES`; `INTENT_LABEL` names the intent chip); suggestions; Clear. | the lesson tabs | `streamApi()` → `POST /api/lessons/{id}/chat/stream`; `api()` → `GET`/`DELETE /api/lessons/{id}/chat` |
+| `Answer()` | One reply: the streaming text, a "Stopped" note, sources, related concepts, the intent chip, flags, the Confirm button for a proposed review, and the trace. | `ChatPage()` | `api()` → `POST /api/lessons/{id}/review-concept`, `Sources()`, `Trace()`, `Markdown()` |
+| `Sources()`, `Trace()` | The cited passages as chips (▶ time, or Page n), or a "not covered" note. Under "How this answer was made", the hook pipeline's steps with stage, time and note. | `Answer()` | — |
+
+**Components and libraries**
+
+| File / function | What it does | Called by | Calls |
+|---|---|---|---|
+| [components/AppShell.tsx](../web/components/AppShell.tsx) `AppShell()`, `useMe()` | The header and nav (`NAV`), with links to classic pages that haven't moved yet. Also the engine badge, a Classic view link and sign-out. It loads `/api/me` and sends a signed-out visitor to `/app/login?next=…`. `useMe()` gives pages the signed-in user from `MeContext`. | `SignedInLayout()` | `api()` → `/api/me`, `/api/system/engine`, `/api/auth/logout`; `ClassicLink()` |
+| [components/LessonProvider.tsx](../web/components/LessonProvider.tsx) `LessonProvider()`, `useLesson()` | Loads `/api/lessons/{id}` once for all the lesson's pages, and draws the title and tabs (`TABS`); pages read it from `LessonContext` through `useLesson()`. Overview and Chat are native. Chapters, Notes, Glossary, Graph, Quiz, Cards and Report open the classic `/#/lesson/{id}/…`. | `LessonLayout()`; pages via `useLesson()` | `api()`, `ClassicLink()` |
+| [components/ClassicLink.tsx](../web/components/ClassicLink.tsx) `ClassicLink()` | A plain `<a>` to the classic UI. That UI is outside the base path, so a Next.js `Link` can't be used. | `AppShell()`, `LessonProvider()`, `LibraryPage()` | — |
+| [lib/api.ts](../web/lib/api.ts) `api()`, `refreshSession()`, `streamApi()`, `ApiError`, `detail()` | The browser side of the REST API, as in app.js. JSON goes in and out. On a 401 it refreshes the session once and retries; concurrent callers share that refresh. FastAPI error details come back as text. `streamApi()` reads SSE from a POST and stops when its `AbortSignal` fires. | every page | `fetch` → gateway `/api` |
+| [lib/markdown.tsx](../web/lib/markdown.tsx) `Markdown()`, `inline()` | Renders a model answer as React elements: paragraphs, lists, bold, italic and locator chips (the `INLINE` pattern). It never sets HTML, so an answer can't inject markup. | `OverviewPage()`, `Answer()` | — |
+| [lib/types.ts](../web/lib/types.ts) | The API's shapes (`Me`, `LessonSummary`, `Lesson`, `Concept`, `Source`, `HookRun`, `ProposedAction`, `ChatTurn`, `ChatReply`) and `SOURCE_ICON`. | the pages | — |
+| [app/globals.css](../web/app/globals.css) | The Companion's colour tokens, light and dark, as Tailwind theme colours. Also the shared `.card`, `.btn`, `.input`, `.chip`, `.muted` and `.streaming` classes. | `RootLayout()` | — |
 
 ## 5. Cross-cutting pieces
 
