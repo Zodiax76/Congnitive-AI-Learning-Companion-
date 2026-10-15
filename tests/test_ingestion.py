@@ -30,7 +30,7 @@ def _tone(seconds: float, rate: int) -> np.ndarray:
     return (np.sin(2 * np.pi * 440 * t) * 0.3 * 32767).astype(np.int16)
 
 
-def make_media(path: Path, video=True, audio=True, vcodec="libx264", acodec="aac", seconds=2.0) -> Path:
+def make_media(path: Path, video=True, audio=True, vcodec="libx264", acodec="aac", seconds=2.0, abit_rate=None) -> Path:
     with av.open(str(path), "w") as out:
         vs = out.add_stream(vcodec, rate=10) if video else None
         if vs:
@@ -38,6 +38,8 @@ def make_media(path: Path, video=True, audio=True, vcodec="libx264", acodec="aac
         aus = out.add_stream(acodec, rate=44100) if audio else None
         if aus:
             aus.layout = "stereo"
+            if abit_rate:   # some encoders, wmav2 among them, won't open without one
+                aus.bit_rate = abit_rate
         if vs:
             for i in range(int(seconds * 10)):
                 frame = av.VideoFrame.from_ndarray(np.full((48, 64, 3), i * 10 % 255, dtype=np.uint8), format="rgb24")
@@ -221,6 +223,28 @@ def test_audio_file_formats_are_accepted(new_user, whisper, tmp_path):
         lesson = ready_lesson(client, upload(client, name, path.read_bytes()))
         assert lesson["status"] == "ready", (name, lesson["status_detail"])
         assert lesson["source_type"] == ("video" if name.endswith(".avi") else "audio")
+
+
+def test_windows_media_video_is_accepted(new_user, whisper, tmp_path):
+    """A .wmv is what Webex Recorder and Player converts its .wrf recordings to."""
+    client = new_user()
+    path = make_media(tmp_path / "webex.wmv", vcodec="wmv2", acodec="wmav2", abit_rate=128_000)
+    assert media.probe(path)["container"] == "asf"
+    lesson = ready_lesson(client, upload(client, "webex.wmv", path.read_bytes()))
+    assert lesson["status"] == "ready", lesson["status_detail"]
+    assert lesson["source_type"] == "video"
+
+
+def test_webex_recordings_are_refused_with_the_way_to_convert_them(new_user):
+    client = new_user()
+    before = len(client.get("/api/lessons").json())
+    wrf = b"WOTF\x03\t\x00\x00" + bytes(5000)   # the first bytes of a real Webex Recorder file
+    for name, steps in [("class.wrf", "Save As > Windows Video File (*.wmv)"), ("class.arf", "Convert Format > MP4")]:
+        refused = upload(client, name, wrf)
+        assert refused.status_code == 400 and steps in refused.json()["detail"], name
+    renamed = upload(client, "class.mp4", wrf)   # the contents give it away under any name
+    assert renamed.status_code == 400 and "Windows Video File" in renamed.json()["detail"]
+    assert len(client.get("/api/lessons").json()) == before        # nothing was stored or queued
 
 
 # ---------------------------------------------------------------- 3.3 PDF

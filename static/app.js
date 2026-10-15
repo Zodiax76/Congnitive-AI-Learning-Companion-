@@ -434,10 +434,21 @@ function drawAddPanel() {
   } else if (addMode === "upload") {
     panel.innerHTML = `<form class="stack" id="up-form">
       <div class="row"><input type="file" name="file" required style="flex:2;min-width:240px"
-        accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,.opus,.wma,.mp4,.mkv,.webm,.mov,.avi,.m4v,.pdf,.txt,.md,.srt,.vtt">
+        accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,.opus,.wma,.mp4,.mkv,.webm,.mov,.avi,.m4v,.wmv,.wrf,.arf,.pdf,.txt,.md,.srt,.vtt">
         <input name="title" placeholder="Title (optional)" style="flex:1;min-width:180px"><button class="primary">Upload</button></div>
-      <p class="small muted">Audio &amp; video (mp3, wav, m4a, mp4, mkv, webm…) are transcribed locally. PDFs, text and subtitle files (.srt/.vtt) are read directly. Max 500 MB.</p></form>`;
-    $("#up-form").onsubmit = (e) => submitLesson(e, () => api("/api/lessons/upload", { method: "POST", body: new FormData(e.target) }));
+      <p class="small muted">Audio &amp; video (mp3, wav, m4a, mp4, mkv, webm, wmv…) are transcribed locally. PDFs, text and subtitle files (.srt/.vtt) are read directly. Max 500 MB. Webex recordings (.wrf/.arf) need converting in Webex's player first.</p>
+      <p class="small" id="up-advice" role="alert" hidden></p></form>`;
+    $("#up-form").file.onchange = () => { $("#up-advice").hidden = true; };
+    $("#up-form").onsubmit = (e) => {
+      // Same advice as ingest.CONVERT_FIRST, given before a recording of hundreds of MB is sent only to be refused.
+      const ext = (e.target.file.files[0]?.name.match(/\.[^.]+$/) || [""])[0].toLowerCase();
+      const convert = {
+        ".wrf": "This is a Webex Recorder recording (.wrf), which only Webex's own player can read. Open it in Webex Recorder and Player, choose File > Save As > Windows Video File (*.wmv), then upload the .wmv file.",
+        ".arf": "This is a Webex network recording (.arf), which only Webex's own player can read. Open it in Webex Network Recording Player, choose File > Convert Format > MP4, then upload the .mp4 file.",
+      }[ext];
+      if (convert) { e.preventDefault(); Object.assign($("#up-advice"), { textContent: convert, hidden: false }); return; }
+      submitLesson(e, () => api("/api/lessons/upload", { method: "POST", body: new FormData(e.target) }));
+    };
   } else {
     panel.innerHTML = `<div class="row"><p style="flex:1;margin:0">A 7-minute <b>Introduction to Machine Learning</b> lecture transcript with timestamps. Works fully offline, which makes it a good way to try every feature.</p>
       <button class="primary" id="sample-btn">Add sample lecture</button></div>`;

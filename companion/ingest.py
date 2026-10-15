@@ -15,11 +15,20 @@ import re
 from pathlib import Path
 
 AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus", ".wma"}
-VIDEO_EXT = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v"}
+VIDEO_EXT = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".wmv"}
 TEXT_EXT = {".txt", ".md"}
 SUBTITLE_EXT = {".srt", ".vtt"}
 PDF_EXT = {".pdf"}
 ALLOWED_EXT = AUDIO_EXT | VIDEO_EXT | TEXT_EXT | SUBTITLE_EXT | PDF_EXT
+
+# Meeting recordings in formats only their maker's player can decode (FFmpeg can't read them). Saying how
+# to convert one is more use than "unsupported"; static/app.js shows the same advice before uploading.
+CONVERT_FIRST = {
+    ".wrf": "This is a Webex Recorder recording (.wrf), which only Webex's own player can read. Open it in "
+            "Webex Recorder and Player, choose File > Save As > Windows Video File (*.wmv), then upload the .wmv file.",
+    ".arf": "This is a Webex network recording (.arf), which only Webex's own player can read. Open it in "
+            "Webex Network Recording Player, choose File > Convert Format > MP4, then upload the .mp4 file.",
+}
 
 
 class IngestError(Exception):
@@ -37,6 +46,8 @@ def source_type_for(filename: str) -> str:
         return "pdf"
     if ext in TEXT_EXT | SUBTITLE_EXT:
         return "text"
+    if ext in CONVERT_FIRST:
+        raise IngestError(CONVERT_FIRST[ext])
     raise IngestError(f"Unsupported file type '{ext}'. Allowed: {', '.join(sorted(ALLOWED_EXT))}")
 
 

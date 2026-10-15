@@ -449,7 +449,7 @@ def download_notes(lesson_id: int, user: auth.User = Depends(auth.current_user))
 MEDIA_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".aac": "audio/aac", ".ogg": "audio/ogg",
                ".flac": "audio/flac", ".opus": "audio/opus", ".wma": "audio/x-ms-wma", ".mp4": "video/mp4",
                ".mkv": "video/x-matroska", ".webm": "video/webm", ".mov": "video/quicktime", ".avi": "video/x-msvideo",
-               ".m4v": "video/mp4", ".pdf": "application/pdf"}
+               ".m4v": "video/mp4", ".wmv": "video/x-ms-wmv", ".pdf": "application/pdf"}
 
 
 @app.get("/api/lessons/{lesson_id}/media")

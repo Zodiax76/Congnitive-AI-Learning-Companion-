@@ -8,7 +8,7 @@ import tempfile
 import wave
 from pathlib import Path
 
-from .ingest import IngestError
+from .ingest import CONVERT_FIRST, IngestError
 
 MAX_MINUTES = float(os.environ.get("COMPANION_MEDIA_MAX_MINUTES", "360"))
 SAMPLE_RATE = 16_000  # what Whisper works at; converting once up front avoids doing it per model call
@@ -28,6 +28,9 @@ def probe(path: Path) -> dict:
     try:
         container = av.open(str(path))
     except Exception as exc:  # av.error.InvalidDataError and friends
+        with open(path, "rb") as f:
+            if f.read(4) == b"WOTF":   # a Webex .wrf recording under another name
+                raise IngestError(CONVERT_FIRST[".wrf"]) from exc
         raise IngestError("this file is not a playable audio or video file (it could not be decoded)") from exc
     with container:
         audio = next(iter(container.streams.audio), None)
