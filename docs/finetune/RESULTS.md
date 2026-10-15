@@ -54,12 +54,43 @@ sentence removed from their sources. So the first eight rows compare v1 and v2 d
 ## On the PC: through the Companion's own Ollama and model client
 
 `tools/finetune/eval_companion.py` sends each example through the Companion's Ollama (port 11435) and the app's
-model client (`OllamaLLM`, temperature 0.2, seed 42), with the app's JSON schema for marking and quizzes. The stock
-row is from `finetune/results/companion-gemma3_4b-2026-10-12.json`, run on v1's test set.
+model client (`OllamaLLM`, temperature 0.2, seed 42), with the app's JSON schema for marking and quizzes. Both models
+were run on 15 Oct 2026 on the same 204 v2 test examples, one after the other on this PC's CPU (Ollama 0.34.3).
+Every reply is in `finetune/results/companion-gemma3_4b-companion2_test-2026-10-15.json` and
+`finetune/results/companion-companion-gemma3_4b-ft2-companion2_test-2026-10-15.json`. (The older
+`companion-gemma3_4b-2026-10-12.json` is the stock model on v1's 124-example test.)
 
-| Measure | gemma3:4b (stock, v1 test) | companion-gemma3:4b-ft2 (v2 test) |
+| Measure (examples) | gemma3:4b (stock) | companion-gemma3:4b-ft2 |
 |---|---|---|
-| Examples scored | 124 | running |
+| Answers (68): cited | 89.7% | **100%** |
+| Answers: right sources | 77.9% | **98.5%** |
+| Answers: no wrong decline | 100% | 100% |
+| Answers: word overlap | 0.408 | **0.6** |
+| Not covered (34): declined | 85.3% | **100%** |
+| Marking (22): valid JSON / pass-fail agrees | 100% / 90.9% | 100% / **100%** |
+| Marking: mean score error | 16.8 marks | **6.8 marks** |
+| Socratic (34): tutor OK (all five checks) | 38.2% | **50.0%** |
+| Socratic: cited | **100%** | 94.1% |
+| Socratic: exactly one question | 85.3% | **91.2%** |
+| Socratic: at most three sentences | 79.4% | **100%** |
+| Socratic: answer withheld | 52.9% | 55.9% |
+| Socratic, not covered (34): declined | 0% | **79.4%** |
+| Quiz (12): valid JSON / well formed | 58.3% / 33.3% | **100% / 100%** |
+| Quiz: two Bloom levels / cited / right sources | 58.3% / 50.0% / 16.7% | **100% / 100% / 100%** |
+| Median time per example | 40.8 s | 47.0 s |
+
+What this adds to the Kaggle figures:
+
+- **The app's JSON schema closes most of the stock model's gap on marking, but not on quizzes.** With Ollama enforcing
+  the schema, the stock model always writes valid marking JSON, yet its marks are 16.8 points off on average against
+  6.8 for the fine-tune. Its quizzes are often malformed or cite the wrong passages (right sources 16.7%).
+- **The gains hold on the PC.** Citing the right sources (77.9% → 98.5%) and declining questions the material doesn't
+  cover (85.3% → 100%) improve as on Kaggle.
+- **Socratic tutoring is still the weakest task** (50.0% here, 52.9% on Kaggle). The fine-tune declines uncovered
+  Socratic questions far more often (79.4%, stock 0%), but slightly less often than on Kaggle (97.1%). The usual miss
+  is still "answer withheld".
+- **It's about 15% slower per reply** (47.0 s against 40.8 s median). Its answers are longer and closer to the
+  sources (word overlap 0.6 against 0.408).
 
 ## Caveats
 
