@@ -46,6 +46,7 @@ demo accounts, so it can be remade whenever the app changes.
 | 14 — AI evaluation | [Evaluation](docs/phase-14/EVALUATION.md) |
 | 15 — Observability | [Observability](docs/phase-15/OBSERVABILITY.md) |
 | 16 — Testing & QA | [Testing](docs/phase-16/TESTING.md) |
+| 17 — Revamp (Hook API, advanced RAG, streaming, fine-tuning, Next.js) | [Migration plan](docs/phase-17/MIGRATION_PLAN.md) · [Hooks](docs/phase-17/HOOKS.md) · [RAG](docs/phase-17/RAG.md) · [Streaming](docs/phase-17/STREAMING.md) · [Fine-tuning](#fine-tuning-the-tutor-model) |
 | Dissertation | [Outline and evidence map](docs/DISSERTATION_OUTLINE.md) |
 | **Progress through the whole brief** | [PROGRESS](docs/PROGRESS.md) |
 
@@ -73,21 +74,28 @@ administrator** and sees the **Admin** console. Then click **Try a sample lectur
 - If Ollama isn't installed or running, everything still works on the built-in offline engine.
 - Settings: copy `.env.example` to `.env`.
 
-**The new interface (preview, Next.js):** with [Node.js 20.9+](https://nodejs.org) installed, build it once:
-`cd web`, `npm install`, `npm run build`. The launcher then starts it too, at <http://127.0.0.1:8100/app>. It has
-sign-in, the library, the lesson overview and chat that streams the answer as it's written (with Stop); the other
-tabs open in the classic interface, which stays at `/`. Without the build, everything else runs as before.
+**The Next.js interface:** with [Node.js 20.9+](https://nodejs.org) installed, build it once: `cd web`,
+`npm install`, `npm run build`. The launcher then starts it too, at <http://127.0.0.1:8100/app>. Every page of the
+classic interface is there, with chat that streams the answer as it's written (with Stop). The classic interface
+stays at `/`, so the app still works on a machine without Node.js. To build a second copy without disturbing a
+running one, set `COMPANION_WEB_DIST=.next-test` for both `npm run build` and the launcher.
 
 **Containers** (on a machine with Docker): `docker compose up -d`, and add `--profile monitoring` for
 Prometheus. See [ARCHITECTURE §7](docs/phase-2/ARCHITECTURE.md#7-deployment).
 
 **Tests:** `.venv\Scripts\python -m pip install -r requirements-dev.txt`, then
-`.venv\Scripts\python -m pytest`. That's 319 tests, with no network or language models needed.
+`.venv\Scripts\python -m pytest`. That's 321 tests, with no network or language models needed. They run the
+services in one process. Two more levels check the real thing:
+- `set COMPANION_INTEGRATION=1` first and `tests/test_live_platform.py` also runs: it starts the whole platform
+  with `launcher.py` on free ports (about 30 s) and drives it over HTTP, including every `/app` page and its CSP.
+- [`tests/e2e/`](tests/e2e/README.md) has the browser walkthroughs, one per brief section;
+  `walk_17_nextjs.py` covers every page of the Next.js interface with two learners, both themes and phone width.
 
 ## Architecture
 
 ```
-browser ──HTTPS/WS──▶ gateway :8100 ──▶ users :8101      accounts · tokens · RBAC · connections · groups
+browser ──HTTPS/WS──▶ gateway :8100 ──▶ web :8106       the Next.js interface at /app (classic one at /)
+                                    ├──▶ users :8101      accounts · tokens · RBAC · connections · groups
                                     ├──▶ learning :8102   lessons · study kits · practice · sharing ──▶ job queue ──▶ worker(s)
                                     └──▶ chat :8103       lecture/group chat · private messages · live events
                                                 rag :8104   embeddings + Qdrant vector DB (hybrid search)
@@ -99,8 +107,9 @@ local models (Ollama :11435): gemma3:4b · qwen3-embedding:0.6b    ·    Whisper
 | `services/` | gateway, users, learning (+ pipeline), chat, rag, worker |
 | `platform_core/` | shared infrastructure: config, JSON logging, metrics, health, service HTTP, tokens & passwords, RBAC, audit chain, AES-256-GCM encryption, object storage, vector store, job queue, **model abstraction layer** |
 | `companion/` | domain logic: ingestion, AI study-kit generation and repair, offline engine, spaced repetition, exports |
-| `static/` | the web client (no build step, no CDN) |
-| `tools/` | Phase 1 migration, TLS certificate, model benchmark |
+| `web/` | the Next.js interface (TypeScript, Tailwind), served at `/app` |
+| `static/` | the classic web client (no build step, no CDN), served at `/` |
+| `tools/` | Phase 1 migration, TLS certificate, model benchmark, demo video |
 | `launcher.py` | runs the platform without containers |
 
 Phase 2 principles: modular services, API-first, asynchronous processing, a durable queue, containers,
@@ -120,6 +129,27 @@ There is no cloud AI code in the project. Output is grounded: JSON-schema-constr
 locators checked against the transcript, quiz answers verified and shuffled. Each study kit records
 its model, model version, settings and input hash. Details:
 [model benchmark](docs/phase-1/model-benchmark.md).
+
+## Fine-tuning the tutor model
+
+Gemma 3 4B was fine-tuned (QLoRA, on a free Kaggle/Colab T4 GPU) for the jobs where grounding matters most:
+answering from the material with citations or saying it isn't covered, marking short answers, Socratic tutoring
+and chat quizzes. The training data is CC BY-SA Wikipedia passages and content written against them; nothing from a
+learner's own material leaves the PC. Greedy replies on held-out subjects, scored on the T4 with the same prompts
+(the PC figures, through the app's own model client, are in the results file):
+
+| Measure (held-out test) | stock `gemma3:4b` | fine-tuned v2 |
+|---|---|---|
+| Answers cited | 85.3% | 100% |
+| Answers citing the right sources | 67.6% | 97.1% |
+| Questions the material doesn't cover, declined | 70.6% | 100% |
+| Socratic turn passes all five checks | 29.4% | 52.9% |
+
+The notebook, dataset, scorer and installer are on the
+[`finetune` branch](https://github.com/Zodiax76/Congnitive-AI-Learning-Companion-/tree/finetune/finetune), with
+step-by-step instructions in its `finetune/README.md` and every figure in `docs/finetune/RESULTS.md`. To use the
+result: `tools\finetune\install_model.ps1` adds `companion-gemma3:4b-ft2` to the project's Ollama, then set
+`COMPANION_LLM=companion-gemma3:4b-ft2` in `.env`. Set it back to `gemma3:4b` to undo.
 
 ## Features
 
@@ -156,5 +186,5 @@ The main settings are below; all of them are listed in `.env.example`.
 - The container deployment is written and checked but hasn't been run (no Docker on the development
   PC).
 - Single-machine scale: SQLite per service and in-memory rate limits. See ARCHITECTURE §9.
-- YouTube ingestion is tested with faked network calls only: YouTube is blocked on the development
-  network. See [INGESTION §8](docs/phase-3/INGESTION.md#8-limitations).
+- YouTube changes often. If downloads start failing after a YouTube update, update `yt-dlp` and `yt-dlp-ejs`
+  together. See [INGESTION §8](docs/phase-3/INGESTION.md#8-limitations).

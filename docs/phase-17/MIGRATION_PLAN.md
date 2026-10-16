@@ -164,7 +164,10 @@ Results go to `docs/phase-17/FINETUNE_RESULTS.md`, including negative results.
   origin, the cookie and JWT flow is unchanged, and the CSP uses a per-request nonce that `proxy.ts` sets (Next.js 16
   renamed middleware to proxy). *As built (part 1):* sign-in, library, lesson overview and the streamed chat; the
   other lesson tabs link to the classic UI, which stays at `/` rather than moving to `/classic`, so no existing link
-  breaks.
+  breaks. *As built (part 2, 16 Oct):* every page has moved. The classic UI is kept at `/` rather than removed,
+  because the launcher runs without Node.js and then `/` is the only interface. The knowledge map and network view
+  are the classic code moved unchanged into `web/lib/graph-views.js` and mounted by `components/GraphViews.tsx`,
+  so the two can't drift apart.
 - **Structure:**
   - `app/(auth)/login`
   - `app/(app)/library`

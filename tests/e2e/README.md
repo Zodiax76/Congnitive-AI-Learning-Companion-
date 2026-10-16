@@ -14,6 +14,7 @@ they need a running platform and Playwright.
 | `walk_12_security_privacy.py` | §12 | organisations, courses, privacy page, data export and account deletion. Needs a **fresh** platform: the first account becomes the administrator |
 | `walk_13_export.py` | §13 | downloads the study guide, Anki deck and card text |
 | `walk_15_observability.py` | §15 | one request ID from upload to the local model; Monitoring and Trace. Run the platform **with the local AI** |
+| `walk_17_nextjs.py` | §17 | every page of the Next.js interface at `/app`, two learners, dark theme, phone width. Needs a **fresh** platform with the web app built (`COMPANION_WEB_DIST` picks the build) and `COMPANION_WEB_PORT=8206` |
 
 ```
 # a platform on ports 8200-8205 with its own data folder, so a real instance on 8100 is untouched

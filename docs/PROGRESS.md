@@ -32,6 +32,13 @@ platform (ports 8200–8205) went through it in a browser.
 | 14 | AI evaluation & research validation | ✅ ROUGE-1/2/L and a BERTScore-style score vs a lead-3 baseline and the offline engine; RAG context relevance, precision, recall, faithfulness and citation correctness; the brief's four hallucination classes (26 supported, 5 partial, 1 unsupported, 0 hallucinated of 32) with its dataset as CSV; latency of every stage, hardware and model metrics (Whisper RTF 0.07, WER 5.6%; 6 tok/s; TTFT 25 s cold, 0.4 s cached) | [Evaluation](phase-14/EVALUATION.md) |
 | 15 | Enterprise observability | ✅ one correlation ID (REQ-yyyymmdd-…) from the API through the queue, workers, embeddings, vector DB and Ollama; every log line with timestamp, user, request, service, operation, status, latency, error; CPU, RAM, GPU, storage, database and vector-DB metrics in Prometheus; admin Monitoring and Trace (waterfall) pages | [Observability](phase-15/OBSERVABILITY.md) |
 | 16 | Testing & quality assurance | ✅ 257 tests mapped to the brief's layers; a systematic security suite (every route, IDOR, uploads, injection, sessions, permission bypass) that found spoofable client IPs; load tests at 1/10/50/100 users that found SQLite lock starvation (fixed: 0 errors, write p95 19-24 s → 2-3 s, ~40 req/s); the local model's concurrency; the browser walkthroughs in tests/e2e | [Testing](phase-16/TESTING.md) |
+| 17 | The professor's revamp (docx pp. 30–34) | ✅ 2a Hook API around every model call; 2b re-ranking, query transformation and per-answer RAG metrics; 2c SSE streaming with real cancellation; 2d fine-tuning (QLoRA Gemma 3 4B, on the `finetune` branch, awaiting merge); 3 every page in Next.js at `/app`; 4 a multi-process integration test, README and dissertation outline updated | [Migration plan](phase-17/MIGRATION_PLAN.md) |
+
+**Revamp (phase 17), 16 October 2026:** every page of the classic interface now exists in the Next.js app at
+`/app`, checked by `tests/e2e/walk_17_nextjs.py` (two learners, both themes, phone width, no console errors). A
+four-lens review (correctness, security, parity, accessibility), each lens checked by a separate verifier, found
+47 defects; all were fixed before the merge. Phase 4 added `tests/test_live_platform.py`, which starts the real
+platform with `launcher.py` on free ports and drives it over HTTP (`COMPANION_INTEGRATION=1`).
 
 ## Decisions taken without being able to ask
 
