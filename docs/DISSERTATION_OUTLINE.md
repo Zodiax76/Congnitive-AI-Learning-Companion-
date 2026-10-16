@@ -78,12 +78,20 @@ reference before citing it.
 - **Security architecture:** [§12](phase-12/SECURITY_AND_PRIVACY.md).
 - **Observability:** [§15](phase-15/OBSERVABILITY.md). The trace waterfall is a good figure for the
   end-to-end flow: one request ID through every service.
+- **The revamp (phase 17):** [migration plan](phase-17/MIGRATION_PLAN.md) §3 has the target architecture.
+  Every model call goes through one hook pipeline ([Hooks](phase-17/HOOKS.md)): a good figure for "where
+  grounding is enforced". Answers stream over SSE with real cancellation ([Streaming](phase-17/STREAMING.md),
+  its sequence diagram). The Next.js front end sits behind the gateway on the same origin, with a per-request
+  nonce CSP.
 
 ## Chapter 5 — Implementation
 
 | Topic | Source |
 |---|---|
-| Frontend | `static/` (vanilla JS, CSP without inline scripts); screenshots from `tests/e2e/` |
+| Frontend | `web/`: Next.js 16 App Router, TypeScript, Tailwind, nonce CSP (`web/proxy.ts`), served at `/app`; the classic `static/` client (vanilla JS) kept at `/` for machines without Node.js. Screenshots from `tests/e2e/shots-p17/` |
+| Hook API | `platform_core/hooks.py`, `companion/hooks.py`; [Hooks](phase-17/HOOKS.md) |
+| Streaming | `services/chat/app.py` `event_stream`, `web/lib/api.ts` `streamApi`; [Streaming](phase-17/STREAMING.md) |
+| Fine-tuning | the `finetune` branch: `finetune/companion_finetune.ipynb`, `tools/finetune/` (dataset builder, scorer, installer) |
 | Backend | `services/*/app.py` (FastAPI), `platform_core/` |
 | Database | per-service SQLite (WAL), `services/learning/store.py`; the §16 write-queue fix |
 | Whisper | `platform_core/models/whisper.py`; [§4](phase-4/SPEECH_AND_DOCUMENTS.md) |
@@ -100,7 +108,10 @@ These come from §4–§9:
 
 - **Chunking:** semantic segmentation into ~120-word passages that keep their timestamps and pages.
 - **Embedding strategy.**
-- **Retrieval:** hybrid ranking, 0.8 × cosine + 0.2 × BM25, with the weight chosen by a sweep.
+- **Retrieval:** hybrid ranking, 0.8 × cosine + 0.2 × BM25, with the weight chosen by a sweep; then
+  query transformation for follow-ups and re-ranking of the top 20 down to 6 ([phase-17 RAG](phase-17/RAG.md)).
+- **Fine-tuning:** QLoRA on Gemma 3 4B for citing or declining, marking, Socratic tutoring and quizzes, with
+  held-out subjects; only the answer tokens are learnt (the `finetune` branch, `finetune/README.md`).
 - **Prompt engineering:** schema-constrained JSON, grounding rules.
 - **Context construction:** numbered sources [S1…], read in reading order.
 - **Generation and repair:** the repair passes in §5.
@@ -125,7 +136,9 @@ These come from §4–§9:
   - lead-3 and the offline engine (summaries);
   - BM25 and dense retrieval (against hybrid);
   - graph-aided retrieval (an ablation).
-- **Test cases:** §16.
+- **Test cases:** §16; plus `tests/test_live_platform.py`, the whole multi-process platform driven over HTTP,
+  and the browser walkthroughs in `tests/e2e/` (`walk_17_nextjs.py`: every page, two learners, both themes,
+  phone width).
 
 ## Chapter 8 — Results & analysis
 
@@ -145,6 +158,10 @@ Every number is in `evaluation/results/`:
 | Memory (Ollama with models) | 8.4–10.8 GB | same |
 | 100 concurrent users, before / after the write fix | 9 errors, write p95 19–24 s / 0 errors, 1.8–2.7 s, ~40 req/s | `load-…-before-fix.md`, `load-20261005-1922.md` |
 | Model concurrency | the n-th of n waits ≈ n × 29 s | `load-20261005-1926-llm.md` |
+| Re-ranking (keyword retrieval): R@3 lecture / notes, without → with cross-encoder | 0.957 → 1.000 / 0.944 → 1.000 | [phase-17 RAG](phase-17/RAG.md) |
+| Fine-tuned v2 vs stock (held-out): cited / right sources / declined when not covered | 100% / 97.1% / 100% vs 85.3% / 67.6% / 70.6% | `docs/finetune/RESULTS.md` (`finetune` branch) |
+| Socratic turn passes all five checks, stock → v2 | 29.4% → 52.9% | same |
+| Stop during a streamed answer | the model stops (`model.chat cancelled` in the log); nothing stored | [Streaming](phase-17/STREAMING.md) |
 
 **User evaluation: not done.** It needs participants. For example:
 - a small within-subjects study of learners using the platform against plain notes;
@@ -171,7 +188,10 @@ Ethics approval comes first.
 - **Findings:**
   - A 4B local model on a 2017 CPU gives grounded, cited answers with no hallucinated specifics on
     the test set.
-  - It answers one learner at a time, in about 37 s cold.
+  - It answers one learner at a time, in about 37 s cold. Streaming shows the first words as soon as the
+    model writes them, and Stop frees the model at once.
+  - A fine-tuned 4B model cites the right sources far more often (67.6% → 97.1%) and declines every question
+    the material doesn't cover, so fine-tuning helps grounding even where prompting already worked.
   - The platform around it serves 100 concurrent learners without errors.
 - **Limitations** (each section's document lists its own):
   - the datasets were written by the developer;
@@ -183,6 +203,7 @@ Ethics approval comes first.
   - no key rotation;
   - no organisation administrators.
 - **Future work:**
+  - fine-tuning the study-pack generation (outline, concepts, quiz, flashcards), the one model job not yet trained;
   - GPU or parallel serving;
   - a server database and several workers per service;
   - independent evaluation sets;

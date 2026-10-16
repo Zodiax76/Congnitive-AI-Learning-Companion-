@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 
 import { useLesson } from "@/components/LessonProvider";
 import { api, streamApi } from "@/lib/api";
+import { fmtTime } from "@/lib/format";
 import { Markdown } from "@/lib/markdown";
 import type { ChatReply, ChatTurn, HookRun, Source } from "@/lib/types";
 
@@ -19,15 +20,21 @@ const MODES = [
 ];
 const INTENT_LABEL: Record<string, string> = { socratic: "Guided", quiz: "Practice questions", review: "Review", refused: "Refused" };
 
-function Sources({ sources, covered }: { sources?: Source[]; covered?: boolean | null }) {
+// "Sources: ▶ 12:32–13:40 · ▶ 15:12" for a lecture, "Sources: Page 14 · Page 16" for a document; each seeks the source.
+function Sources({ sources, covered, seek }: { sources?: Source[]; covered?: boolean | null; seek: (loc: string) => void }) {
   if (covered === false) return <p className="muted mt-2 text-sm">Not covered by the material: nothing retrieved was close to the question.</p>;
   if (!sources?.length) return null;
   return (
     <p className="mt-2 text-sm"><b>Sources:</b>{" "}
-      {sources.map((s, i) => (
-        <span key={s.n}>{i > 0 && " · "}<span className="chip" title={s.topic ?? ""}>
-          {s.timestamp_start != null ? `▶ ${s.span}` : s.span.replace(/^p\. /, "Page ")}</span></span>
-      ))}
+      {sources.map((s, i) => {
+        const label = s.timestamp_start != null ? `▶ ${s.span}` : s.span.replace(/^p\. /, "Page ").replace(/^pp\. /, "Pages ");
+        const at = s.timestamp_start != null ? fmtTime(s.timestamp_start) : s.page ? `p. ${s.page}` : null;
+        return (
+          <span key={s.n}>{i > 0 && " · "}
+            {at ? <button type="button" className="chip hover:underline" title={s.topic ?? ""} onClick={() => seek(at)}>{label}</button>
+                : <span className="chip" title={s.topic ?? ""}>{label}</span>}</span>
+        );
+      })}
     </p>
   );
 }
@@ -46,7 +53,7 @@ function Trace({ hooks }: { hooks: HookRun[] }) {
   );
 }
 
-function Answer({ turn, lessonId }: { turn: Shown; lessonId: number }) {
+function Answer({ turn, lessonId, seek }: { turn: Shown; lessonId: number; seek: (loc: string) => void }) {
   const [confirmed, setConfirmed] = useState<Record<string, string>>({});
   const confirm = async (concept: string) => {
     try {
@@ -62,11 +69,11 @@ function Answer({ turn, lessonId }: { turn: Shown; lessonId: number }) {
   }
   return (
     <>
-      <Markdown text={turn.content} className={turn.streaming ? "streaming" : ""} />
+      <Markdown text={turn.content} className={turn.streaming ? "streaming" : ""} onLocator={seek} />
       {turn.stopped && <p className="muted mt-1 text-sm">⏹ Stopped. This answer wasn&apos;t saved.</p>}
       {!turn.streaming && !turn.stopped && (
         <>
-          <Sources sources={turn.sources} covered={turn.covered} />
+          <Sources sources={turn.sources} covered={turn.covered} seek={seek} />
           {turn.related?.length ? <p className="mt-1 text-sm"><b>Related concepts:</b> {turn.related.map((r) => <span key={r} className="chip mr-1">{r}</span>)}</p> : null}
           {turn.intent && INTENT_LABEL[turn.intent] && <span className="chip mt-2">{INTENT_LABEL[turn.intent]}</span>}
           {turn.flags?.map((f) => <p key={f} className="mt-1 text-sm text-warn">⚠ {f}</p>)}
@@ -83,7 +90,7 @@ function Answer({ turn, lessonId }: { turn: Shown; lessonId: number }) {
 }
 
 export default function ChatPage() {
-  const { lesson } = useLesson();
+  const { lesson, seek } = useLesson();
   const [turns, setTurns] = useState<Shown[]>([]);
   const [mode, setMode] = useState("");
   const [running, setRunning] = useState<AbortController | null>(null);
@@ -156,7 +163,7 @@ export default function ChatPage() {
         )}
         {turns.map((t, i) => (
           <div key={i} className={t.role === "user" ? "ml-auto max-w-[80%] rounded-xl bg-accent px-3 py-2 text-accent-text" : "max-w-[85%] rounded-xl bg-surface-2 p-3"}>
-            {t.role === "user" ? t.content : <Answer turn={t} lessonId={lesson.id} />}
+            {t.role === "user" ? t.content : <Answer turn={t} lessonId={lesson.id} seek={seek} />}
           </div>
         ))}
       </div>

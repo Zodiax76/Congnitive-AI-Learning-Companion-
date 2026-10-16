@@ -35,7 +35,7 @@ def service_command(name: str) -> list[str]:
     return cmd
 
 
-WEB_SERVER = ROOT / "web" / ".next" / "standalone" / "server.js"
+WEB_SERVER = ROOT / "web" / os.environ.get("COMPANION_WEB_DIST", ".next") / "standalone" / "server.js"
 
 
 def web_process():

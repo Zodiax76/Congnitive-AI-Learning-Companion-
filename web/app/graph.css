@@ -1,0 +1,132 @@
+/* The knowledge map and network views (lib/graph-views.js), with the classic interface's rules for them
+   (static/style.css), plus the few generic classes their markup uses, kept inside .cg. */
+.cg .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cg .spread { justify-content: space-between; }
+.cg .small { font-size: .85rem; }
+.cg .muted { color: var(--muted); }
+.cg .empty { text-align: center; color: var(--muted); padding: 24px; }
+.cg .check { display: inline-flex; gap: 4px; align-items: center; }
+.cg button, .cg .btn { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); padding: 6px 10px; font-size: .85rem; }
+.cg button:hover { background: var(--surface-2); }
+.cg input:not([type]), .cg input[type=search] { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); padding: 4px 8px; }
+.cg .chip { display: inline-block; border-radius: 999px; background: var(--accent-2); color: var(--accent); padding: 2px 10px; font-size: .75rem; margin: 2px; }
+.cg .ts { color: var(--accent); cursor: pointer; text-decoration: underline; }
+.cg button.ts, .cg button.ts:hover { border: 0; border-radius: 0; background: none; padding: 0; font: inherit; }   /* a locator button reads as a link */
+.kmap-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }   /* spoken only */
+.cg h3 { font-weight: 600; }
+.cg-toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 8px; z-index: 50; }
+
+/* counters, knowledge graph, messages, provenance */
+.count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--bad); color: #fff; font-size: .7rem; font-weight: 700; margin-left: 2px; }
+.graph { width: 100%; height: auto; background: var(--surface-2); border-radius: 10px; }
+.graph line { stroke: var(--muted); stroke-width: 1.4; opacity: .55; }
+.graph line.soft { stroke-dasharray: 4 4; opacity: .35; }
+.graph .graph-arrow { fill: var(--muted); }
+.graph .edge-label { font-size: 9px; fill: var(--muted); text-anchor: middle; }
+.graph .edge.hi line { stroke: var(--accent); opacity: 1; stroke-width: 2.2; }
+.graph .node circle { fill: var(--surface); stroke: var(--accent); stroke-width: 2; cursor: pointer; }
+.graph .node.key circle { fill: var(--accent-2); }
+.graph .node.sel circle { fill: var(--accent); }
+.graph .node text { font-size: 11px; fill: var(--text); pointer-events: none; font-weight: 500; }
+.graph .node:focus { outline: none; } .graph .node:focus circle { stroke-width: 4; }
+.graph-legend, .graph-filters { gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.graph-legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.graph .node.kind-concept circle, .dot.kind-concept { fill: var(--accent); background: var(--accent); }
+.graph .node.kind-term circle, .dot.kind-term { fill: #8a92a8; background: #8a92a8; }
+.graph .node.kind-topic circle, .dot.kind-topic { fill: #d97706; background: #d97706; }
+.graph .node.kind-person circle, .dot.kind-person { fill: #db2777; background: #db2777; }
+.graph .node.kind-technology circle, .dot.kind-technology { fill: #059669; background: #059669; }
+.graph .node.shared circle { stroke: var(--text); stroke-width: 2; }
+/* The knowledge map (tree view) */
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: transparent; padding: 6px 14px; }
+.seg button.active { background: var(--accent); color: var(--accent-text); }
+.kmap { display: grid; grid-template-columns: 230px minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
+.kmap.single { grid-template-columns: minmax(0, 1fr) 280px; }
+.kmap-topics h3 { margin: 0 0 4px; }
+.kmap-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.kmap-lesson { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px 12px;
+  border-radius: 10px; border: 1px solid var(--border); background: var(--surface); white-space: normal; }
+.kmap-lesson:hover { border-color: var(--accent); }
+.kmap-lesson.active { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); background: var(--accent-2); }
+.kmap-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+.kmap-search { flex: 1; min-width: 160px; }
+.kmap-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.kmap-tools button { padding: 6px 10px; }
+.kmap-crumbs { margin: 4px 0 8px; min-height: 1.3em; overflow-wrap: anywhere; }
+.kmap-canvas { position: relative; height: min(68vh, 640px); border-radius: 12px; background: var(--surface-2); overflow: hidden;
+  touch-action: none; cursor: grab; outline: none; border: 1px solid var(--border); }
+.kmap-canvas:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.kmap-canvas.panning { cursor: grabbing; }
+.kmap-canvas svg { width: 100%; height: 100%; display: block; user-select: none; }
+.kmap-canvas .vp.glide { transition: transform .35s ease; }
+.km-links path { fill: none; stroke: var(--border); stroke-width: 1.6; opacity: .9; animation: km-in .3s ease; }
+.km-links path.onpath { stroke: var(--accent); stroke-width: 2.4; }
+@keyframes km-in { from { opacity: 0; } }
+.tnode { transition: transform .38s cubic-bezier(.2, .8, .2, 1), opacity .3s; cursor: pointer; }
+.tnode rect { fill: var(--surface); stroke: var(--km, var(--accent)); stroke-width: 1.6; }
+.tnode text { font-size: 13px; font-weight: 600; fill: var(--text); pointer-events: none; }
+.tnode:hover rect { stroke-width: 2.6; }
+.tnode.onpath rect { stroke-width: 2.4; }
+.tnode.sel rect { fill: var(--km, var(--accent)); stroke-width: 3; }
+.tnode.sel > text { fill: #fff; }
+.tnode .tg circle { fill: var(--km, var(--accent)); stroke: var(--surface); stroke-width: 2; }
+.tnode .tg text { font-size: 10px; fill: #fff; font-weight: 700; }
+.tnode.sel .tg circle { fill: #fff; } .tnode.sel .tg text { fill: var(--km, var(--accent)); }
+.tnode.kind-lesson { --km: #6366f1; } .tnode.kind-lesson rect { fill: #6366f1; } .tnode.kind-lesson > text { fill: #fff; }
+.tnode.kind-topic { --km: #d97706; } .tnode.kind-concept { --km: var(--accent); } .tnode.kind-term { --km: #8a92a8; }
+.tnode.kind-group { --km: #8a92a8; } .tnode.kind-group rect { stroke-dasharray: 4 3; }
+.tnode.kind-person { --km: #db2777; } .tnode.kind-technology { --km: #059669; }
+.km-x path { fill: none; stroke: #e11d48; stroke-width: 1.6; stroke-dasharray: 5 4; opacity: .85; animation: km-in .3s ease; }
+.km-x text { font-size: 10.5px; fill: #e11d48; font-weight: 600; paint-order: stroke; stroke: var(--surface-2); stroke-width: 3px; }
+.km-x .rel-related-to path { stroke: #8a92a8; stroke-width: 1; opacity: .45; }   /* many and loose: drawn faintly, unlabelled */
+.km-x .rel-depends-on path, .km-x .rel-prerequisite-of path { stroke: #d97706; } .km-x .rel-depends-on text, .km-x .rel-prerequisite-of text { fill: #d97706; }
+.km-x .rel-example-of path { stroke: #059669; } .km-x .rel-example-of text { fill: #059669; }
+#km-arrow path { fill: #8a92a8; }
+.kmap-info { background: var(--surface-2); border-radius: 12px; padding: 14px; border: 1px solid var(--border); position: sticky; top: 80px;
+  max-height: 80vh; overflow: auto; overflow-wrap: anywhere; }
+.kmap-info h4 { margin: 12px 0 4px; font-size: .85rem; color: var(--muted); }
+.kmap-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.kmap-chips .chip { cursor: pointer; text-decoration: none; border: 1px solid var(--border); color: var(--text); }
+.kmap-rels { padding-left: 18px; margin: 0; }
+.kind-chip.kind-lesson { background: #6366f1; color: #fff; } .kind-chip.kind-topic { background: #d97706; color: #fff; }
+.kind-chip.kind-concept { background: var(--accent); color: var(--accent-text); }
+@media (max-width: 1150px) { .kmap { grid-template-columns: 200px minmax(0, 1fr); } .kmap-info { grid-column: 1 / -1; position: static; max-height: none; }
+  .kmap.single { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) { .kmap { grid-template-columns: minmax(0, 1fr); } .kmap-canvas { height: 60vh; }
+  .kmap-list { flex-direction: row; overflow-x: auto; } .kmap-lesson { min-width: 180px; } }
+
+/* zooming: the map's level and full screen; the network view's controls */
+.kmap-zoom { min-width: 56px; font-variant-numeric: tabular-nums; }
+.kmap-main:fullscreen { background: var(--bg); padding: 16px; display: flex; flex-direction: column; }
+.kmap-main:fullscreen .kmap-canvas { flex: 1; height: auto; }
+.pz-bar { gap: 6px; align-items: center; margin: 4px 0 6px; }
+.pz-bar button { padding: 4px 10px; } .pz-level { min-width: 56px; font-variant-numeric: tabular-nums; }
+.graph-area svg.graph { touch-action: none; cursor: grab; }
+
+/* lesson references: who can open them */
+.ref-help { flex-basis: 100%; margin: 2px 0 0; }
+#ref-share { flex-basis: 100%; }
+.ref-card .small-btn { margin-top: 6px; }
+.ref-warn { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border); color: var(--muted); }
+.msg.mine .ref-warn { color: var(--text); }
+.yt-fallback { display: inline-block; margin: 6px 0 2px; }
+
+/* Network view: zoom spreads ideas apart; dots and labels keep their size */
+.graph.net { display: block; height: min(68vh, 640px); min-height: 380px; touch-action: none; cursor: grab; outline: none; }
+.graph.net.dragging { cursor: grabbing; }
+.graph.net .node { cursor: pointer; transition: opacity .15s; }
+.graph.net .node text { paint-order: stroke; stroke: var(--surface-2); stroke-width: 3px; stroke-linejoin: round; }
+.graph.net .node.nolabel text { display: none; }
+.graph.net .node:hover text, .graph.net .node.near text { display: block; }
+.graph.net .node.off, .graph.net .edge.off { display: none; }
+.graph.net .edge { transition: opacity .15s; }
+.graph.net .edge-label { display: none; font-size: 10px; paint-order: stroke; stroke: var(--surface-2); stroke-width: 3px; }
+.graph.net .edge.hi .edge-label { display: block; fill: var(--text); }
+.graph.net .edge.hi.short .edge-label { display: none; }
+.graph.net.focusing .node:not(.near) { opacity: .25; }
+.graph.net.focusing .edge:not(.hi) { opacity: .12; }
+.graph.net:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.graph-area { position: relative; }
+.net-empty { position: absolute; inset: 40% 0 auto; }
+.net-find { width: 180px; padding: 4px 8px; }

@@ -1,5 +1,8 @@
 // The browser's side of the Companion's REST API. Requests go to /api on the same origin (the gateway), with the
 // session cookies; an expired access token is renewed once and the request retried, as in the classic interface.
+// When that fails too, the session is over: the live socket closes and the browser goes to the sign-in page.
+
+import { disconnect } from "@/lib/live";
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -18,6 +21,15 @@ export async function refreshSession(): Promise<boolean> {
   return refreshing;
 }
 
+function signedOut(): never {
+  disconnect();
+  const here = location.pathname.replace(/^\/app(?=\/|$)/, "") || "/";
+  // a full load on purpose: no page state from the ended session survives (lib/ has no router to push with)
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  location.assign(`/app/login?next=${encodeURIComponent(here + location.search)}`);
+  throw new ApiError("Please sign in", 401);
+}
+
 function detail(data: unknown, status: number): string {
   const d = (data as { detail?: unknown } | null)?.detail;
   if (Array.isArray(d)) return d.map((e) => `${e.loc?.slice(-1)[0]}: ${e.msg}`).join("; ");
@@ -33,8 +45,9 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
     options.body = JSON.stringify(json);
   }
   const res = await fetch(path, options);
-  if (res.status === 401 && !path.startsWith("/api/auth/") && !retried && (await refreshSession())) {
-    return api<T>(path, init, true);
+  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    if (!retried && (await refreshSession())) return api<T>(path, init, true);
+    signedOut();
   }
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
   if (!res.ok) throw new ApiError(detail(data, res.status), res.status);
@@ -49,7 +62,10 @@ export async function streamApi(path: string, json: unknown, onEvent: (name: str
     method: "POST", credentials: "same-origin", signal,
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(json),
   });
-  if (res.status === 401 && !retried && (await refreshSession())) return streamApi(path, json, onEvent, signal, true);
+  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    if (!retried && (await refreshSession())) return streamApi(path, json, onEvent, signal, true);
+    signedOut();
+  }
   if (!res.ok || !res.body) {
     const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
     throw new ApiError(detail(data, res.status), res.status);
