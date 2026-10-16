@@ -21,7 +21,8 @@ export interface LessonSummary {
   difficulty: string | null;
   study_minutes: number | null;
   mastery: number | null;
-  access: string;
+  access: "owner" | "edit" | "reshare" | "view";
+  source: { thumbnail?: string; duration?: number; pages?: number; channel?: string };
 }
 
 export interface Concept {
@@ -38,8 +39,120 @@ export interface Lesson extends LessonSummary {
     concepts: Concept[];
     key_takeaways?: string[];
     topics?: string[];
+    sections: Chapter[];
+    difficulty?: string;
+    difficulty_reason?: string;
+    prerequisites?: string[];
+    detailed_summary?: { concept: string; text: string }[];
+    glossary?: { term: string; definition: string; loc?: string; first_mention?: string; related?: string[] }[];
+    relations?: unknown[];
   };
+  source_ref: string;
+  notes_md: string;
+  source_meta: SourceMeta;
+  segments: Segment[];
+  structure?: { segmentation?: string; sections?: { start?: number | null; end?: number | null; title: string }[] };
   concept_mastery: { term: string; mastery: number | null }[];
+  quiz: Question[];
+  flashcard_count: number;
+  perms: Perm[];
+  items: Item[];
+}
+
+/** What a share lets someone do, and which parts of the study kit it covers (services/learning: PERMS, ITEMS). */
+export type Perm = "view" | "interact" | "copy" | "download" | "reshare" | "edit";
+export type Item = "lecture" | "summary" | "notes" | "report" | "flashcards" | "quiz" | "graph";
+
+export interface Chapter {
+  id?: string;
+  title: string;
+  question_count?: number;
+  card_count?: number;
+  summary?: string;
+  points: string[];
+  concepts?: string[];
+  loc?: string;
+  end_loc?: string;
+}
+
+/** One line of a transcript (start in seconds) or one block of a PDF page (services/learning: segments). */
+export interface Segment {
+  text: string;
+  start?: number | null;
+  speaker?: string | null;
+  turn?: number;
+  page?: number;
+  page_label?: string;
+  kind?: string;
+  method?: string;
+}
+
+/** What was learnt about the source while ingesting it (lessons.source_meta); only the fields the pages show. */
+export interface SourceMeta {
+  embeddable?: boolean;
+  channel?: string;
+  upload_date?: string;
+  duration?: number;
+  filename?: string;
+  pages?: number;
+  author?: string;
+  url?: string;
+  transcript_source?: string;
+  chapters?: { start: number; title: string }[];
+}
+
+export interface Question {
+  id: number;
+  concept: string;
+  question: string;
+  options: string[];
+  bloom: string;
+  qtype: "mcq" | "true_false" | "fill_blank" | "short_answer" | "scenario" | "conceptual" | "application";
+  difficulty: string;
+  chapter_id: string | null;
+  loc: string | null;
+}
+
+export interface AttemptResult {
+  correct: boolean;
+  score: number;
+  answer_index: number;
+  answer_text: string;
+  explanation: string;
+  feedback?: string;
+}
+
+export interface Card {
+  id: number;
+  lesson_id?: number;
+  concept: string;
+  front: string;
+  back: string;
+  bloom: string | null;
+  loc: string | null;
+}
+
+export interface DeckStats {
+  due_reviews: number;
+  new: number;
+  learning: number;
+  young: number;
+  mastered: number;
+  retention: number | null;
+  window_days: number;
+  forecast?: number[];
+}
+
+export interface YouTubePreview {
+  title: string;
+  channel?: string;
+  duration?: number;
+  upload_date?: string;
+  thumbnail?: string;
+  chapters?: unknown[];
+  embeddable?: boolean;
+  captions?: { checked?: boolean; tracks: unknown[];
+               chosen?: { language: string; generated: boolean; translated_to?: string | null } | null };
 }
 
 export interface Source {

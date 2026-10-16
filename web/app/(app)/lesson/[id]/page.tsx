@@ -4,7 +4,7 @@ import { useLesson } from "@/components/LessonProvider";
 import { Markdown } from "@/lib/markdown";
 
 export default function OverviewPage() {
-  const { lesson } = useLesson();
+  const { lesson, seek } = useLesson();
   if (!lesson) return null;
   if (lesson.status !== "ready") {
     return <div className="card"><b>{lesson.status}…</b> <span className="muted">{lesson.status_detail}</span></div>;
@@ -12,10 +12,10 @@ export default function OverviewPage() {
   const a = lesson.analysis;
   const mastery = new Map(lesson.concept_mastery.map((m) => [m.term.toLowerCase(), m.mastery]));
   return (
-    <div className="grid gap-5 lg:grid-cols-[2fr_1fr]">
+    <div className="grid gap-5 xl:grid-cols-[2fr_1fr]">
       <div className="space-y-5">
-        {a.executive_summary && <div className="card bg-accent-2"><p className="muted mb-1 text-xs uppercase">In brief</p><Markdown text={a.executive_summary} /></div>}
-        {a.summary && <section className="card"><h2 className="mb-2 font-semibold">Summary</h2><Markdown text={a.summary} /></section>}
+        {a.executive_summary && <div className="card bg-accent-2"><p className="muted mb-1 text-xs uppercase">In brief</p><Markdown text={a.executive_summary} onLocator={seek} /></div>}
+        {a.summary && <section className="card"><h2 className="mb-2 font-semibold">Summary</h2><Markdown text={a.summary} onLocator={seek} /></section>}
         {a.key_takeaways?.length ? (
           <section className="card"><h2 className="mb-2 font-semibold">Key takeaways</h2>
             <Markdown text={a.key_takeaways.map((t) => `- ${t}`).join("\n")} /></section>

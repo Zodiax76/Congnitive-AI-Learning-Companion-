@@ -21,6 +21,11 @@ function inline(text: string, onLocator?: (loc: string) => void): ReactNode[] {
   });
 }
 
+/** One line of text with bold, italic and locator chips, for questions, answers and card faces. */
+export function Inline({ text, onLocator }: { text: string; onLocator?: (loc: string) => void }) {
+  return <>{inline(text, onLocator)}</>;
+}
+
 export function Markdown({ text, className = "", onLocator }: { text: string; className?: string;
                                                                    onLocator?: (loc: string) => void }) {
   const blocks = text.replace(/\r/g, "").split(/\n{2,}/);

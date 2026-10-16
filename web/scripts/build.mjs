@@ -13,7 +13,8 @@ const next = join("node_modules", ".bin", process.platform === "win32" ? "next.c
 const built = spawnSync(`${next} build`, { stdio: "inherit", env, shell: true });
 if (built.status !== 0) process.exit(built.status ?? 1);
 
-const standalone = join(".next", "standalone");
-cpSync(join(".next", "static"), join(standalone, ".next", "static"), { recursive: true });
+const dist = process.env.COMPANION_WEB_DIST || ".next";   // next.config.ts reads the same variable
+const standalone = join(dist, "standalone");
+cpSync(join(dist, "static"), join(standalone, dist, "static"), { recursive: true });
 if (existsSync("public")) cpSync("public", join(standalone, "public"), { recursive: true });
 console.log(`\n  Built: node ${join(standalone, "server.js")} (the launcher starts it at /app)`);

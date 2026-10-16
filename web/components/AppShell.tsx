@@ -17,7 +17,7 @@ const NAV: { label: string; href: string; classic?: boolean }[] = [
   { label: "Library", href: "/library" },
   { label: "Community", href: "/#/community", classic: true },
   { label: "Messages", href: "/#/messages", classic: true },
-  { label: "Review", href: "/#/review", classic: true },
+  { label: "Review", href: "/review" },
   { label: "Graph", href: "/#/graph", classic: true },
   { label: "Dashboard", href: "/#/dashboard", classic: true },
 ];

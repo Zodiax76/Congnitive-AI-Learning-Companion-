@@ -1,0 +1,48 @@
+import type { Lesson, LessonSummary, Perm, Item } from "@/lib/types";
+
+// Small display helpers shared by the pages, as in the classic interface (static/app.js).
+
+/** 75 → "1:15", 3725 → "1:02:05". */
+export function fmtTime(seconds: number): string {
+  const s = Math.floor(seconds);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** A lesson's length for its card: the recording's duration or the document's pages. */
+export function sourceLength(l: LessonSummary): string {
+  if (l.source?.duration) return fmtTime(l.source.duration);
+  if (l.source?.pages) return plural(l.source.pages, "page");
+  return "";
+}
+
+// What a share allows (services/learning: Access). The owner can do everything; anyone else has the permissions and
+// items their share names. A tab shows only when everything it needs is shared, as in the classic interface.
+export const can = (l: Lesson, perm: Perm) => l.access === "owner" || l.perms.includes(perm);
+export const has = (l: Lesson, item: Item) => l.access === "owner" || l.items.includes(item);
+
+const TAB_NEEDS: Record<string, (Perm | Item)[]> = {
+  "": [], chat: ["lecture", "interact"], quiz: ["quiz", "interact"], cards: ["flashcards", "interact"],
+  chapters: ["summary"], structure: ["lecture"], notes: ["notes"], glossary: ["summary"], graph: ["graph"],
+  adaptive: ["quiz", "interact"], explain: ["summary", "interact"], report: ["report"], share: ["reshare"],
+};
+const PERMS: readonly string[] = ["view", "interact", "copy", "download", "reshare", "edit"];
+
+export const tabAllowed = (l: Lesson, tab: string) =>
+  (TAB_NEEDS[tab] ?? []).every((n) => (PERMS.includes(n) ? can(l, n as Perm) : has(l, n as Item)));
+
+export const QTYPE_LABEL: Record<string, string> = {
+  mcq: "Multiple choice", true_false: "True / false", fill_blank: "Fill in the blank", short_answer: "Short answer",
+  scenario: "Scenario", conceptual: "Conceptual", application: "Application",
+};
+
+export const PERM_LABEL: Record<Perm, string> = { view: "View", interact: "Interact", copy: "Copy", download: "Download", reshare: "Reshare", edit: "Edit" };
+export const ITEM_LABEL: Record<Item, string> = { lecture: "Lecture", summary: "Summaries", notes: "Notes", report: "Report", flashcards: "Flashcards", quiz: "Quiz", graph: "Knowledge graph" };
+export const ACCESS_LABEL: Record<string, string> = { owner: "Owner", edit: "Can edit", reshare: "Can reshare", view: "View only" };
+export const shareSummary = (g: { items: Item[]; perms: Perm[] }) =>
+  `${g.items.length === Object.keys(ITEM_LABEL).length ? "Everything" : g.items.map((i) => ITEM_LABEL[i]).join(", ")} · ${g.perms.map((p) => PERM_LABEL[p]).join(", ")}`;
+
+/** A query parameter of the page's URL, read once on the client (e.g. ?chapter= from a chapter's practice links). */
+export const queryParam = (name: string) => (typeof window === "undefined" ? "" : new URLSearchParams(location.search).get(name) ?? "");
