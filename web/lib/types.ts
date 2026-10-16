@@ -6,6 +6,12 @@ export interface Me {
   display_name: string;
   roles: string[];
   permissions: string[];
+  tenant?: { name: string };
+  bio?: string;
+  institution?: string;
+  course?: string;
+  interests?: string[];
+  profile_visibility?: "everyone" | "connections";
 }
 
 export interface LessonSummary {

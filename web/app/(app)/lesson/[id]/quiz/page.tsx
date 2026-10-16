@@ -1,10 +1,11 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { useLesson } from "@/components/LessonProvider";
 import { QuestionCard } from "@/components/QuestionCard";
-import { QTYPE_LABEL, queryParam } from "@/lib/format";
+import { QTYPE_LABEL } from "@/lib/format";
 
 // The lesson's quiz, with instant feedback (POST /api/quiz/{id}/attempt); every answer feeds the mastery score.
 // Typed answers (fill in the blank, short answer) are graded on the server, as in the classic interface.
@@ -14,7 +15,7 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 export default function QuizPage() {
   const { lesson } = useLesson();
-  const [f, setF] = useState(() => ({ type: "", difficulty: "", chapter: queryParam("chapter") }));
+  const [f, setF] = useState({ type: "", difficulty: "", chapter: useSearchParams().get("chapter") ?? "" });
   const [round, setRound] = useState(0);
   const [score, setScore] = useState({ right: 0, answered: 0 });
   if (!lesson) return null;

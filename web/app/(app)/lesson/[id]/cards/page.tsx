@@ -1,11 +1,11 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { DeckTiles, Reviewer } from "@/components/Flashcards";
 import { useLesson } from "@/components/LessonProvider";
 import { api } from "@/lib/api";
-import { queryParam } from "@/lib/format";
 import type { Card, DeckStats } from "@/lib/types";
 
 // The lesson's flashcards: the cards due now (GET /api/lessons/{id}/cards), filtered by level or chapter, and the
@@ -16,7 +16,7 @@ type Due = { due: Card[]; total: number; next_due_at: number | null };
 
 export default function CardsPage() {
   const { lesson } = useLesson();
-  const [f, setF] = useState(() => ({ bloom: "", chapter: queryParam("chapter") }));
+  const [f, setF] = useState({ bloom: "", chapter: useSearchParams().get("chapter") ?? "" });
   const [due, setDue] = useState<Due | null>(null);
   const [deck, setDeck] = useState<DeckStats | null>(null);
   const [error, setError] = useState("");

@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import { ClassicLink } from "@/components/ClassicLink";
+import { AddMaterial } from "@/components/AddMaterial";
 import { api } from "@/lib/api";
+import { useLive } from "@/lib/live";
 import { SOURCE_ICON, type LessonSummary } from "@/lib/types";
 
 const STATUS_STYLE: Record<string, string> = {
@@ -15,28 +16,27 @@ export default function LibraryPage() {
   const [lessons, setLessons] = useState<LessonSummary[] | null>(null);
   const [error, setError] = useState("");
 
+  const load = useCallback(() => { api<LessonSummary[]>("/api/lessons").then(setLessons).catch((e) => setError(e.message)); }, []);
+  useEffect(load, [load]);
+  useLive((e) => e.type === "lesson" && load());
+  const working = lessons?.some((l) => !["ready", "failed"].includes(l.status));
   useEffect(() => {
-    let alive = true;
-    const load = () => api<LessonSummary[]>("/api/lessons").then((l) => alive && setLessons(l))
-      .catch((e) => alive && setError(e.message));
-    load();
-    const timer = setInterval(load, 10_000);       // lessons being analysed move on by themselves
-    return () => { alive = false; clearInterval(timer); };
-  }, []);
+    if (!working) return;
+    const timer = setInterval(load, 15_000);       // a fallback if live updates drop
+    return () => clearInterval(timer);
+  }, [working, load]);
 
   return (
     <section aria-labelledby="library-title">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 id="library-title" className="text-2xl font-semibold">Your library</h1>
-          <p className="muted text-sm">Lessons you added or that were shared with you.</p>
-        </div>
-        <ClassicLink href="/#/library" className="btn">＋ Add study material</ClassicLink>
+      <AddMaterial onAdded={load} />
+      <div className="mb-4">
+        <h1 id="library-title" className="text-2xl font-semibold">Your library</h1>
+        <p className="muted text-sm">Lessons you added or that were shared with you.</p>
       </div>
       {error && <p role="alert" className="rounded-lg bg-bad-bg px-3 py-2 text-bad">{error}</p>}
       {lessons === null && !error && <p className="muted">Loading…</p>}
       {lessons?.length === 0 && (
-        <div className="card text-center muted">No lessons yet. <ClassicLink href="/#/library">Add a YouTube link, a file or the sample lecture</ClassicLink>.</div>
+        <div className="card text-center muted">No lessons yet. Add a YouTube link, a file or the sample lecture above.</div>
       )}
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {lessons?.map((l) => (

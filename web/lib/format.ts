@@ -44,5 +44,10 @@ export const ACCESS_LABEL: Record<string, string> = { owner: "Owner", edit: "Can
 export const shareSummary = (g: { items: Item[]; perms: Perm[] }) =>
   `${g.items.length === Object.keys(ITEM_LABEL).length ? "Everything" : g.items.map((i) => ITEM_LABEL[i]).join(", ")} · ${g.perms.map((p) => PERM_LABEL[p]).join(", ")}`;
 
-/** A query parameter of the page's URL, read once on the client (e.g. ?chapter= from a chapter's practice links). */
-export const queryParam = (name: string) => (typeof window === "undefined" ? "" : new URLSearchParams(location.search).get(name) ?? "");
+
+/** A Unix time as "45s ago", "12 min ago", "3 h ago", "2 d ago". */
+export function ago(t?: number | null): string {
+  if (!t) return "never";
+  const s = Math.round(Date.now() / 1000 - t);
+  return s < 90 ? `${s}s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
+}
