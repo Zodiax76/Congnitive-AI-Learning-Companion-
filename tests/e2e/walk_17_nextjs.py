@@ -46,6 +46,9 @@ with sync_playwright() as p:
     b = browser.new_context(viewport={"width": 1366, "height": 900}, color_scheme="dark").new_page(); watch(b, "B")
     register(a, f"ann{stamp}", "Ann Admin")
     register(b, f"ben{stamp}", "Ben Learner")
+    a.goto(f"{BASE}/login"); a.click("button:has-text('Create account')")
+    notes["organisation code field"] = a.locator("[name=org_code]").count() == 1
+    a.goto(f"{BASE}/library")
 
     # Library: add the sample lecture from the new add-material panel, and wait for it
     a.click("[role=tab]:has-text('sample')"); a.click("button:has-text('Add sample lecture')")
@@ -84,9 +87,9 @@ with sync_playwright() as p:
         first.click(); a.click("button:has-text('Next question')"); a.wait_for_selector("li.card")
     notes["ladder rows"] = a.locator("table tbody tr").count()
 
-    a.goto(f"{BASE}/lesson/{lesson}/cards"); a.wait_for_selector("button.flash")
-    a.click("button.flash"); a.click("button:has-text('Good')")
-    notes["after grading"] = a.inner_text("[role=status]")
+    a.goto(f"{BASE}/lesson/{lesson}/cards"); a.wait_for_selector(".flash[role=button]")
+    a.click(".flash[role=button]"); a.click("button:has-text('Good')")
+    notes["after grading"] = a.locator("text=/Next review in|See it again soon/").first.inner_text(timeout=15000)
     shot(a, "05-cards")
 
     a.goto(f"{BASE}/lesson/{lesson}/explain"); a.wait_for_selector("textarea")
@@ -121,6 +124,13 @@ with sync_playwright() as p:
     a.wait_for_selector("text=Have a look at this part")
     b.wait_for_selector("ul a:has-text('Ann Admin')", timeout=15000)
     b.click("ul a:has-text('Ann Admin')"); b.wait_for_selector("text=Open in the lesson")
+    notes["reference link"] = b.get_attribute("a:has-text('Open in the lesson')", "href")
+    b.click("a:has-text('Open in the lesson')"); b.wait_for_selector("nav[aria-label=Lesson]")
+    time.sleep(3)   # the seek waits for the player; then the ?t= is dropped from the URL
+    notes["reference seeks the transcript"] = b.locator("p.bg-accent-2[data-t]").count() == 1
+    if not notes["reference seeks the transcript"]:
+        errors.append("opening a message reference didn't seek the lesson")
+    b.goto(f"{BASE}/messages"); b.click("ul a:has-text('Ann Admin')")
     shot(b, "08-messages-dark")
 
     # A study group with an /ask answered by the companion

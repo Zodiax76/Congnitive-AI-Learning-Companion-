@@ -103,8 +103,10 @@ export default function SharePage() {
                     const f = e.currentTarget;
                     act(() => api(`/api/shares/${g.id}`, { method: "PUT", json: { perms: picked(f, "perm"), items: picked(f, "item") } }), "Share updated.");
                   }}>
-                    <Checks name="item" labels={ITEM_LABEL} help={access.items} allowed={Object.keys(ITEM_LABEL)} checked={g.items} />
-                    <Checks name="perm" labels={PERM_LABEL} help={access.perms} allowed={Object.keys(PERM_LABEL)} checked={g.perms} locked={["view"]} />
+                    <fieldset><legend className="mb-1 font-medium">What they get</legend>
+                      <Checks name="item" labels={ITEM_LABEL} help={access.items} allowed={Object.keys(ITEM_LABEL)} checked={g.items} /></fieldset>
+                    <fieldset><legend className="mb-1 font-medium">What they may do</legend>
+                      <Checks name="perm" labels={PERM_LABEL} help={access.perms} allowed={Object.keys(PERM_LABEL)} checked={g.perms} locked={["view"]} /></fieldset>
                     <div><button className="btn btn-primary px-2.5 py-1">Save</button></div>
                   </form>
                 </details>

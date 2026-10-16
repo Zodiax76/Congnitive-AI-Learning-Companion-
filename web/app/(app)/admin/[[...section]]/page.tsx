@@ -121,9 +121,11 @@ function Monitoring() {
 type Job = { id: number; type: string; status: string; payload: { lesson_id?: number }; attempts: number; max_attempts: number; updated_at: number; last_error?: string };
 function Queue() {
   const [all, e1, reloadAll] = useData<{ jobs: Job[] }>("/api/admin/queue", 10000);
-  const [dead, , reloadDead] = useData<{ jobs: Job[] }>("/api/admin/queue?status=dead", 10000);
-  if (!all || !dead) return <p className="muted">{e1 || "Loading…"}</p>;
-  const retry = (id: number) => api(`/api/admin/queue/${id}/retry`, { method: "POST" }).then(() => { reloadAll(); reloadDead(); });
+  const [dead, e2, reloadDead] = useData<{ jobs: Job[] }>("/api/admin/queue?status=dead", 10000);
+  const [note, setNote] = useState("");
+  if (!all || !dead) return <p className="muted">{e1 || e2 || "Loading…"}</p>;
+  const retry = (id: number) => api(`/api/admin/queue/${id}/retry`, { method: "POST" })
+    .then(() => { setNote(""); reloadAll(); reloadDead(); }).catch((e) => setNote(e.message));
   const list = (jobs: Job[]) => <ul>{jobs.map((j) => (
     <li key={j.id} className="flex items-start justify-between gap-2 border-b border-border py-2 last:border-0">
       <div className="min-w-0"><b>#{j.id} {j.type}</b> <span className="chip">{j.status}</span>
@@ -131,20 +133,21 @@ function Queue() {
         {j.last_error && <p className="mt-1 break-words text-sm text-bad">{j.last_error.slice(0, 300)}</p>}</div>
       {j.status === "dead" && <button className="btn" onClick={() => retry(j.id)}>Retry</button>}</li>))}</ul>;
   return <>
+    {note && <p role="alert" className="mb-3 rounded-lg bg-bad-bg px-3 py-2 text-bad">{note}</p>}
     <div className="card mb-4"><h3 className="mb-2 font-semibold">Dead jobs ({dead.jobs.length})</h3>
       {dead.jobs.length ? list(dead.jobs) : <p className="muted text-sm">None — every job either succeeded or is still being retried.</p>}</div>
     <div className="card"><h3 className="mb-2 font-semibold">Recent jobs</h3>{all.jobs.length ? list(all.jobs) : <p className="muted text-sm">No jobs yet.</p>}</div>
   </>;
 }
 
-type User = { id: number; username: string; display_name: string; roles: string[]; disabled: boolean; tenant_id: number; last_login_at?: number };
+type User = { id: number; username: string; display_name: string; roles: string[]; disabled: boolean | number; tenant_id: number; last_login_at?: number };
 type Tenant = { id: number; name: string; slug: string; users: number; courses: number };
 function Users() {
   const me = useMe();
   const [users, error, reload] = useData<User[]>("/api/admin/users");
-  const [tenants] = useData<Tenant[]>("/api/admin/tenants");
+  const [tenants, tErr] = useData<Tenant[]>("/api/admin/tenants");
   const [note, setNote] = useState("");
-  if (!users || !tenants) return <p className="muted">{error || "Loading…"}</p>;
+  if (!users || !tenants) return <p className="muted">{error || tErr || "Loading…"}</p>;
   const put = (path: string, json: unknown, done: string) => api(path, { method: "PUT", json }).then(() => setNote(done)).catch((e) => setNote(e.message)).finally(reload);
   return (
     <div className="card">
@@ -152,13 +155,13 @@ function Users() {
       <Table head={["User", "Role", "Organisation", "Last sign-in", ""]}>
         {users.map((u) => (
           <tr key={u.id}>
-            <td><b>{u.display_name}</b> <span className="muted">@{u.username}</span>{u.disabled && <span className="ml-1 rounded bg-bad-bg px-1 text-xs text-bad">disabled</span>}</td>
-            <td><select className="input w-auto py-1" aria-label={`Role of ${u.username}`} defaultValue={["admin", "instructor", "learner"].find((r) => u.roles.includes(r))}
+            <td><b>{u.display_name}</b> <span className="muted">@{u.username}</span>{!!u.disabled && <span className="ml-1 rounded bg-bad-bg px-1 text-xs text-bad">disabled</span>}</td>
+            <td><select className="input w-auto py-1" aria-label={`Role of ${u.username}`} value={["admin", "instructor", "learner"].find((r) => u.roles.includes(r)) ?? "learner"}
                         onChange={(e) => put(`/api/admin/users/${u.id}/roles`, { roles: [e.target.value] }, "Role updated — takes effect at their next token refresh.")}>
               {["learner", "instructor", "admin"].map((r) => <option key={r}>{r}</option>)}</select></td>
-            <td><select className="input w-auto py-1" aria-label={`Organisation of ${u.username}`} defaultValue={u.tenant_id} onChange={(e) => {
+            <td><select className="input w-auto py-1" aria-label={`Organisation of ${u.username}`} value={u.tenant_id} onChange={(e) => {
+              // controlled: a cancelled move or a refused change shows the stored value again
               if (confirm("Move this account? It leaves its groups and connections, its lessons move with it, and it is signed out.")) put(`/api/admin/users/${u.id}/tenant`, { tenant_id: +e.target.value }, "Moved.");
-              else reload();
             }}>{tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></td>
             <td>{ago(u.last_login_at)}</td>
             <td>{u.id !== me?.id && <button className={`btn px-2 py-1 ${u.disabled ? "" : "btn-danger"}`}
@@ -184,7 +187,8 @@ function Tenants() {
   };
   const newCode = async (t: Tenant) => {
     if (!confirm("Make a new join code? The old one stops working.")) return;
-    setCode({ name: t.name, code: (await api<{ code: string }>(`/api/admin/tenants/${t.id}/code`, { method: "POST" })).code });
+    try { setCode({ name: t.name, code: (await api<{ code: string }>(`/api/admin/tenants/${t.id}/code`, { method: "POST" })).code }); setNote(""); }
+    catch (err) { setNote((err as Error).message); }
   };
   return (
     <div className="card">
@@ -250,7 +254,7 @@ const HUE: Record<string, number> = { gateway: 250, users: 200, learning: 150, c
 type Step = { t_ms: number; latency_ms?: number | null; service?: string; operation: string; status?: string; level?: string; error?: string; detail: Record<string, unknown> };
 function Trace({ id }: { id?: string }) {
   const router = useRouter();
-  const [recent] = useData<{ ts: number; method: string; path: string; status: number; latency_ms: number; request_id: string }[]>(id ? null : "/api/admin/requests?limit=40");
+  const [recent, rErr] = useData<{ ts: number; method: string; path: string; status: number; latency_ms: number; request_id: string }[]>(id ? null : "/api/admin/requests?limit=40");
   const [t, error] = useData<{ request_id: string; started: number; duration_ms: number; services: string[]; steps: Step[] }>(id ? `/api/admin/trace/${encodeURIComponent(id)}` : null);
   if (!id) return <>
     <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); router.push(`/admin/trace/${encodeURIComponent(String(new FormData(e.currentTarget).get("rid")).trim())}`); }}>
@@ -259,7 +263,7 @@ function Trace({ id }: { id?: string }) {
       <p className="muted mb-2 text-sm">Pick one to see its path through the services, the queue, the models and the vector database.</p>
       {recent ? <Table>{recent.map((r) => <tr key={r.request_id}><td className="muted">{new Date(r.ts * 1000).toLocaleTimeString()}</td><td>{r.method} {r.path}</td>
         <td>{r.status}</td><td>{Math.round(r.latency_ms)} ms</td><td><Link href={`/admin/trace/${encodeURIComponent(r.request_id)}`}>{r.request_id}</Link></td></tr>)}</Table>
-        : <p className="muted">Loading…</p>}</div>
+        : <p className="muted">{rErr || "Loading…"}</p>}</div>
   </>;
   const back = <p className="mb-2"><Link href="/admin/trace">← Recent requests</Link></p>;
   if (error) return <>{back}<p role="alert" className="rounded-lg bg-bad-bg px-3 py-2 text-bad">{error}</p></>;

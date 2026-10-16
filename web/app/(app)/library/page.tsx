@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { AddMaterial } from "@/components/AddMaterial";
 import { api } from "@/lib/api";
+import { ENGINE_LABEL, engineClass, sourceLength } from "@/lib/format";
 import { useLive } from "@/lib/live";
 import { SOURCE_ICON, type LessonSummary } from "@/lib/types";
 
@@ -42,14 +43,19 @@ export default function LibraryPage() {
         {lessons?.map((l) => (
           <li key={l.id}>
             <Link href={`/lesson/${l.id}`} className="card block h-full text-text no-underline transition hover:-translate-y-0.5 hover:no-underline">
+              {/* eslint-disable-next-line @next/next/no-img-element -- a remote YouTube thumbnail: next/image would need its domain configured and an image optimiser */}
+              {l.source?.thumbnail && <img src={l.source.thumbnail} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.display = "none"; }}
+                                           className="-mx-5 -mt-5 mb-3 block aspect-video w-[calc(100%+2.5rem)] max-w-none rounded-t-xl bg-surface-2 object-cover" />}
               <div className="mb-2 flex items-start justify-between gap-2">
-                <span aria-hidden className="text-xl">{SOURCE_ICON[l.source_type] ?? "📄"}</span>
+                <span className="text-xl"><span aria-hidden>{SOURCE_ICON[l.source_type] ?? "📄"}</span>
+                  {sourceLength(l) && <span className="muted ml-1.5 text-sm">{sourceLength(l)}</span>}</span>
                 <span className={`rounded-md px-2 py-0.5 text-xs font-semibold uppercase ${STATUS_STYLE[l.status] ?? "bg-warn-bg text-warn"}`}>{l.status}</span>
               </div>
               <h2 className="mb-1 font-semibold leading-snug">{l.title}</h2>
               {l.status !== "ready" && l.status_detail && <p className="muted text-sm">{l.status_detail}</p>}
               <p className="muted text-sm">
                 {[l.difficulty, l.study_minutes ? `~${l.study_minutes} min` : null, l.mine ? null : `shared by ${l.owner}`].filter(Boolean).join(" · ")}
+                {l.status === "ready" && l.engine && <> <span className={engineClass(l.engine)}>{ENGINE_LABEL[l.engine] ?? l.engine}</span></>}
               </p>
               {l.mastery !== null && (
                 <div className="mt-3" aria-label={`Mastery ${l.mastery}%`}>

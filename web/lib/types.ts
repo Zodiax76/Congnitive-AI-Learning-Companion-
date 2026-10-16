@@ -91,6 +91,12 @@ export interface Segment {
   page_label?: string;
   kind?: string;
   method?: string;
+  level?: number;
+  items?: string[];
+  ordered?: boolean;
+  rows?: (string | null)[][];
+  caption?: string;
+  confidence?: number;
 }
 
 /** What was learnt about the source while ingesting it (lessons.source_meta); only the fields the pages show. */
@@ -105,6 +111,21 @@ export interface SourceMeta {
   url?: string;
   transcript_source?: string;
   chapters?: { start: number; title: string }[];
+  channel_url?: string;
+  description?: string;
+  captions?: { chosen?: { language: string; generated: boolean; translated_to?: string | null } | null };
+  transcription?: { model?: string; engine?: string; language?: string; language_probability?: number };
+  speech?: { speakers?: string[]; speaker_turns?: number; speaker_source?: string };
+  container_long?: string;
+  video?: { codec: string; width: number; height: number; fps?: number };
+  audio?: { codec: string; sample_rate: number; channels: number };
+  size_bytes?: number;
+  title?: string;
+  text_pages?: number;
+  ocr_pages?: number[];
+  ocr_confidence?: number;
+  structure?: { blocks?: Record<string, number>; running_headers_removed?: string[] };
+  words?: number;
 }
 
 export interface Question {

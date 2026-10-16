@@ -20,6 +20,8 @@ function LoginForm() {
     try {
       const body: Record<string, string> = { username: String(form.get("username")), password: String(form.get("password")) };
       if (mode === "register") body.display_name = String(form.get("display_name") || body.username);
+      const org = String(form.get("org_code") ?? "").trim();
+      if (mode === "register" && org) body.org_code = org;   // joins that organisation; without one, an independent learner
       await api(`/api/auth/${mode}`, { json: body });
       const next = params.get("next");
       router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : "/library");
@@ -49,6 +51,13 @@ function LoginForm() {
         {mode === "register" && (
           <label className="block text-sm">Display name
             <input name="display_name" className="input mt-1" autoComplete="name" />
+          </label>
+        )}
+        {mode === "register" && (
+          <label className="block text-sm">Organisation code <span className="muted">(optional)</span>
+            <input name="org_code" className="input mt-1" autoComplete="off" maxLength={64} placeholder="From your university, e.g. 4F2A-91C0-7B3E"
+                   aria-describedby="org-hint" />
+            <span id="org-hint" className="muted block text-xs">Without one you join as an independent learner.</span>
           </label>
         )}
         <label className="block text-sm">Password

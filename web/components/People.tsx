@@ -25,7 +25,8 @@ export function Avatar({ name }: { name: string }) {
 export function Meter({ value }: { value: number | null }) {
   if (value == null) return <span className="muted text-sm">not practised yet</span>;
   const colour = value >= 75 ? "bg-good" : value >= 50 ? "bg-warn" : "bg-bad";
-  return <div className="h-1.5 rounded-full bg-surface-2" title={`${value}% mastery`}><div className={`h-1.5 rounded-full ${colour}`} style={{ width: `${value}%` }} /></div>;
+  return <div className="h-1.5 rounded-full bg-surface-2" title={`${value}% mastery`}><span className="sr-only">{value}% mastery</span>
+    <div className={`h-1.5 rounded-full ${colour}`} style={{ width: `${value}%` }} /></div>;
 }
 
 /** The action for where the two people stand, and Block. */

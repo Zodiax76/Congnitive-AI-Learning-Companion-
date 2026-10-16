@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, usePathname, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { SourcePanel, type Seeker } from "@/components/SourcePanel";
+import { SourceDetails, SourcePanel, type Seeker } from "@/components/SourcePanel";
 import { api } from "@/lib/api";
-import { ACCESS_LABEL, can, has, shareSummary, tabAllowed } from "@/lib/format";
+import { ACCESS_LABEL, ENGINE_LABEL, can, engineClass, fmtTime, has, shareSummary, tabAllowed } from "@/lib/format";
 import { SOURCE_ICON, type Lesson } from "@/lib/types";
 
 const LessonContext = createContext<{ lesson: Lesson | null; reload: () => void; seek: (loc: string) => void }>({
@@ -27,7 +27,7 @@ const TABS: { slug: string; label: string }[] = [
 function Actions({ lesson, reload }: { lesson: Lesson; reload: () => void }) {
   const router = useRouter();
   const [error, setError] = useState("");
-  const run = (fn: () => Promise<unknown>) => fn().catch((e) => setError(e.message));
+  const run = (fn: () => Promise<unknown>) => { setError(""); return fn().catch((e) => setError(e.message)); };
   const ready = lesson.status === "ready";
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -66,11 +66,13 @@ function Actions({ lesson, reload }: { lesson: Lesson; reload: () => void }) {
 export function LessonProvider({ children }: { children: ReactNode }) {
   const { id } = useParams<{ id: string }>();
   const path = usePathname();
+  const params = useSearchParams();
+  const router = useRouter();
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [error, setError] = useState("");
   const source = useRef<Seeker>(null);
   const reload = useCallback(() => {
-    api<Lesson>(`/api/lessons/${id}`).then(setLesson).catch((e) => setError(e.message));
+    api<Lesson>(`/api/lessons/${id}`).then((l) => { setLesson(l); setError(""); }).catch((e) => setError(e.message));
   }, [id]);
   useEffect(reload, [reload]);
   // a lesson being analysed moves on by itself
@@ -83,6 +85,28 @@ export function LessonProvider({ children }: { children: ReactNode }) {
   const seek = useCallback((loc: string) => source.current?.seek(loc), []);
 
   const current = path.split("/")[3] ?? "";
+  const ready = lesson?.status === "ready";
+  const youtube = lesson?.source_type === "youtube";
+  // a link to a moment or a page (/lesson/7?t=750, ?page=4) seeks there once the lesson is ready; YouTube's embed
+  // needs a moment before it takes commands. The parameter then leaves the URL, so a reload doesn't jump again.
+  useEffect(() => {
+    const t = params.get("t"), page = params.get("page");
+    if (!ready || (t == null && page == null)) return;
+    const timer = setTimeout(() => {
+      if (page != null && /^\d+$/.test(page)) seek(`p. ${page}`);
+      else if (t != null && /^\d+(\.\d+)?$/.test(t)) seek(fmtTime(+t));
+      const rest = new URLSearchParams(params);
+      rest.delete("t");
+      rest.delete("page");
+      router.replace(`${path}${rest.size ? `?${rest}` : ""}`, { scroll: false });
+    }, youtube ? 1500 : 0);
+    return () => clearTimeout(timer);
+  }, [ready, youtube, params, path, router, seek]);
+  // a tab the share doesn't cover (opened by a link or the URL) falls back to the overview, as in the classic interface
+  const allowed = !lesson || tabAllowed(lesson, current);
+  useEffect(() => {
+    if (ready && !allowed) router.replace(`/lesson/${id}${params.size ? `?${params}` : ""}`);
+  }, [ready, allowed, id, params, router]);
   return (
     <LessonContext.Provider value={{ lesson, reload, seek }}>
       <Link href="/library" className="text-sm">← Library</Link>
@@ -97,12 +121,14 @@ export function LessonProvider({ children }: { children: ReactNode }) {
                 {!lesson.mine && <> · shared by {lesson.owner} · <span className="chip" title={shareSummary(lesson)}>{ACCESS_LABEL[lesson.access]}</span></>}
                 {lesson.difficulty && ` · ${lesson.difficulty}`}
                 {lesson.study_minutes && ` · ~${lesson.study_minutes} min`}
+                {ready && lesson.engine && <> · <span className={engineClass(lesson.engine)}>{ENGINE_LABEL[lesson.engine] ?? lesson.engine}</span></>}
               </p>
             </div>
             <Actions lesson={lesson} reload={reload} />
           </div>
           {lesson.status === "failed" && <div role="alert" className="card bg-bad-bg text-bad"><b>Processing failed.</b> {lesson.status_detail}</div>}
           {pending && <div className="card" role="status"><b>{lesson.status}…</b> <span className="muted">{lesson.status_detail || "Queued"}</span></div>}
+          {!ready && <SourceDetails lesson={lesson} open className="card mt-3 text-sm" />}
           {lesson.status === "ready" && (
             <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
               <div><SourcePanel lesson={lesson} ref={source} /></div>
@@ -113,7 +139,7 @@ export function LessonProvider({ children }: { children: ReactNode }) {
                           className={`rounded-t-lg px-3 py-2 text-sm hover:no-underline ${current === t.slug ? "border-b-2 border-accent font-medium text-accent" : "text-muted hover:bg-surface-2"}`}>{t.label}</Link>
                   ))}
                 </nav>
-                {children}
+                {allowed && children}
               </div>
             </div>
           )}

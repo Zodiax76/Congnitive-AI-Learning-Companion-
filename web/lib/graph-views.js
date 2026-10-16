@@ -7,10 +7,13 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const parseTime = (t) => t.split(":").map(Number).reduce((a, b) => a * 60 + b, 0);
-const linkLocators = (html) => html
-  .replace(/\[(\d{1,2}:\d{2}(?::\d{2})?)\]/g, (_, t) => `<span class="ts" data-t="${parseTime(t)}" title="Jump to ${t}">${t}</span>`)
-  .replace(/\[p\. ?(\d+)\]/g, (_, p) => `<span class="ts" data-page="${p}" title="Open page ${p}">p. ${p}</span>`);
-const text = (s) => linkLocators(esc(s));
+// [12:30] and [p. 4] become buttons that seek the player, or, given href (a page with no player), links into that lesson
+const linkLocators = (html, href = "") => html
+  .replace(/\[(\d{1,2}:\d{2}(?::\d{2})?)\]/g, (_, t) => href ? `<a class="ts" href="${href}" data-jump-t="${parseTime(t)}" title="Open the lesson at ${t}">${t}</a>`
+    : `<button type="button" class="ts" data-t="${parseTime(t)}" title="Jump to ${t}">${t}</button>`)
+  .replace(/\[p\. ?(\d+)\]/g, (_, p) => href ? `<a class="ts" href="${href}" data-jump-page="${p}" title="Open the lesson at page ${p}">p. ${p}</a>`
+    : `<button type="button" class="ts" data-page="${p}" title="Open page ${p}">p. ${p}</button>`);
+const text = (s, href) => linkLocators(esc(s), href);
 function toast(msg) {
   const el = document.createElement("div");
   el.className = "cg-toast";
@@ -120,16 +123,18 @@ function drawGraph(box, graph, { intro = "", lessonLinks = false } = {}) {
       <input class="net-find" list="net-ideas" placeholder="Find an idea…" aria-label="Find an idea">
       <datalist id="net-ideas">${[...new Set(nodes.map((n) => n.label))].sort().map((l) => `<option value="${esc(l)}">`).join("")}</datalist>
       <span class="muted">scroll or pinch to zoom · drag to move · drag a dot to rearrange</span></div>
-    <div class="graph-area"><svg class="graph net" tabindex="0" role="img" aria-label="Knowledge graph of ${nodes.length} ideas">
+    <div class="graph-area"><svg class="graph net" tabindex="0" role="group"
+      aria-label="Knowledge graph of ${nodes.length} ideas. Arrow keys move the view, + and − zoom. Tab to the ideas: arrow keys move between them, Enter selects one.">
       <defs><marker id="net-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
         <path d="M0,0 L10,5 L0,10 z" class="graph-arrow"/></marker></defs>
       <g class="edges">${edges.map((e) => { const soft = e.relation === "related to";
         return `<g class="edge rel-${esc(e.relation.replace(/ /g, "-"))}"><line ${soft ? 'class="soft"' : 'marker-end="url(#net-arrow)"'}/>
           <text class="edge-label">${esc(e.relation)}</text><title>${esc(nodes[at.get(e.source)].label)} — ${esc(e.relation)} → ${esc(nodes[at.get(e.target)].label)}</title></g>`; }).join("")}</g>
-      <g class="nodes">${nodes.map((nd, i) => `<g class="node kind-${esc(nd.kind)}${nd.lessons?.length > 1 ? " shared" : ""}" data-i="${i}" data-id="${esc(nd.id)}" tabindex="0">
+      <g class="nodes">${nodes.map((nd, i) => `<g class="node kind-${esc(nd.kind)}${nd.lessons?.length > 1 ? " shared" : ""}" data-i="${i}" data-id="${esc(nd.id)}"
+        role="button" aria-label="${esc(nd.label)}, ${esc(KIND_LABEL[nd.kind] || nd.kind)}" tabindex="${i === order[0] ? 0 : -1}">
         <circle r="${R[i]}"/><text y="${-R[i] - 5}" text-anchor="middle">${esc(nd.label)}</text><title>${esc(nd.label)}</title></g>`).join("")}</g></svg>
       <div class="empty net-empty" hidden>No links of the selected types.</div></div>
-    <div class="graph-info concept" style="margin-top:10px"><span class="muted small">Select an idea to see its definition and links.</span></div>`;
+    <div class="graph-info concept" style="margin-top:10px" aria-live="polite"><span class="muted small">Select an idea to see its definition and links.</span></div>`;
 
   const svg = $("svg.graph", box), level = $(".pz-level", box);
   const nodeEls = $$(".node", svg), edgeEls = $$(".edge", svg);
@@ -138,6 +143,8 @@ function drawGraph(box, graph, { intro = "", lessonLinks = false } = {}) {
   const shown = new Set(EDGE_TYPES), edgeOn = edges.map(() => true), nodeOn = nodes.map(() => true);
   const view = { k: 1, x: 0, y: 0 };                         // screen = graph × k + (x, y)
   let fitK = 1, sel = -1, hover = -1, queued = false, anim = 0;
+  let stop = order[0] ?? -1;                                 // the one idea Tab reaches; arrow keys move it (roving tabindex)
+  const rove = (i) => { if (stop >= 0) nodeEls[stop].tabIndex = -1; stop = i; if (i >= 0) nodeEls[i].tabIndex = 0; };
 
   const size = () => ({ W: svg.clientWidth || 760, H: svg.clientHeight || 520 });
   const declutter = (S) => {
@@ -213,12 +220,14 @@ function drawGraph(box, graph, { intro = "", lessonLinks = false } = {}) {
   };
   const select = (i) => {
     sel = i; highlight();
+    if (i >= 0) rove(i);
     const info = $(".graph-info", box);
     if (i < 0) { info.innerHTML = `<span class="muted small">Select an idea to see its definition and links.</span>`; return; }
     const n = nodes[i], links = edges.map((e, j) => j).filter((j) => edgeOn[j] && (EA[j] === i || EB[j] === i));
+    const at0 = lessonLinks && n.lessons?.length ? `/app/lesson/${esc(n.lessons[0].id)}` : "";   // a merged idea's locator is its first lesson's
     const name = (j) => j === i ? esc(nodes[j].label) : `<a href="#" data-goto="${j}">${esc(nodes[j].label)}</a>`;
     info.innerHTML = `<b>${esc(n.label)}</b> <span class="chip">${esc(KIND_LABEL[n.kind] || n.kind)}</span>
-      <div class="small">${text(n.definition || "")} ${text(n.loc || "")}</div>
+      <div class="small">${text(n.definition || "", at0)} ${text(n.loc || "", at0)}</div>
       ${lessonLinks && n.lessons ? `<div class="small muted">In: ${n.lessons.map((l) => `<a href="/app/lesson/${l.id}/graph">${esc(l.title)}</a>`).join(", ")}</div>` : ""}
       <ul class="small" style="margin:6px 0 0">${links.map((j) => `<li>${name(EA[j])} <i>${esc(edges[j].relation)}</i> ${name(EB[j])}</li>`).join("")}</ul>`;
   };
@@ -234,6 +243,7 @@ function drawGraph(box, graph, { intro = "", lessonLinks = false } = {}) {
     nodeEls.forEach((el, i) => el.classList.toggle("off", !nodeOn[i]));
     $(".net-empty", box).hidden = nodeOn.some(Boolean);
     if (sel >= 0 && !nodeOn[sel]) select(-1); else if (sel >= 0) select(sel);
+    if (stop < 0 || !nodeOn[stop]) rove(order.find((j) => nodeOn[j]) ?? -1);
     schedule();
   };
   $$("[data-rel]", box).forEach((c) => c.onchange = () => { c.checked ? shown.add(c.dataset.rel) : shown.delete(c.dataset.rel); applyFilter(); });
@@ -279,6 +289,7 @@ function drawGraph(box, graph, { intro = "", lessonLinks = false } = {}) {
     const el = e.target.closest(".node");
     if (el && !el.contains(e.relatedTarget) && hover === +el.dataset.i) { hover = -1; highlight(); }
   });
+  svg.addEventListener("focusin", (e) => { const el = e.target.closest?.(".node"); if (el) rove(+el.dataset.i); });
   svg.addEventListener("wheel", (e) => {
     e.preventDefault();
     const r = svg.getBoundingClientRect();
@@ -287,6 +298,15 @@ function drawGraph(box, graph, { intro = "", lessonLinks = false } = {}) {
   svg.addEventListener("keydown", (e) => {
     const { W, H } = size(), el = e.target.closest(".node");
     if (el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); select(+el.dataset.i); return; }
+    const step = el && { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    if (step) {                                              // on an idea, arrows go to the next one, most important first
+      e.preventDefault();
+      const vis = order.filter((j) => nodeOn[j]), j = vis[(vis.indexOf(+el.dataset.i) + step + vis.length) % vis.length];
+      rove(j); nodeEls[j].focus();
+      const x = P[j].x * view.k + view.x, y = P[j].y * view.k + view.y;
+      if (x < 20 || x > W - 20 || y < 20 || y > H - 20) centreOn(j);
+      return;
+    }
     const go = { "+": () => zoomAt(1.25, W / 2, H / 2), "=": () => zoomAt(1.25, W / 2, H / 2), "-": () => zoomAt(0.8, W / 2, H / 2),
                  "0": () => animateTo(fitView()), Escape: () => select(-1),
                  ArrowLeft: () => { view.x += 60; schedule(); }, ArrowRight: () => { view.x -= 60; schedule(); },
@@ -394,10 +414,11 @@ function knowledgeMap(box, data, { single = false } = {}) {
         </div>
       </div>
       <nav class="kmap-crumbs small" aria-label="Path"></nav>
-      <div class="kmap-canvas" tabindex="0" aria-label="Knowledge map. Arrow keys move between ideas, Enter opens or closes a branch.">
+      <div class="kmap-canvas" tabindex="0" role="application" aria-label="Knowledge map. Arrow keys move between ideas, Enter opens or closes a branch.">
         <svg><defs><marker id="km-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M0,0 L10,5 L0,10 z"/></marker></defs><g class="vp"><g class="km-links"></g><g class="km-x"></g><g class="km-nodes"></g></g></svg>
       </div>
+      <p class="kmap-say" aria-live="polite"></p>
       <p class="small muted kmap-hint">Click a box to open it · drag to move · scroll or pinch to zoom · arrow keys walk the tree</p>
     </section>
     <aside class="kmap-info"></aside></div>`;
@@ -412,6 +433,11 @@ function knowledgeMap(box, data, { single = false } = {}) {
     $(".kmap-zoom", box).textContent = `${Math.round(st.k * 100)}%`;
   };
   const openSet = () => opened.get(tree.lesson_id);
+  const say = (id) => {                // what a screen reader hears as the selection moves or a branch opens
+    const n = idx.get(id).node;
+    $(".kmap-say", box).textContent = `${KM_KIND[n.kind] || n.kind}: ${n.label}${n.children.length
+      ? `, ${openSet().has(id) ? "open" : "closed"}, ${n.children.length} inside` : ""}`;
+  };
 
   function pick(li, keepView = false) {
     st.li = li; tree = lessons[li]; idx = kmIndex(tree.root); st.sel = null;
@@ -510,7 +536,7 @@ function knowledgeMap(box, data, { single = false } = {}) {
     if (!idx.has(id)) return;
     for (let p = idx.get(id).parent; p; p = idx.get(p.id).parent) openSet().add(p.id);   // open the way to it
     st.sel = id;
-    draw(); info();
+    draw(); info(); say(id);
     if (center) focusOn(id);
   }
 
@@ -520,7 +546,7 @@ function knowledgeMap(box, data, { single = false } = {}) {
       const close = (n) => { s.delete(n.id); n.children.forEach(close); };
       close(idx.get(id).node);
     } else s.add(id);
-    draw();
+    draw(); say(id);
   }
 
   function focusOn(id) {
@@ -639,14 +665,20 @@ function knowledgeMap(box, data, { single = false } = {}) {
 }
 
 export function graphViews(box, mapData, network, intro) {
-  box.innerHTML = `<div class="row spread" style="margin-bottom:10px"><p class="muted small" style="margin:0;flex:1">${intro}</p>
-      <div class="seg" role="tablist"><button class="active" data-view="map" role="tab">Map</button><button data-view="net" role="tab">Network</button></div></div>
+  box.innerHTML = `<div class="row spread" style="margin-bottom:10px"><p class="muted small" style="margin:0;flex:1">${esc(intro)}</p>
+      <div class="seg" role="tablist"><button class="active" data-view="map" role="tab" aria-selected="true">Map</button><button data-view="net" role="tab" aria-selected="false">Network</button></div></div>
     <div class="graph-view"></div>`;
   const area = $(".graph-view", box);
+  let current;
   const show = async (v) => {
-    $$("[data-view]", box).forEach((b) => b.classList.toggle("active", b.dataset.view === v));
-    if (v === "map") knowledgeMap(area, mapData, { single: mapData.lessons.length === 1 && !!mapData.single });
-    else { const g = await network(); g.edges.length ? drawGraph(area, g, { lessonLinks: !mapData.single }) : (area.innerHTML = `<div class="empty">No concept links were found.</div>`); }
+    current = v;
+    $$("[data-view]", box).forEach((b) => { b.classList.toggle("active", b.dataset.view === v); b.setAttribute("aria-selected", String(b.dataset.view === v)); });
+    if (v === "map") { knowledgeMap(area, mapData, { single: mapData.lessons.length === 1 && !!mapData.single }); return; }
+    let g;
+    try { g = await network(); }
+    catch (e) { if (current === v) area.innerHTML = `<div class="empty" role="alert">${esc(e.message)}</div>`; return; }
+    if (current !== v) return;                               // the map was chosen again while the network loaded
+    g.edges.length ? drawGraph(area, g, { lessonLinks: !mapData.single }) : (area.innerHTML = `<div class="empty">No concept links were found.</div>`);
   };
   $$("[data-view]", box).forEach((b) => b.onclick = () => show(b.dataset.view));
   show("map");

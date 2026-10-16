@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
-import { useMe } from "@/components/AppShell";
+import { useMe, useRefreshBadges } from "@/components/AppShell";
 import { Avatar } from "@/components/People";
 import { api } from "@/lib/api";
 import { useLive } from "@/lib/live";
@@ -23,12 +23,15 @@ type Thread = { peer: Peer; messages: Msg[]; can_send: boolean };
 
 function RefCard({ r, mine, peer, onShare, onAsk }: { r: Ref; mine: boolean; peer: Peer; onShare: () => void; onAsk: () => void }) {
   const bare = (r.loc ?? "").replace(/^\[|\]$/g, "");
+  // the lesson opens at the moment or page (LessonProvider reads ?t= / ?page=)
+  const at = r.kind === "timestamp" && bare ? `?t=${bare.split(":").map(Number).reduce((a, b) => a * 60 + b, 0)}`
+    : r.kind === "page" && bare.replace(/\D/g, "") ? `?page=${bare.replace(/\D/g, "")}` : "";
   return (
     <div className="mt-1 rounded-lg border border-border bg-surface p-2 text-sm text-text">
       <div>📎 <b>Lecture:</b> {r.title}</div>
       {bare && <div>{r.kind === "page" ? "Page" : "Timestamp"}: {bare}</div>}
       {r.concept && <div>Concept: {r.concept}</div>}
-      {r.available ? <Link href={`/lesson/${r.lesson_id}`}>Open in the lesson →</Link> : <>
+      {r.available ? <Link href={`/lesson/${r.lesson_id}${at}`}>Open in the lesson →</Link> : <>
         <div className="muted">Not shared with you yet.</div>
         {!mine && <button className="btn mt-1 px-2 py-1" onClick={onAsk}>Ask {peer.display_name} to share it</button>}</>}
       {mine && r.peer_can_open === false && (
@@ -74,11 +77,13 @@ function Conversation({ peerId, onRead }: { peerId: number; onRead: () => void }
   const preview = picking && ref.lesson ? fetched : null;
   const togglePicker = async () => {
     setPicking((p) => !p);
-    if (!lessons.length) setLessons((await api<LessonSummary[]>("/api/lessons")).filter((l) => l.status === "ready"));
+    try { if (!lessons.length) setLessons((await api<LessonSummary[]>("/api/lessons")).filter((l) => l.status === "ready")); }
+    catch (err) { setNote((err as Error).message); }
   };
   const pickLesson = async (lesson: string) => {
     setRef({ lesson, loc: ref.loc, concept: "" });
-    setConcepts(lesson ? (await api<Lesson>(`/api/lessons/${lesson}`)).analysis.concepts.map((c) => c.term) : []);
+    try { setConcepts(lesson ? (await api<Lesson>(`/api/lessons/${lesson}`)).analysis.concepts.map((c) => c.term) : []); }
+    catch (err) { setConcepts([]); setNote((err as Error).message); }
   };
   const shareLesson = (lessonId: number) => api(`/api/lessons/${lessonId}/share`, { json: { user_id: peerId, permission: "view" } });
   const run = (fn: () => Promise<unknown>, done: string) => fn().then(() => { setNote(done); load(); }).catch((e) => setNote(e.message));
@@ -151,13 +156,18 @@ export default function MessagesPage() {
   const { peer } = useParams<{ peer?: string[] }>();
   const peerId = peer?.[0] ? +peer[0] : null;
   const [d, setD] = useState<{ convos: Convo[]; others: Peer[] } | null>(null);
+  const [error, setError] = useState("");
+  const refreshBadges = useRefreshBadges();
   const load = useCallback(() => {
     Promise.all([api<Convo[]>("/api/messages"), api<{ connected: Peer[] }>("/api/connections")]).then(([convos, conns]) => {
       const known = new Set(convos.map((c) => c.peer_id));
       setD({ convos, others: conns.connected.filter((c) => !known.has(c.id)) });
-    }).catch(() => {});
+      setError("");
+    }).catch((e) => setError(e.message));
   }, []);
   useEffect(load, [load]);
+  // the thread's GET marks its messages read: refresh the list and the header's badge once it has
+  const onRead = useCallback(() => { load(); refreshBadges(); }, [load, refreshBadges]);
   useLive((e) => e.type === "dm" && load());
   const row = (id: number, name: string, sub: string, unread = 0) => (
     <li key={id}><Link href={`/messages/${id}`} aria-current={id === peerId ? "page" : undefined}
@@ -171,11 +181,12 @@ export default function MessagesPage() {
       <div className="card h-fit">
         <h1 className="text-xl font-semibold">Messages</h1>
         <p className="muted mb-2 text-sm">Private conversations with your connections.</p>
+        {error ? <p role="alert" className="mb-2 rounded-lg bg-bad-bg px-3 py-2 text-sm text-bad">{error}</p> : !d && <p className="muted text-sm">Loading…</p>}
         {d && <ul>{d.convos.map((c) => row(c.peer_id, c.display_name, (c.last_body ?? "").slice(0, 60), c.peer_id === peerId ? 0 : c.unread))}</ul>}
         {!!d?.others.length && <><h2 className="mb-1 mt-3 text-sm font-semibold">Start a conversation</h2><ul>{d.others.map((c) => row(c.id, c.display_name, `@${c.username}`))}</ul></>}
         {d && !d.convos.length && !d.others.length && <p className="muted text-sm">Connect with people in <Link href="/community">Community</Link> to message them.</p>}
       </div>
-      <div className="card">{peerId ? <Conversation key={peerId} peerId={peerId} onRead={load} /> : <p className="muted py-6 text-center">Choose a conversation.</p>}</div>
+      <div className="card">{peerId ? <Conversation key={peerId} peerId={peerId} onRead={onRead} /> : <p className="muted py-6 text-center">Choose a conversation.</p>}</div>
     </section>
   );
 }

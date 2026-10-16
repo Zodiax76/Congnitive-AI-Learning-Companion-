@@ -14,7 +14,7 @@ const DIFF_ORDER = ["easy", "medium", "hard", "expert"];
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 export default function QuizPage() {
-  const { lesson } = useLesson();
+  const { lesson, seek } = useLesson();
   const [f, setF] = useState({ type: "", difficulty: "", chapter: useSearchParams().get("chapter") ?? "" });
   const [round, setRound] = useState(0);
   const [score, setScore] = useState({ right: 0, answered: 0 });
@@ -49,7 +49,7 @@ export default function QuizPage() {
       {done && <p role="status" className="card mb-3 bg-accent-2">Quiz complete: {score.right}/{qs.length} ({Math.round((100 * score.right) / qs.length)}%)</p>}
       {qs.length ? (
         <ol key={round} className="space-y-3">
-          {qs.map((q, i) => <QuestionCard key={q.id} q={q} title={`Q${i + 1}.`}
+          {qs.map((q, i) => <QuestionCard key={q.id} q={q} title={`Q${i + 1}.`} onLocator={seek}
             onAnswered={(ok) => setScore((s) => ({ right: s.right + (ok ? 1 : 0), answered: s.answered + 1 }))} />)}
         </ol>
       ) : <div className="card muted text-center">No questions match these filters.</div>}

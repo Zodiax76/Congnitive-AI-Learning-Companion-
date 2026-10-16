@@ -6,6 +6,7 @@ import { useState, type FormEvent } from "react";
 
 import { useMe, useSetMe } from "@/components/AppShell";
 import { api } from "@/lib/api";
+import { disconnect } from "@/lib/live";
 
 // The learner's profile (PUT /api/me), downloading everything about them (GET /api/me/export) and deleting the
 // account (DELETE /api/me, with the password).
@@ -15,6 +16,7 @@ export default function ProfilePage() {
   const setMe = useSetMe();
   const router = useRouter();
   const [note, setNote] = useState("");
+  const [deleteError, setDeleteError] = useState("");
   if (!me) return <p className="muted">Loading…</p>;
 
   const save = async (e: FormEvent<HTMLFormElement>) => {
@@ -27,10 +29,16 @@ export default function ProfilePage() {
   const remove = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!confirm("Delete your account and all your data? This can't be undone.")) return;
+    const form = e.currentTarget;
+    setDeleteError("");
     try {
-      await api("/api/me", { method: "DELETE", json: { password: String(new FormData(e.currentTarget).get("password")) } });
+      await api("/api/me", { method: "DELETE", json: { password: String(new FormData(form).get("password")) } });
+      disconnect();
       router.replace("/login");
-    } catch (err) { setNote((err as Error).message); }
+    } catch (err) {
+      setDeleteError((err as Error).message);
+      form.querySelector<HTMLInputElement>("input[name=password]")?.focus();
+    }
   };
   const field = "grid gap-1 text-sm";
 
@@ -61,7 +69,9 @@ export default function ProfilePage() {
           <form onSubmit={remove} className="mt-2 grid gap-2">
             <p className="text-sm">This deletes your account and everything you own or wrote: your lessons (for everyone you shared them with), your progress, your
               messages and your groups. It can&apos;t be undone. Download your data first if you want a copy.</p>
-            <label className={field}>Your password<input name="password" type="password" className="input" autoComplete="current-password" required /></label>
+            <label className={field}>Your password<input name="password" type="password" className="input" autoComplete="current-password" required
+              aria-invalid={!!deleteError || undefined} aria-describedby={deleteError ? "delete-error" : undefined} /></label>
+            {deleteError && <p id="delete-error" role="alert" className="rounded-lg bg-bad-bg px-3 py-2 text-sm text-bad">{deleteError}</p>}
             <div><button className="btn btn-danger">Delete my account for good</button></div>
           </form></details>
       </div>

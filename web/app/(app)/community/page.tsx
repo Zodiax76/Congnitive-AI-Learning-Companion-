@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
-import { useMe } from "@/components/AppShell";
+import { useMe, useRefreshBadges } from "@/components/AppShell";
 import { Avatar, PersonRow, type Person } from "@/components/People";
 import { api } from "@/lib/api";
 import { plural } from "@/lib/format";
@@ -19,6 +19,7 @@ type Conns = { incoming: (Person & { request_id: number })[]; connected: Person[
 export default function CommunityPage() {
   const me = useMe();
   const router = useRouter();
+  const refreshBadges = useRefreshBadges();
   const [d, setD] = useState<{ people: Person[]; groups: Group[]; conns: Conns } | null>(null);
   const [hits, setHits] = useState<Person[] | null>(null);
   const [q, setQ] = useState("");
@@ -34,8 +35,8 @@ export default function CommunityPage() {
     e?.preventDefault();
     try { setHits(await api<Person[]>(`/api/users/search?q=${encodeURIComponent(q)}`)); } catch (err) { setNote((err as Error).message); }
   };
-  const refresh = () => { load(); if (hits) search(); };
-  const act = (path: string) => api(path, { method: "POST" }).then(load).catch((e) => setNote(e.message));
+  const refresh = () => { load(); refreshBadges(); if (hits) search(); };
+  const act = (path: string) => api(path, { method: "POST" }).then(() => { load(); refreshBadges(); }).catch((e) => setNote(e.message));
   const createGroup = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.currentTarget));
@@ -86,7 +87,7 @@ export default function CommunityPage() {
             <details className="mt-3 text-sm"><summary className="cursor-pointer">Blocked ({conns.blocked.length})</summary>
               <ul>{conns.blocked.map((b) => (
                 <li key={b.id} className="flex items-center justify-between py-1"><span><b>{b.display_name}</b> <span className="muted">@{b.username}</span></span>
-                  <button className="btn" onClick={() => api(`/api/people/${b.id}/block`, { method: "DELETE" }).then(load)}>Unblock</button></li>
+                  <button className="btn" onClick={() => api(`/api/people/${b.id}/block`, { method: "DELETE" }).then(load).catch((e) => setNote(e.message))}>Unblock</button></li>
               ))}</ul>
             </details>
           )}
@@ -109,7 +110,7 @@ export default function CommunityPage() {
                 <p className="muted text-sm">{plural(g.members, "member")} · {plural(g.shared, "shared lesson")}</p>
                 {g.description && <p className="text-sm">{g.description}</p>}</div>
               {g.joined ? <Link className="btn btn-primary" href={`/group/${g.id}`}>Open</Link>
-                : <button className="btn" onClick={() => api(`/api/groups/${g.id}/join`, { method: "POST" }).then(() => router.push(`/group/${g.id}`))}>Join</button>}
+                : <button className="btn" onClick={() => api(`/api/groups/${g.id}/join`, { method: "POST" }).then(() => router.push(`/group/${g.id}`)).catch((e) => setNote(e.message))}>Join</button>}
             </li>
           ))}</ul>
         </div>
