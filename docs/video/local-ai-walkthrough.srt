@@ -1,0 +1,295 @@
+1
+00:00:00,083 --> 00:00:03,569
+This is Cognitive Companion, a learning platform that runs entirely on the
+
+2
+00:00:03,569 --> 00:00:06,442
+student's own computer. This walkthrough covers its local AI:
+
+3
+00:00:06,442 --> 00:00:08,939
+what it does, how we fine-tuned it, and what changed.
+
+4
+00:00:11,672 --> 00:00:14,336
+The local AI is Gemma 3 with four billion parameters,
+
+5
+00:00:14,336 --> 00:00:17,152
+running on the Companion's own Ollama. It has four jobs.
+
+6
+00:00:17,852 --> 00:00:20,601
+It answers from the student's own material with citations,
+
+7
+00:00:20,601 --> 00:00:23,302
+or declines when the material doesn't cover the question.
+
+8
+00:00:23,302 --> 00:00:25,624
+It marks written answers. It tutors Socratically,
+
+9
+00:00:25,624 --> 00:00:28,231
+guiding with questions. And it writes practice quizzes.
+
+10
+00:00:30,957 --> 00:00:34,776
+We fine-tuned unsloth's Gemma 3 4B instruct model with QLoRA,
+
+11
+00:00:34,776 --> 00:00:36,279
+on a free Kaggle T4 GPU.
+
+12
+00:00:36,979 --> 00:00:40,877
+The data is only Creative Commons Wikipedia passages plus tutoring content
+
+13
+00:00:40,877 --> 00:00:44,459
+written against them: 1,821 training examples across the four tasks.
+
+14
+00:00:44,459 --> 00:00:46,250
+No student material leaves the PC.
+
+15
+00:00:46,951 --> 00:00:50,521
+The test subjects, the water cycle, binary search and inflation,
+
+16
+00:00:50,521 --> 00:00:53,143
+never reach training, not even as a distractor.
+
+17
+00:00:53,143 --> 00:00:55,486
+Two epochs took 232.4 minutes of training,
+
+18
+00:00:55,486 --> 00:00:59,502
+and the result was quantised to a 2.49 gigabyte Q4_K_M model for Ollama.
+
+19
+00:01:03,302 --> 00:01:06,058
+First, the app as it ships. With no setting,
+
+20
+00:01:06,058 --> 00:01:10,004
+the Companion uses stock Gemma 3 4B, as its privacy page shows.
+
+21
+00:01:12,425 --> 00:01:14,886
+The lesson is the platform's built-in sample lecture,
+
+22
+00:01:14,886 --> 00:01:17,905
+an introduction to machine learning. We ask a question it covers.
+
+23
+00:01:27,699 --> 00:01:30,438
+Stock Gemma answers with a long list and cites the lecture twice,
+
+24
+00:01:30,438 --> 00:01:33,051
+but adds explanations of its own that the passages don't give,
+
+25
+00:01:33,051 --> 00:01:34,147
+and ends by offering more.
+
+26
+00:01:34,850 --> 00:01:37,009
+Next, a question the lecture never mentions:
+
+27
+00:01:37,009 --> 00:01:38,825
+how attention works in a transformer.
+
+28
+00:01:49,155 --> 00:01:51,024
+It says the sources don't cover attention,
+
+29
+00:01:51,024 --> 00:01:53,471
+then explains attention anyway, from general knowledge,
+
+30
+00:01:53,471 --> 00:01:55,785
+and still lists two lecture passages as its sources.
+
+31
+00:01:56,487 --> 00:01:58,541
+Then a Socratic turn, with Guide me selected:
+
+32
+00:01:58,541 --> 00:02:00,686
+the tutor should not just give the answer away.
+
+33
+00:02:10,901 --> 00:02:12,815
+In Guide me mode it gives the answer away:
+
+34
+00:02:12,815 --> 00:02:15,230
+ninety-nine percent accurate, but completely useless.
+
+35
+00:02:15,230 --> 00:02:17,872
+It cites the overfitting passage, not the one on accuracy,
+
+36
+00:02:17,872 --> 00:02:20,879
+and offers to explain more instead of asking the student to think.
+
+37
+00:02:24,684 --> 00:02:29,121
+Now the fine-tuned model. Setting COMPANION_LLM to companion-gemma3:4b-ft2
+
+38
+00:02:29,121 --> 00:02:32,119
+selects it, and the privacy page shows the switch.
+
+39
+00:02:34,621 --> 00:02:37,829
+The same lesson, an empty chat, and the same three questions.
+
+40
+00:02:47,727 --> 00:02:51,213
+The fine-tuned model answers in two sentences that stay with the lecture:
+
+41
+00:02:51,213 --> 00:02:53,696
+the definition, then four ways to fight overfitting,
+
+42
+00:02:53,696 --> 00:02:55,702
+each sentence cited. This reply was quick,
+
+43
+00:02:55,702 --> 00:02:58,232
+but over the 204 tests it is about 15 percent slower.
+
+44
+00:03:08,184 --> 00:03:10,190
+Asked about attention, it declines plainly,
+
+45
+00:03:10,190 --> 00:03:12,148
+says what the passages it found are about,
+
+46
+00:03:12,148 --> 00:03:14,620
+and suggests asking about the lecture's own concepts.
+
+47
+00:03:14,620 --> 00:03:18,025
+The warning is the app's fact check flagging a topic name: a false alarm.
+
+48
+00:03:27,920 --> 00:03:31,040
+In Guide me mode it names the idea, cites the passage on accuracy,
+
+49
+00:03:31,040 --> 00:03:33,735
+gives the fraud example as a hint, and asks one question.
+
+50
+00:03:33,735 --> 00:03:37,659
+It still gives away much of the answer: Socratic tutoring remains its weakest task.
+
+51
+00:03:40,391 --> 00:03:43,804
+Both models answered the same 204 held-out test examples on this PC,
+
+52
+00:03:43,804 --> 00:03:45,561
+through the app's own model client.
+
+53
+00:03:46,269 --> 00:03:50,019
+Answers that cite the right sources rose from 77.9 percent to 98.5.
+
+54
+00:03:50,019 --> 00:03:54,216
+Questions the material doesn't cover were declined 85.3 percent of the time
+
+55
+00:03:54,216 --> 00:03:55,895
+before, and 100 percent after.
+
+56
+00:03:56,597 --> 00:03:59,831
+When marking, the mean error fell from 16.8 marks to 6.8,
+
+57
+00:03:59,831 --> 00:04:02,554
+and pass or fail agreed in all 22 marking tests.
+
+58
+00:04:03,034 --> 00:04:07,259
+Socratic tutoring passed all five checks 38.2 percent of the time before,
+
+59
+00:04:07,259 --> 00:04:11,484
+50.0 percent after. And quizzes were well formed in 33.3 percent of cases
+
+60
+00:04:11,484 --> 00:04:12,989
+before, 100 percent after.
+
+61
+00:04:15,718 --> 00:04:18,898
+Some limits, honestly. Socratic tutoring is still the weakest task:
+
+62
+00:04:18,898 --> 00:04:23,217
+half the replies pass every check, and the usual miss is a word that gives the answer away.
+
+63
+00:04:23,918 --> 00:04:26,941
+The fine-tuned model is also about 15 percent slower:
+
+64
+00:04:26,941 --> 00:04:29,679
+a median of 47.0 seconds per reply against 40.8.
+
+65
+00:04:29,679 --> 00:04:32,531
+Its answers are longer, and closer to the sources.
+
+66
+00:04:33,232 --> 00:04:36,340
+We also tried one epoch instead of two, model ft3.
+
+67
+00:04:36,340 --> 00:04:38,826
+It was faster, a median of 37.4 seconds,
+
+68
+00:04:38,826 --> 00:04:42,432
+and tied on Socratic tutoring, but its quizzes were worse,
+
+69
+00:04:42,432 --> 00:04:45,353
+with right sources at 75.0 percent against 100.
+
+70
+00:04:45,353 --> 00:04:46,659
+So the app keeps ft2.
+
+71
+00:04:49,392 --> 00:04:51,872
+The app's default is still stock Gemma 3.
+
+72
+00:04:51,872 --> 00:04:56,470
+To use the fine-tuned model, set COMPANION_LLM to companion-gemma3:4b-ft2 in
+
+73
+00:04:56,470 --> 00:05:00,342
+the .env file. Every figure here is in docs/finetune/RESULTS.md.
+
+74
+00:05:00,342 --> 00:05:01,734
+Thank you for watching.

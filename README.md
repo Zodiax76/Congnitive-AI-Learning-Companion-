@@ -152,6 +152,10 @@ The notebook, dataset, scorer and installer are in [`finetune/`](finetune/) and
 result: `tools\finetune\install_model.ps1` adds `companion-gemma3:4b-ft2` to the project's Ollama, then set
 `COMPANION_LLM=companion-gemma3:4b-ft2` in `.env`. Set it back to `gemma3:4b` to undo.
 
+▶ **[Watch the 5-minute walkthrough](docs/video/local-ai-walkthrough.mp4)** (narrated, captioned): the same lesson
+questions answered live by stock `gemma3:4b` and then by `companion-gemma3:4b-ft2`, how it was trained, the measured
+before and after, and its limits. How it's made and re-recorded: [docs/video/README.md](docs/video/README.md).
+
 ## Features
 
 | Area | What you get |

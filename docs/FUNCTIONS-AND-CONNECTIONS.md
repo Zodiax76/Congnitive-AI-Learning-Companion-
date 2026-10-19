@@ -1603,6 +1603,7 @@ Run with `.venv\Scripts\python -m pytest`. There are 226 test functions, which r
 | [evaluate_generation.py](../tools/evaluate_generation.py) | Scores generated summaries with ROUGE and the semantic score (`textmetrics`). |
 | [loadtest.py](../tools/loadtest.py) | Load test with 1, 10, 50 and 100 concurrent users against a running platform. |
 | [make_demo_video.py](../tools/make_demo_video.py), [prepare_demo.py](../tools/prepare_demo.py) | Prepare demo accounts and record the narrated demo video. |
+| [make_local_ai_video.py](../tools/make_local_ai_video.py) | Records the narrated walkthrough of the local AI: stock `gemma3:4b` and the fine-tuned `companion-gemma3:4b-ft2` live in the chat, then the measured results ([docs/video/README.md](video/README.md)). |
 | [migrate_phase1.py](../tools/migrate_phase1.py) | Migrates a Phase 1 installation; the launcher calls `migrate_if_needed()`. |
 | [make_cert.py](../tools/make_cert.py) | Creates the self-signed TLS certificate (`ensure_certificate()`). |
 | [start_ollama.sh](../tools/start_ollama.sh) | Starts the project's Ollama on macOS and Linux. |
