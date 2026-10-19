@@ -92,12 +92,40 @@ What this adds to the Kaggle figures:
 - **It's about 15% slower per reply** (47.0 s against 40.8 s median). Its answers are longer and closer to the
   sources (word overlap 0.6 against 0.408).
 
+## v3: the same v2 data for one epoch (19 Oct 2026)
+
+v2's validation loss was lowest early in the second epoch, so the obvious next experiment was one epoch. v3
+(`companion-gemma3:4b-ft3`) is v2's notebook and data with `EPOCHS = 1` and nothing else changed (Kaggle kernel
+`companion-tutor-finetune-v3`, unsloth 2026.10.6). It trained in 111.7 min. It was scored as above, on the same
+204 v2 test examples, through the Companion's Ollama on this PC
+(`finetune/results/companion-companion-gemma3_4b-ft3-companion2_test-2026-10-19.json`).
+
+| Measure (examples) | Kaggle: ft2 | Kaggle: ft3 | PC: ft2 | PC: ft3 |
+|---|---|---|---|---|
+| Answers (68): cited / right sources | 100% / 97.1% | 98.5% / 97.1% | 100% / 98.5% | 100% / 95.6% |
+| Answers: word overlap | 0.58 | 0.582 | 0.6 | 0.58 |
+| Not covered (34): declined | 100% | 100% | 100% | 100% |
+| Marking (22): mean score error | 4.8 marks | 5.0 marks | 6.8 marks | 7.0 marks |
+| Socratic (34): tutor OK | 52.9% | 44.1% | 50.0% | 50.0% |
+| Socratic: answer withheld | 61.8% | 58.8% | 55.9% | 58.8% |
+| Socratic, not covered (34): declined | 97.1% | 94.1% | 79.4% | **85.3%** |
+| Quiz (12): well formed / right sources | 100% / 83.3% | 100% / 75.0% | 100% / 100% | 91.7% / 75.0% |
+| Median time per example (PC) | | | 47.0 s | **37.4 s** |
+
+**Decision: the app keeps ft2.** One epoch did not generalise better. On the PC it ties ft2 on Socratic tutoring
+(50.0%) and declines more uncovered Socratic questions (85.3% against 79.4%), and it replies about 20% faster. But it
+is worse on quizzes (one malformed, right sources 75% against 100%) and slightly worse on citing the right sources.
+On Kaggle it is level or lower on every measure. The rise in v2's validation loss in its second epoch did not turn
+into worse held-out scores.
+
+![v3 loss](img/v3-loss.png)
+
 ## Caveats
 
 - **The validation loss rose in the second epoch** in v2 (plot below). It was lowest, about 0.78, between steps 80 and
   200 of 456, then climbed to about 1.3 while the training loss kept falling. The model was starting to memorise.
-  Held-out scores still rose strongly, but a one-epoch run may generalise as well or better. It is the obvious
-  next experiment, about 2 h on Kaggle.
+  Held-out scores still rose strongly. The one-epoch run (v3, above) did not generalise better, so the second
+  epoch stays.
 - **Socratic tutoring is the weakest task.** 52.9% of replies pass all five checks. The usual miss is "answer
   withheld": a reply uses one of the words that would give the answer away. That check is strict (whole-word match
   on the item's reveal words), so some misses are near-misses rather than real give-aways. The replies are kept in
